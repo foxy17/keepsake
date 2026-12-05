@@ -1,14 +1,26 @@
 //! Photo folder scanning and background indexing.
+//!
+//! [`IndexManager`] runs at most one job per event. A job scans the event's photo folder,
+//! diffs it against the database ([`scan_diff`]), drops photos that are gone or changed, then
+//! indexes new and changed files on `threads` workers. Each photo is decoded, its thumbnail and
+//! preview are written to the cache, its faces go to the database and straight into the loaded
+//! search index, so guests can search while indexing runs.
+
+mod manager;
+mod progress;
+mod scan;
+mod worker;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parking_lot::RwLock;
-use pf_core::api::{IndexState, IndexStatus};
 use pf_core::types::{EventId, PhotoId};
-use pf_core::{AnalyzerSlot, Error, InferenceGate, Result};
+use pf_core::{AnalyzerSlot, InferenceGate, Result};
 use pf_search::{EventIndex, SearchRegistry};
 use pf_store::{IndexErrorRow, PhotoFile, Store};
+
+pub use manager::IndexManager;
 
 /// Everything the indexer needs from the rest of the app.
 pub struct IndexerDeps {
@@ -18,49 +30,6 @@ pub struct IndexerDeps {
     pub gate: Arc<InferenceGate>,
     pub cache_dir: PathBuf,
     pub threads: usize,
-}
-
-/// Owns the background indexing jobs, at most one per event.
-pub struct IndexManager {
-    deps: IndexerDeps,
-}
-
-impl IndexManager {
-    pub fn new(deps: IndexerDeps) -> Arc<Self> {
-        Arc::new(Self { deps })
-    }
-
-    /// Starts a background scan + index of `event`; a no-op if one is already running.
-    /// `Err(Invalid("models_not_ready"))` if the analyzer slot is empty, `Err(NotFound)` for an
-    /// unknown event.
-    pub fn start(self: &Arc<Self>, event: EventId) -> Result<()> {
-        let _ = event;
-        Err(Error::Invalid("not_implemented".into()))
-    }
-
-    /// Asks the event's workers to finish their current photo, then stop.
-    pub fn pause(&self, event: EventId) {
-        let _ = event;
-    }
-
-    pub fn status(&self, event: EventId) -> IndexStatus {
-        let counts = self.deps.store.event_counts(event).unwrap_or_default();
-        IndexStatus {
-            state: IndexState::Idle,
-            total: counts.photos,
-            done: counts.photos,
-            faces: counts.faces,
-            errors: 0,
-            photos_per_sec: 0.0,
-            eta_secs: None,
-            message: None,
-        }
-    }
-
-    /// Stops the event's job and waits for it to finish; call before deleting an event.
-    pub async fn forget(&self, event: EventId) {
-        let _ = event;
-    }
 }
 
 /// One image file found on disk, relative to the event's photo folder.
@@ -82,13 +51,17 @@ pub struct ScanDiff {
 }
 
 /// Walks `dir` and compares it with the indexed photos and the recorded errors.
+///
+/// Hidden entries and unsupported extensions are skipped; `rel_path`s use forward slashes. A
+/// file is unchanged when path, size and mtime match a photo, *changed* when only the path
+/// matches, and skipped when it matches a recorded error on all three. Fails when `dir` is
+/// missing or unreadable.
 pub fn scan_diff(
     dir: &Path,
     known: &[PhotoFile],
     known_errors: &[IndexErrorRow],
 ) -> Result<ScanDiff> {
-    let _ = (dir, known, known_errors);
-    todo!("Task 13")
+    scan::diff(dir, known, known_errors)
 }
 
 /// Returns the event's loaded search index, loading it from the database on first use.
