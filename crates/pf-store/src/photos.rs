@@ -265,6 +265,25 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes the event's recorded errors for these paths (e.g. files that are gone or have
+    /// changed and will be retried). Unknown paths are ignored.
+    pub fn delete_index_errors(&self, event: EventId, rel_paths: &[String]) -> Result<()> {
+        if rel_paths.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        {
+            let mut del = tx
+                .prepare("DELETE FROM index_errors WHERE event_id = ?1 AND rel_path = ?2")
+                .db()?;
+            for rel in rel_paths {
+                del.execute(params![event, rel]).db()?;
+            }
+        }
+        tx.commit().db()
+    }
+
     /// The event's index errors, ordered by `rel_path`.
     pub fn list_index_errors(&self, event: EventId) -> Result<Vec<IndexErrorRow>> {
         let conn = self.conn();

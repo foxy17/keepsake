@@ -635,3 +635,46 @@ fn admin_session_expiry() {
     s.delete_admin_sessions_except(None).unwrap();
     assert!(!s.admin_session_valid(&k2, 150).unwrap());
 }
+
+#[test]
+fn delete_index_errors_by_path() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let other = s.create_event(new_event("other", 2)).unwrap();
+    let err = |rel: &str| IndexErrorRow {
+        rel_path: rel.into(),
+        file_size: 10,
+        mtime_ms: 20,
+        message: "decode failed".into(),
+        ts: 30,
+    };
+    for rel in ["a.jpg", "b.jpg", "c.jpg"] {
+        s.record_index_error(e.id, err(rel)).unwrap();
+    }
+    s.record_index_error(other.id, err("a.jpg")).unwrap();
+
+    s.delete_index_errors(e.id, &[]).unwrap();
+    assert_eq!(s.list_index_errors(e.id).unwrap().len(), 3);
+
+    s.delete_index_errors(
+        e.id,
+        &[
+            "a.jpg".to_string(),
+            "c.jpg".to_string(),
+            "zzz.jpg".to_string(),
+        ],
+    )
+    .unwrap();
+    let left: Vec<String> = s
+        .list_index_errors(e.id)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.rel_path)
+        .collect();
+    assert_eq!(left, ["b.jpg"]);
+    assert_eq!(
+        s.list_index_errors(other.id).unwrap().len(),
+        1,
+        "other events untouched"
+    );
+}
