@@ -1,0 +1,154 @@
+//! Server configuration (from the command line) and the global settings stored in the database.
+
+use std::net::IpAddr;
+use std::path::PathBuf;
+
+use pf_core::api::DetectorModel;
+use pf_core::config::DEFAULT_PORT;
+use pf_store::Store;
+
+/// What the binary passes to [`crate::router::run`].
+///
+/// `port == 0` means "not given on the command line": `run` then uses the stored `port` setting,
+/// else [`DEFAULT_PORT`]. `public_port == 0` means `port + 1`. After `run` resolves them (and in
+/// `AppState`) both are the real listening ports.
+#[derive(Clone, Debug)]
+pub struct ServerConfig {
+    pub data_dir: PathBuf,
+    pub models_dir: PathBuf,
+    pub bind: IpAddr,
+    pub port: u16,
+    pub public_port: u16,
+    pub open_browser: bool,
+    pub fake_analyzer: bool,
+}
+
+/// Which listener a request arrived on. Handlers read it as `Extension<Surface>`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Surface {
+    /// `127.0.0.1:<port>`: admin + guest.
+    Local,
+    /// `127.0.0.1:<port + 1>`: guest only (admin only when `expose_admin` is on); the tunnel
+    /// target, so forwarded headers are trusted here.
+    Public,
+}
+
+/// Settings keys in the `settings` table.
+pub mod keys {
+    pub const ADMIN_PASSWORD_HASH: &str = "admin_password_hash";
+    pub const COOKIE_KEY: &str = "cookie_key";
+    pub const PORT: &str = "port";
+    pub const DETECTOR_MODEL: &str = "detector_model";
+    pub const INDEX_THREADS: &str = "index_threads";
+    pub const USE_DIRECTML: &str = "use_directml";
+    pub const EXPOSE_ADMIN: &str = "expose_admin";
+    pub const LAST_SHARED_URL: &str = "last_shared_url";
+}
+
+/// The global settings with defaults filled in. Unparseable stored values fall back to the
+/// default so a bad value never stops the app from starting.
+///
+/// Stored formats: `port` and `index_threads` as decimal, `detector_model` as its serde name
+/// (`scrfd_10g` / `scrfd_2_5g`, see [`detector_setting`]), booleans as `true` / `false`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredSettings {
+    pub port: u16,
+    pub detector_model: DetectorModel,
+    pub index_threads: u32,
+    pub use_directml: bool,
+    pub expose_admin: bool,
+}
+
+impl StoredSettings {
+    pub fn load(store: &Store) -> pf_core::Result<Self> {
+        let port = store
+            .get_setting(keys::PORT)?
+            .and_then(|v| v.trim().parse::<u16>().ok())
+            .filter(|p| *p != 0)
+            .unwrap_or(DEFAULT_PORT);
+        let detector_model = store
+            .get_setting(keys::DETECTOR_MODEL)?
+            .and_then(|v| serde_json::from_value(serde_json::Value::String(v)).ok())
+            .unwrap_or(DetectorModel::Scrfd10g);
+        let index_threads = store
+            .get_setting(keys::INDEX_THREADS)?
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|n| *n >= 1)
+            .unwrap_or_else(default_index_threads);
+        let use_directml = parse_bool(store.get_setting(keys::USE_DIRECTML)?, cfg!(windows));
+        let expose_admin = parse_bool(store.get_setting(keys::EXPOSE_ADMIN)?, false);
+        Ok(Self {
+            port,
+            detector_model,
+            index_threads,
+            use_directml,
+            expose_admin,
+        })
+    }
+}
+
+fn parse_bool(v: Option<String>, default: bool) -> bool {
+    match v.as_deref().map(str::trim) {
+        Some("true") => true,
+        Some("false") => false,
+        _ => default,
+    }
+}
+
+/// `clamp(cores - 2, 1, 8)`.
+pub fn default_index_threads() -> u32 {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    cores.saturating_sub(2).clamp(1, 8) as u32
+}
+
+/// The stored string for a detector model (its serde name).
+pub fn detector_setting(m: DetectorModel) -> &'static str {
+    match m {
+        DetectorModel::Scrfd10g => "scrfd_10g",
+        DetectorModel::Scrfd2_5g => "scrfd_2_5g",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_settings_defaults_and_overrides() {
+        let store = Store::open_in_memory().unwrap();
+        let s = StoredSettings::load(&store).unwrap();
+        assert_eq!(s.port, DEFAULT_PORT);
+        assert_eq!(s.detector_model, DetectorModel::Scrfd10g);
+        assert_eq!(s.index_threads, default_index_threads());
+        assert!((1..=8).contains(&s.index_threads));
+        assert_eq!(s.use_directml, cfg!(windows));
+        assert!(!s.expose_admin);
+
+        store.set_setting("port", "9000").unwrap();
+        store.set_setting("detector_model", "scrfd_2_5g").unwrap();
+        store.set_setting("index_threads", "3").unwrap();
+        store.set_setting("use_directml", "false").unwrap();
+        store.set_setting("expose_admin", "true").unwrap();
+        let s = StoredSettings::load(&store).unwrap();
+        assert_eq!(s.port, 9000);
+        assert_eq!(s.detector_model, DetectorModel::Scrfd2_5g);
+        assert_eq!(s.index_threads, 3);
+        assert!(!s.use_directml);
+        assert!(s.expose_admin);
+
+        // Garbage falls back to the defaults instead of failing startup.
+        store.set_setting("port", "banana").unwrap();
+        store.set_setting("detector_model", "huge").unwrap();
+        store.set_setting("index_threads", "0").unwrap();
+        let s = StoredSettings::load(&store).unwrap();
+        assert_eq!(s.port, DEFAULT_PORT);
+        assert_eq!(s.detector_model, DetectorModel::Scrfd10g);
+        assert_eq!(s.index_threads, default_index_threads());
+    }
+
+    #[test]
+    fn setting_strings_round_trip() {
+        assert_eq!(detector_setting(DetectorModel::Scrfd2_5g), "scrfd_2_5g");
+        assert_eq!(detector_setting(DetectorModel::Scrfd10g), "scrfd_10g");
+    }
+}
