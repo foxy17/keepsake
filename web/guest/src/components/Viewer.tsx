@@ -110,6 +110,8 @@ export function Viewer(props: Props) {
         <span class="viewer-count">
           {index + 1} of {total}
         </span>
+        {/* Plain navigation on purpose: in-app browsers (WhatsApp, Instagram) handle it where
+            fetch+blob downloads fail, and the server answers a refused one with an HTML page. */}
         {downloadUrl ? (
           <a class="icon-btn viewer-dl" data-testid="viewer-download" href={downloadUrl(photo.id)} download aria-label="Download">
             <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />

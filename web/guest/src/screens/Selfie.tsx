@@ -1,10 +1,12 @@
 import type { SelfieFailure } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, errorMessage, type GuestApi } from '../api';
+import { ApiError, RETAKE, errorMessage, isTransient, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
 import { fileToJpeg, videoFrameToJpeg } from '../lib/selfie';
 
 export const POLL_MS = 1000;
+/** Consecutive connection failures tolerated while polling (about a minute) before giving up. */
+export const POLL_RETRIES = 60;
 
 const FINDING = 'Finding your photos…';
 
@@ -74,11 +76,13 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
   }
 
   function poll(ticket: string) {
+    let misses = 0;
     const tick = async () => {
       if (!alive.current) return;
       try {
         const s = await api.selfieStatus(ticket);
         if (!alive.current) return;
+        misses = 0;
         switch (s.state) {
           case 'queued':
             setStatus(`You're #${s.position} in line`);
@@ -95,8 +99,13 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
         }
       } catch (e) {
         if (!alive.current || onSessionError(e)) return;
-        // A dropped connection is retried on the next tick; anything else ends the attempt.
-        if (!(e instanceof ApiError && e.code === 'network')) {
+        // A dropped connection or a restarting server is retried for a while. Anything else
+        // (an unknown ticket after a restart, most often) means the search is gone: retake.
+        if (!isTransient(e)) {
+          fail(RETAKE);
+          return;
+        }
+        if (++misses >= POLL_RETRIES) {
           fail(errorMessage(e));
           return;
         }

@@ -1,5 +1,5 @@
 import type { EventPublic, PhotoPage, SelfieStatus } from '@photofinder/shared';
-import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { App } from './app';
 import { ApiError, type GuestApi } from './api';
 import { mockGuestApi } from './mock';
@@ -65,7 +65,19 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+// Fake only the timers, so promises and Preact's render queue still flush on their own.
+function useFakeClock() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+}
+
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.location.hash = '';
@@ -171,18 +183,24 @@ describe('selfie', () => {
     const uploadSelfie = vi.fn(async () => ({ ticket: 't1' }));
     const photos = vi.fn(async () => page([1, 2, 3]));
     const enter = vi.fn(async () => ({ name: 'Mia', has_selfie: false }));
+    useFakeClock();
     render(<App api={mockGuestApi({ ...withEvent(), enter, uploadSelfie, selfieStatus, photos })} />);
+    await advance(0);
 
-    await screen.findByTestId('enter-name');
     fill('enter-name', 'Mia');
     fill('enter-password', 'rose');
     fireEvent.click(screen.getByTestId('enter-submit'));
+    await advance(0);
 
-    expect(await screen.findByRole('heading', { name: 'Take a selfie to find your photos' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Take a selfie to find your photos' })).toBeTruthy();
     chooseFile();
-    await waitFor(() => expect(screen.getByTestId('selfie-status').textContent).toBe("You're #2 in line"));
+    await advance(0);
+    expect(screen.getByTestId('selfie-status').textContent).toBe("You're #2 in line");
     expect(uploadSelfie).toHaveBeenCalledTimes(1);
-    const tiles = await screen.findAllByTestId('photo-tile', {}, { timeout: 4000 });
+    await advance(1000);
+    expect(screen.getByTestId('selfie-status').textContent).toBe('Finding your photos…');
+    await advance(1000);
+    const tiles = screen.getAllByTestId('photo-tile');
     expect(tiles).toHaveLength(3);
     expect(tiles[0].getAttribute('data-photo-id')).toBe('1');
     expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'mine', offset: 0, adjust: 0 }));
@@ -352,5 +370,194 @@ describe('gallery', () => {
     observers[observers.length - 1].fire();
     await waitFor(() => expect(photos).toHaveBeenCalledWith(expect.objectContaining({ offset: 60, limit: 60 })));
     await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(120));
+  });
+});
+
+describe('fix round 1: no dead ends', () => {
+  const RETAKE = 'Something interrupted the search. Please take your selfie again.';
+
+  async function enterWith(enter: GuestApi['enter'], name: string, contact = '') {
+    render(<App api={mockGuestApi({ ...withEvent(), enter })} />);
+    await screen.findByTestId('enter-name');
+    fill('enter-name', name);
+    if (contact) fill('enter-contact', contact);
+    fill('enter-password', 'rose');
+    fireEvent.click(screen.getByTestId('enter-submit'));
+  }
+
+  it('limits name to 80 and contact to 120 characters', async () => {
+    render(<App api={mockGuestApi(withEvent())} />);
+    expect((await screen.findByTestId('enter-name')).getAttribute('maxlength')).toBe('80');
+    expect(screen.getByTestId('enter-contact').getAttribute('maxlength')).toBe('120');
+  });
+
+  it('blocks a too-long name or contact before calling enter', async () => {
+    const enter = vi.fn(async () => ({ name: 'x', has_selfie: false }));
+    await enterWith(enter, 'n'.repeat(81), 'c'.repeat(121));
+    expect(enter).not.toHaveBeenCalled();
+    expect(screen.getByText('That name is too long.')).toBeTruthy();
+    expect(screen.getByText('That phone number or email is too long.')).toBeTruthy();
+    expect(screen.getByTestId('enter-name').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('shows the server message for invalid', async () => {
+    const enter = vi.fn(async () => {
+      throw new ApiError(422, 'invalid', 'That name is too long.');
+    });
+    await enterWith(enter, 'Mia');
+    expect((await screen.findByTestId('enter-error')).textContent).toBe('That name is too long.');
+  });
+
+  it('shows a specific fallback for invalid without a message', async () => {
+    const enter = vi.fn(async () => {
+      throw new ApiError(422, 'invalid', '');
+    });
+    await enterWith(enter, 'Mia');
+    expect((await screen.findByTestId('enter-error')).textContent).toBe(
+      'Please check your name and phone or email, then try again.',
+    );
+  });
+
+  it('falls back to Your photos when All photos is turned off mid-session', async () => {
+    const photos = vi.fn(async (q: { scope: string }) => {
+      if (q.scope === 'all') throw new ApiError(403, 'all_photos_disabled', 'off');
+      return page([1, 2]);
+    });
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), photos })} />);
+    await screen.findAllByTestId('photo-tile');
+    fireEvent.click(screen.getByTestId('tab-all'));
+    await waitFor(() => expect(screen.queryByTestId('tab-all')).toBeNull());
+    expect(screen.getByText('All photos is no longer available. Showing your photos.')).toBeTruthy();
+    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
+    expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' }));
+    expect(screen.queryByText('Try again')).toBeNull();
+  });
+
+  it('falls back to Your photos when Select all hits all_photos_disabled', async () => {
+    const photoIds = vi.fn(async () => {
+      throw new ApiError(403, 'all_photos_disabled', 'off');
+    });
+    const photos = vi.fn(async () => page([1, 2]));
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), photos, photoIds })} />);
+    await screen.findAllByTestId('photo-tile');
+    fireEvent.click(screen.getByTestId('tab-all'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all' })));
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    await waitFor(() => expect(screen.queryByTestId('tab-all')).toBeNull());
+    expect(screen.getByText('All photos is no longer available. Showing your photos.')).toBeTruthy();
+  });
+
+  it('downloads a single photo by plain navigation, not fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2]) });
+    render(<App api={api} />);
+    const tiles = await screen.findAllByTestId('photo-tile');
+    fireEvent.click(tiles[1]);
+    const dl = await screen.findByTestId('viewer-download');
+    expect(dl.tagName).toBe('A');
+    expect(dl.getAttribute('href')).toBe(api.downloadUrl(2));
+    expect(dl.hasAttribute('download')).toBe(true);
+    // fireEvent returns false when a handler called preventDefault().
+    expect(fireEvent.click(dl)).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks for a retake when the ticket is unknown (404)', async () => {
+    const selfieStatus = vi.fn(async (): Promise<SelfieStatus> => {
+      throw new ApiError(404, 'not_found', 'not found');
+    });
+    render(
+      <App
+        api={mockGuestApi({
+          ...withEvent({ session: { name: 'Mia', has_selfie: false } }),
+          uploadSelfie: async () => ({ ticket: 't' }),
+          selfieStatus,
+        })}
+      />,
+    );
+    await screen.findByRole('heading', { name: 'Take a selfie to find your photos' });
+    chooseFile();
+    expect(await screen.findByText(RETAKE)).toBeTruthy();
+    expect(screen.queryByText("This link doesn't match an event.")).toBeNull();
+    expect(screen.queryByTestId('selfie-status')).toBeNull();
+    expect((screen.getByTestId('selfie-file') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('rides out a server restart mid-queue, then asks for a retake', async () => {
+    const steps: (SelfieStatus | ApiError)[] = [
+      { state: 'queued', position: 1 },
+      new ApiError(0, 'network', ''),
+      new ApiError(502, 'http_502', ''),
+      new ApiError(404, 'not_found', 'not found'),
+    ];
+    const selfieStatus = vi.fn(async (): Promise<SelfieStatus> => {
+      const next = steps.shift()!;
+      if (next instanceof ApiError) throw next;
+      return next;
+    });
+    useFakeClock();
+    render(
+      <App
+        api={mockGuestApi({
+          ...withEvent({ session: { name: 'Mia', has_selfie: false } }),
+          uploadSelfie: async () => ({ ticket: 't' }),
+          selfieStatus,
+        })}
+      />,
+    );
+    await advance(0);
+    chooseFile();
+    await advance(0);
+    expect(screen.getByTestId('selfie-status').textContent).toBe("You're #1 in line");
+    await advance(1000); // network error: keep waiting
+    await advance(1000); // tunnel 502 while the server restarts: keep waiting
+    expect(screen.getByTestId('selfie-status')).toBeTruthy();
+    await advance(1000); // server is back but forgot the ticket
+    expect(screen.getByText(RETAKE)).toBeTruthy();
+    expect(screen.queryByTestId('selfie-status')).toBeNull();
+    expect(selfieStatus).toHaveBeenCalledTimes(4);
+  });
+
+  it('gives up with a connection message after a minute of failed polls', async () => {
+    const selfieStatus = vi.fn(async (): Promise<SelfieStatus> => {
+      throw new ApiError(0, 'network', '');
+    });
+    useFakeClock();
+    render(
+      <App
+        api={mockGuestApi({
+          ...withEvent({ session: { name: 'Mia', has_selfie: false } }),
+          uploadSelfie: async () => ({ ticket: 't' }),
+          selfieStatus,
+        })}
+      />,
+    );
+    await advance(0);
+    chooseFile();
+    await advance(61_000);
+    expect(screen.getByText("We can't reach the gallery. Check your connection and try again.")).toBeTruthy();
+    expect(screen.queryByTestId('selfie-status')).toBeNull();
+  });
+
+  it('Try again after a failed Show more restarts the list instead of appending', async () => {
+    let failNext = false;
+    const photos = vi.fn(async (q: { offset: number; adjust: number }) => {
+      if (failNext) {
+        failNext = false;
+        throw new ApiError(500, 'internal', 'boom');
+      }
+      return q.adjust === 0 ? page(range(1, 60), 100, 60) : page(range(200, 5));
+    });
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), photos })} />);
+    expect(await screen.findAllByTestId('photo-tile')).toHaveLength(60);
+    failNext = true;
+    fireEvent.click(screen.getByTestId('show-more'));
+    const retry = await screen.findByText('Try again');
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(5));
+    expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ adjust: 1, offset: 0 }));
   });
 });

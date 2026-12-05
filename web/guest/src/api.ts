@@ -49,7 +49,8 @@ async function toError(res: Response): Promise<ApiError> {
   }
   const header = Number(res.headers.get('Retry-After'));
   const retry = body.retry_after_secs ?? (Number.isFinite(header) && header > 0 ? header : undefined);
-  return new ApiError(res.status, body.error ?? `http_${res.status}`, body.message ?? res.statusText, retry);
+  // message stays empty unless the server sent one, so callers can tell real guest-facing text apart.
+  return new ApiError(res.status, body.error ?? `http_${res.status}`, body.message ?? '', retry);
 }
 
 async function call(url: string, init?: RequestInit): Promise<Response> {
@@ -65,6 +66,11 @@ async function call(url: string, init?: RequestInit): Promise<Response> {
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   return (await (await call(url, init)).json()) as T;
+}
+
+/** True for failures that may clear up on their own: no connection, or a proxy/tunnel error page. */
+export function isTransient(e: unknown): boolean {
+  return e instanceof ApiError && (e.code === 'network' || (e.status >= 500 && e.code.startsWith('http_')));
 }
 
 function post(body: unknown): RequestInit {
@@ -96,6 +102,10 @@ export function httpGuestApi(slug: string): GuestApi {
   };
 }
 
+export const ALL_PHOTOS_OFF = 'All photos is no longer available. Showing your photos.';
+export const DOWNLOADS_OFF = 'Downloads have been turned off for this event.';
+export const RETAKE = 'Something interrupted the search. Please take your selfie again.';
+
 /** Guest-facing text for an error from any GuestApi call. */
 export function errorMessage(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.';
@@ -112,6 +122,16 @@ export function errorMessage(e: unknown): string {
       return 'This event is closed.';
     case 'not_found':
       return "This link doesn't match an event.";
+    case 'invalid':
+      return e.message || 'Please check your name and phone or email, then try again.';
+    case 'all_photos_disabled':
+      return ALL_PHOTOS_OFF;
+    case 'downloads_disabled':
+      return DOWNLOADS_OFF;
+    case 'file_missing':
+      return "This photo isn't available to download right now.";
+    case 'no_selfie':
+      return RETAKE;
     case 'name_required':
       return 'Please enter your name.';
     case 'contact_required':

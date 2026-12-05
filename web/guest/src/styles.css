@@ -783,7 +783,7 @@ label.btn {
   position: fixed;
   left: 50%;
   bottom: calc(24px + var(--safe-bottom));
-  z-index: 30;
+  z-index: 50; /* above the viewer, which shows download errors */
   width: max-content;
   max-width: calc(100% - 32px);
   padding: 12px 18px;
