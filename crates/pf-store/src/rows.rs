@@ -1,0 +1,179 @@
+//! Row and parameter types returned by and passed to [`crate::Store`].
+
+use pf_core::api::{DownloadMode, EventStatus, LogKind};
+use pf_core::types::{BBox, EventId, FaceId, GuestId, PhotoId};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventRow {
+    pub id: EventId,
+    pub slug: String,
+    pub name: String,
+    pub photo_dir: String,
+    pub password_hash: String,
+    pub password_version: i64,
+    pub cover_photo_id: Option<PhotoId>,
+    pub status: EventStatus,
+    pub match_threshold: f32,
+    pub allow_all_photos: bool,
+    pub download_mode: DownloadMode,
+    pub require_contact: bool,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewEvent {
+    pub slug: String,
+    pub name: String,
+    pub photo_dir: String,
+    pub password_hash: String,
+    pub created_at: i64,
+}
+
+/// `None` leaves a field unchanged. `cover_photo_id: Some(None)` clears the cover.
+/// `password_hash: Some(_)` also increments `password_version`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventUpdate {
+    pub name: Option<String>,
+    pub photo_dir: Option<String>,
+    pub password_hash: Option<String>,
+    pub cover_photo_id: Option<Option<PhotoId>>,
+    pub status: Option<EventStatus>,
+    pub match_threshold: Option<f32>,
+    pub allow_all_photos: Option<bool>,
+    pub download_mode: Option<DownloadMode>,
+    pub require_contact: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventCounts {
+    pub photos: u32,
+    pub faces: u32,
+    pub guests: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhotoFile {
+    pub id: PhotoId,
+    pub rel_path: String,
+    pub file_size: u64,
+    pub mtime_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewPhoto {
+    pub event_id: EventId,
+    pub rel_path: String,
+    pub file_size: u64,
+    pub mtime_ms: i64,
+    pub width: u32,
+    pub height: u32,
+    pub indexed_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewFace {
+    pub bbox: BBox,
+    pub det_score: f32,
+    pub embedding: Vec<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhotoRow {
+    pub id: PhotoId,
+    pub event_id: EventId,
+    pub rel_path: String,
+    pub file_size: u64,
+    pub width: u32,
+    pub height: u32,
+    pub face_count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceRow {
+    pub face_id: FaceId,
+    pub photo_id: PhotoId,
+    pub embedding: Vec<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexErrorRow {
+    pub rel_path: String,
+    pub file_size: u64,
+    pub mtime_ms: i64,
+    pub message: String,
+    pub ts: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewGuest {
+    pub event_id: EventId,
+    pub name: String,
+    pub contact: Option<String>,
+    pub token_hash: [u8; 32],
+    pub password_version: i64,
+    pub ip: Option<String>,
+    pub country: Option<String>,
+    pub user_agent: Option<String>,
+    pub now: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestRow {
+    pub id: GuestId,
+    pub event_id: EventId,
+    pub name: String,
+    pub contact: Option<String>,
+    pub password_version: i64,
+    pub ip: Option<String>,
+    pub country: Option<String>,
+    pub user_agent: Option<String>,
+    pub created_at: i64,
+    pub last_seen: i64,
+    pub revoked_at: Option<i64>,
+}
+
+/// A guest with access-log counts; `downloads` counts both `download` and `zip` rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestSummary {
+    pub guest: GuestRow,
+    pub searches: u32,
+    pub views: u32,
+    pub downloads: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewLogEntry {
+    pub ts: i64,
+    pub event_id: EventId,
+    pub guest_id: Option<GuestId>,
+    pub kind: LogKind,
+    pub detail: serde_json::Value,
+    pub ip: Option<String>,
+    pub country: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogRow {
+    pub id: i64,
+    pub ts: i64,
+    pub event_id: EventId,
+    pub event_name: String,
+    pub guest_id: Option<GuestId>,
+    pub guest_name: Option<String>,
+    pub contact: Option<String>,
+    pub kind: LogKind,
+    pub detail: serde_json::Value,
+    pub ip: Option<String>,
+    pub country: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+/// `limit == 0` means no limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogFilter {
+    pub event_id: Option<EventId>,
+    pub guest_id: Option<GuestId>,
+    pub offset: u32,
+    pub limit: u32,
+}

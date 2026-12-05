@@ -1,0 +1,599 @@
+use std::path::Path;
+
+use pf_core::Error;
+use pf_core::api::{DownloadMode, EventStatus, LogKind};
+use pf_core::types::{BBox, EventId, GuestId, PhotoId};
+use pf_store::*;
+use serde_json::json;
+
+fn store() -> Store {
+    Store::open_in_memory().expect("open in-memory store")
+}
+
+fn new_event(slug: &str, created_at: i64) -> NewEvent {
+    NewEvent {
+        slug: slug.to_string(),
+        name: format!("Event {slug}"),
+        photo_dir: format!("C:/photos/{slug}"),
+        password_hash: "hash-1".to_string(),
+        created_at,
+    }
+}
+
+fn new_photo(event_id: EventId, rel_path: &str) -> NewPhoto {
+    NewPhoto {
+        event_id,
+        rel_path: rel_path.to_string(),
+        file_size: 1234,
+        mtime_ms: 1_700_000_000_000,
+        width: 4000,
+        height: 3000,
+        indexed_at: 1_700_000_100,
+    }
+}
+
+fn face(seed: f32) -> NewFace {
+    NewFace {
+        bbox: BBox {
+            x: 10.0,
+            y: 20.0,
+            w: 100.0,
+            h: 120.0,
+        },
+        det_score: 0.9,
+        embedding: (0..512).map(|i| i as f32 * 0.001 + seed).collect(),
+    }
+}
+
+fn add_photo(s: &Store, event_id: EventId, rel_path: &str, faces: usize) -> PhotoId {
+    let faces: Vec<NewFace> = (0..faces).map(|i| face(i as f32)).collect();
+    s.insert_photo(new_photo(event_id, rel_path), &faces)
+        .expect("insert photo")
+        .0
+}
+
+fn new_guest(event_id: EventId, name: &str, token: u8, now: i64) -> NewGuest {
+    NewGuest {
+        event_id,
+        name: name.to_string(),
+        contact: Some(format!("{name}@example.com")),
+        token_hash: [token; 32],
+        password_version: 1,
+        ip: Some("203.0.113.7".to_string()),
+        country: Some("IN".to_string()),
+        user_agent: Some("Mozilla/5.0".to_string()),
+        now,
+    }
+}
+
+fn log(s: &Store, ts: i64, event_id: EventId, guest_id: Option<GuestId>, kind: LogKind) {
+    s.log_access(NewLogEntry {
+        ts,
+        event_id,
+        guest_id,
+        kind,
+        detail: json!({ "ts": ts }),
+        ip: Some("203.0.113.7".to_string()),
+        country: None,
+        user_agent: Some("UA".to_string()),
+    })
+    .expect("log access");
+}
+
+fn count(conn: &rusqlite::Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .expect("count rows")
+}
+
+fn raw(path: &Path) -> rusqlite::Connection {
+    rusqlite::Connection::open(path).expect("open raw connection")
+}
+
+#[test]
+fn open_twice_is_idempotent_and_wal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    {
+        let s = Store::open(&path).unwrap();
+        s.set_setting("port", "8470").unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.get_setting("port").unwrap().as_deref(), Some("8470"));
+
+    let conn = raw(&path);
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode.to_lowercase(), "wal");
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+}
+
+#[test]
+fn settings_round_trip() {
+    let s = store();
+    assert_eq!(s.get_setting("cookie_key").unwrap(), None);
+    s.set_setting("cookie_key", "abc").unwrap();
+    assert_eq!(s.get_setting("cookie_key").unwrap().as_deref(), Some("abc"));
+    s.set_setting("cookie_key", "def").unwrap();
+    assert_eq!(s.get_setting("cookie_key").unwrap().as_deref(), Some("def"));
+}
+
+#[test]
+fn create_event_uses_defaults_and_lists_newest_first() {
+    let s = store();
+    let a = s.create_event(new_event("alpha", 100)).unwrap();
+    let b = s.create_event(new_event("beta", 200)).unwrap();
+    assert_eq!(a.slug, "alpha");
+    assert_eq!(a.name, "Event alpha");
+    assert_eq!(a.password_version, 1);
+    assert_eq!(a.cover_photo_id, None);
+    assert_eq!(a.status, EventStatus::Open);
+    assert_eq!(a.match_threshold, pf_core::config::DEFAULT_MATCH_THRESHOLD);
+    assert!(a.allow_all_photos);
+    assert_eq!(a.download_mode, DownloadMode::Originals);
+    assert!(!a.require_contact);
+    assert_eq!(a.created_at, 100);
+
+    let ids: Vec<EventId> = s.list_events().unwrap().iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec![b.id, a.id]);
+    assert_eq!(s.get_event(a.id).unwrap(), Some(a.clone()));
+    assert_eq!(s.get_event_by_slug("beta").unwrap(), Some(b));
+    assert_eq!(s.get_event(9999).unwrap(), None);
+    assert_eq!(s.get_event_by_slug("nope").unwrap(), None);
+}
+
+#[test]
+fn duplicate_slug_is_slug_taken() {
+    let s = store();
+    s.create_event(new_event("party", 1)).unwrap();
+    let err = s.create_event(new_event("party", 2)).unwrap_err();
+    assert!(
+        matches!(err, Error::Invalid(ref c) if c == "slug_taken"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn password_change_bumps_version() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+
+    let renamed = s
+        .update_event(
+            e.id,
+            EventUpdate {
+                name: Some("Renamed".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(renamed.name, "Renamed");
+    assert_eq!(renamed.password_version, 1);
+    assert_eq!(renamed.password_hash, "hash-1");
+
+    let changed = s
+        .update_event(
+            e.id,
+            EventUpdate {
+                password_hash: Some("hash-2".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(changed.password_hash, "hash-2");
+    assert_eq!(changed.password_version, 2);
+    assert_eq!(changed.name, "Renamed");
+}
+
+#[test]
+fn update_event_sets_every_field() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let u = s
+        .update_event(
+            e.id,
+            EventUpdate {
+                name: None,
+                photo_dir: Some("D:/new".into()),
+                password_hash: None,
+                cover_photo_id: None,
+                status: Some(EventStatus::Locked),
+                match_threshold: Some(0.33),
+                allow_all_photos: Some(false),
+                download_mode: Some(DownloadMode::Previews),
+                require_contact: Some(true),
+            },
+        )
+        .unwrap();
+    assert_eq!(u.photo_dir, "D:/new");
+    assert_eq!(u.status, EventStatus::Locked);
+    assert_eq!(u.match_threshold, 0.33);
+    assert!(!u.allow_all_photos);
+    assert_eq!(u.download_mode, DownloadMode::Previews);
+    assert!(u.require_contact);
+    assert_eq!(s.get_event(e.id).unwrap(), Some(u));
+
+    let u = s
+        .update_event(
+            e.id,
+            EventUpdate {
+                status: Some(EventStatus::Closed),
+                download_mode: Some(DownloadMode::None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(u.status, EventStatus::Closed);
+    assert_eq!(u.download_mode, DownloadMode::None);
+
+    let err = s.update_event(9999, EventUpdate::default()).unwrap_err();
+    assert!(matches!(err, Error::NotFound), "{err:?}");
+}
+
+#[test]
+fn cover_can_be_set_and_cleared() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let p = add_photo(&s, e.id, "a.jpg", 0);
+    let set = s
+        .update_event(
+            e.id,
+            EventUpdate {
+                cover_photo_id: Some(Some(p)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(set.cover_photo_id, Some(p));
+    let kept = s
+        .update_event(
+            e.id,
+            EventUpdate {
+                name: Some("x".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(kept.cover_photo_id, Some(p));
+    let cleared = s
+        .update_event(
+            e.id,
+            EventUpdate {
+                cover_photo_id: Some(None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(cleared.cover_photo_id, None);
+}
+
+#[test]
+fn insert_photo_round_trips_embeddings() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let faces = vec![face(0.0), face(1.0)];
+    let (pid, face_ids) = s.insert_photo(new_photo(e.id, "a.jpg"), &faces).unwrap();
+    assert_eq!(face_ids.len(), 2);
+
+    let photo = s.get_photo(e.id, pid).unwrap().unwrap();
+    assert_eq!(photo.face_count, 2);
+    assert_eq!(photo.rel_path, "a.jpg");
+    assert_eq!(photo.file_size, 1234);
+    assert_eq!((photo.width, photo.height), (4000, 3000));
+    assert_eq!(photo.event_id, e.id);
+
+    let loaded = s.load_faces(e.id).unwrap();
+    assert_eq!(loaded.len(), 2);
+    for (row, (fid, src)) in loaded.iter().zip(face_ids.iter().zip(&faces)) {
+        assert_eq!(row.face_id, *fid);
+        assert_eq!(row.photo_id, pid);
+        let got: Vec<u32> = row.embedding.iter().map(|f| f.to_bits()).collect();
+        let want: Vec<u32> = src.embedding.iter().map(|f| f.to_bits()).collect();
+        assert_eq!(got, want);
+    }
+
+    let files = s.list_photo_files(e.id).unwrap();
+    assert_eq!(
+        files,
+        vec![PhotoFile {
+            id: pid,
+            rel_path: "a.jpg".into(),
+            file_size: 1234,
+            mtime_ms: 1_700_000_000_000,
+        }]
+    );
+    let counts = s.event_counts(e.id).unwrap();
+    assert_eq!((counts.photos, counts.faces, counts.guests), (1, 2, 0));
+}
+
+#[test]
+fn insert_photo_clears_previous_error() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let err = IndexErrorRow {
+        rel_path: "a.jpg".into(),
+        file_size: 10,
+        mtime_ms: 20,
+        message: "decode failed".into(),
+        ts: 30,
+    };
+    s.record_index_error(e.id, err.clone()).unwrap();
+    s.record_index_error(
+        e.id,
+        IndexErrorRow {
+            message: "still broken".into(),
+            ts: 31,
+            ..err.clone()
+        },
+    )
+    .unwrap();
+    let listed = s.list_index_errors(e.id).unwrap();
+    assert_eq!(listed.len(), 1, "upsert by (event, rel_path)");
+    assert_eq!(listed[0].message, "still broken");
+    assert_eq!(listed[0].ts, 31);
+
+    add_photo(&s, e.id, "a.jpg", 1);
+    assert!(s.list_index_errors(e.id).unwrap().is_empty());
+}
+
+#[test]
+fn insert_photo_replaces_same_path() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    add_photo(&s, e.id, "a.jpg", 2);
+    let p2 = add_photo(&s, e.id, "a.jpg", 1);
+    assert_eq!(s.list_photo_ids(e.id).unwrap(), vec![p2]);
+    assert_eq!(s.load_faces(e.id).unwrap().len(), 1);
+}
+
+#[test]
+fn list_photos_orders_by_rel_path_and_pages() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let b = add_photo(&s, e.id, "b.jpg", 0);
+    let a = add_photo(&s, e.id, "a.jpg", 0);
+    let c = add_photo(&s, e.id, "sub/c.jpg", 0);
+
+    let all: Vec<String> = s
+        .list_photos(e.id, 0, 100)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.rel_path)
+        .collect();
+    assert_eq!(all, vec!["a.jpg", "b.jpg", "sub/c.jpg"]);
+
+    let page = s.list_photos(e.id, 1, 1).unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].rel_path, "b.jpg");
+
+    assert_eq!(s.list_photo_ids(e.id).unwrap(), vec![a, b, c]);
+}
+
+#[test]
+fn get_photos_by_ids_keeps_order_drops_foreign() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let other = s.create_event(new_event("other", 2)).unwrap();
+    let p1 = add_photo(&s, e.id, "1.jpg", 0);
+    let p2 = add_photo(&s, e.id, "2.jpg", 0);
+    let foreign = add_photo(&s, other.id, "x.jpg", 0);
+
+    let got: Vec<PhotoId> = s
+        .get_photos_by_ids(e.id, &[p2, foreign, p1, 999])
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(got, vec![p2, p1]);
+    assert_eq!(s.get_photo(e.id, foreign).unwrap(), None);
+}
+
+#[test]
+fn delete_photos_cascades_faces() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let p1 = add_photo(&s, e.id, "1.jpg", 2);
+    let p2 = add_photo(&s, e.id, "2.jpg", 1);
+    s.update_event(
+        e.id,
+        EventUpdate {
+            cover_photo_id: Some(Some(p1)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    s.delete_photos(&[p1, p2]).unwrap();
+    assert!(s.load_faces(e.id).unwrap().is_empty());
+    assert!(s.list_photo_ids(e.id).unwrap().is_empty());
+    assert_eq!(s.get_event(e.id).unwrap().unwrap().cover_photo_id, None);
+    s.delete_photos(&[]).unwrap();
+}
+
+#[test]
+fn delete_event_leaves_no_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    let s = Store::open(&path).unwrap();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let keep = s.create_event(new_event("keep", 2)).unwrap();
+    add_photo(&s, e.id, "a.jpg", 2);
+    s.record_index_error(
+        e.id,
+        IndexErrorRow {
+            rel_path: "bad.jpg".into(),
+            file_size: 1,
+            mtime_ms: 2,
+            message: "boom".into(),
+            ts: 3,
+        },
+    )
+    .unwrap();
+    let g = s.create_guest(new_guest(e.id, "ann", 1, 10)).unwrap();
+    log(&s, 11, e.id, Some(g.id), LogKind::Enter);
+
+    s.delete_event(e.id).unwrap();
+    assert_eq!(s.get_event(e.id).unwrap(), None);
+    assert!(s.get_event(keep.id).unwrap().is_some());
+
+    let conn = raw(&path);
+    for table in ["photos", "faces", "guests", "access_log", "index_errors"] {
+        assert_eq!(count(&conn, table), 0, "{table}");
+    }
+    assert_eq!(count(&conn, "events"), 1);
+}
+
+#[test]
+fn guest_token_lookup_and_revoke() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let g = s.create_guest(new_guest(e.id, "ann", 7, 100)).unwrap();
+    assert_eq!(g.name, "ann");
+    assert_eq!(g.contact.as_deref(), Some("ann@example.com"));
+    assert_eq!(g.password_version, 1);
+    assert_eq!((g.created_at, g.last_seen, g.revoked_at), (100, 100, None));
+    assert_eq!(g.ip.as_deref(), Some("203.0.113.7"));
+    assert_eq!(g.country.as_deref(), Some("IN"));
+    assert_eq!(g.user_agent.as_deref(), Some("Mozilla/5.0"));
+
+    assert_eq!(s.find_guest_by_token(&[7; 32]).unwrap(), Some(g.clone()));
+    assert_eq!(s.find_guest_by_token(&[8; 32]).unwrap(), None);
+    assert_eq!(s.get_guest(g.id).unwrap(), Some(g.clone()));
+    assert_eq!(s.get_guest(9999).unwrap(), None);
+
+    s.touch_guest(g.id, 150).unwrap();
+    assert_eq!(s.get_guest(g.id).unwrap().unwrap().last_seen, 150);
+
+    s.revoke_guest(g.id, 200).unwrap();
+    let revoked = s.find_guest_by_token(&[7; 32]).unwrap().unwrap();
+    assert_eq!(revoked.revoked_at, Some(200));
+}
+
+#[test]
+fn guest_summary_counts_by_kind() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let other = s.create_event(new_event("other", 2)).unwrap();
+    let ann = s.create_guest(new_guest(e.id, "ann", 1, 10)).unwrap();
+    let bob = s.create_guest(new_guest(e.id, "bob", 2, 10)).unwrap();
+    let cat = s.create_guest(new_guest(other.id, "cat", 3, 10)).unwrap();
+    s.touch_guest(bob.id, 50).unwrap();
+    s.touch_guest(cat.id, 40).unwrap();
+
+    let kinds = [
+        LogKind::Enter,
+        LogKind::Search,
+        LogKind::Search,
+        LogKind::View,
+        LogKind::View,
+        LogKind::View,
+        LogKind::Download,
+        LogKind::Zip,
+    ];
+    for (i, kind) in kinds.into_iter().enumerate() {
+        log(&s, 20 + i as i64, e.id, Some(ann.id), kind);
+    }
+    log(&s, 30, e.id, Some(bob.id), LogKind::View);
+    log(&s, 31, e.id, None, LogKind::EnterFailed);
+
+    let all = s.list_guests(None).unwrap();
+    let order: Vec<GuestId> = all.iter().map(|g| g.guest.id).collect();
+    assert_eq!(order, vec![bob.id, cat.id, ann.id], "last_seen DESC");
+
+    let for_event = s.list_guests(Some(e.id)).unwrap();
+    assert_eq!(for_event.len(), 2);
+    let a = for_event.iter().find(|g| g.guest.id == ann.id).unwrap();
+    assert_eq!((a.searches, a.views, a.downloads), (2, 3, 2));
+    let b = for_event.iter().find(|g| g.guest.id == bob.id).unwrap();
+    assert_eq!((b.searches, b.views, b.downloads), (0, 1, 0));
+    let c = &s.list_guests(Some(other.id)).unwrap()[0];
+    assert_eq!((c.searches, c.views, c.downloads), (0, 0, 0));
+    assert_eq!(s.event_counts(e.id).unwrap().guests, 2);
+}
+
+#[test]
+fn log_filters_by_event_and_guest_newest_first() {
+    let s = store();
+    let e1 = s.create_event(new_event("one", 1)).unwrap();
+    let e2 = s.create_event(new_event("two", 2)).unwrap();
+    let ann = s.create_guest(new_guest(e1.id, "ann", 1, 10)).unwrap();
+    let bob = s.create_guest(new_guest(e2.id, "bob", 2, 10)).unwrap();
+
+    log(&s, 100, e1.id, Some(ann.id), LogKind::Enter);
+    log(&s, 300, e1.id, Some(ann.id), LogKind::View);
+    log(&s, 300, e1.id, None, LogKind::EnterFailed); // same ts, higher id
+    log(&s, 200, e2.id, Some(bob.id), LogKind::Search);
+
+    let all = s.query_log(&LogFilter::default()).unwrap();
+    let ts: Vec<i64> = all.iter().map(|r| r.ts).collect();
+    assert_eq!(ts, vec![300, 300, 200, 100]);
+    assert_eq!(all[0].kind, LogKind::EnterFailed);
+    assert_eq!(all[0].guest_id, None);
+    assert_eq!(all[0].guest_name, None);
+    assert_eq!(all[1].kind, LogKind::View);
+    assert_eq!(all[1].guest_name.as_deref(), Some("ann"));
+    assert_eq!(all[1].contact.as_deref(), Some("ann@example.com"));
+    assert_eq!(all[1].event_name, "Event one");
+    assert_eq!(all[1].detail, json!({ "ts": 300 }));
+    assert_eq!(all[1].ip.as_deref(), Some("203.0.113.7"));
+    assert_eq!(all[1].user_agent.as_deref(), Some("UA"));
+    assert_eq!(all[1].country, None);
+
+    let only_e1 = s
+        .query_log(&LogFilter {
+            event_id: Some(e1.id),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(only_e1.len(), 3);
+    assert!(only_e1.iter().all(|r| r.event_id == e1.id));
+
+    let only_bob = s
+        .query_log(&LogFilter {
+            guest_id: Some(bob.id),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(only_bob.len(), 1);
+    assert_eq!(only_bob[0].kind, LogKind::Search);
+    assert_eq!(only_bob[0].event_name, "Event two");
+
+    let page = s
+        .query_log(&LogFilter {
+            offset: 1,
+            limit: 2,
+            ..Default::default()
+        })
+        .unwrap();
+    let ts: Vec<i64> = page.iter().map(|r| r.ts).collect();
+    assert_eq!(ts, vec![300, 200]);
+}
+
+#[test]
+fn admin_session_expiry() {
+    let s = store();
+    let k1 = [1u8; 32];
+    let k2 = [2u8; 32];
+    let k3 = [3u8; 32];
+    s.create_admin_session(&k1, 100, 200).unwrap();
+    assert!(s.admin_session_valid(&k1, 150).unwrap());
+    assert!(!s.admin_session_valid(&k1, 200).unwrap());
+    assert!(!s.admin_session_valid(&k1, 250).unwrap());
+    assert!(!s.admin_session_valid(&k2, 150).unwrap());
+
+    s.create_admin_session(&k2, 100, 1000).unwrap();
+    s.create_admin_session(&k3, 100, 1000).unwrap();
+    s.delete_admin_session(&k3).unwrap();
+    assert!(!s.admin_session_valid(&k3, 150).unwrap());
+
+    s.create_admin_session(&k3, 100, 1000).unwrap();
+    s.delete_admin_sessions_except(Some(&k2)).unwrap();
+    assert!(s.admin_session_valid(&k2, 150).unwrap());
+    assert!(!s.admin_session_valid(&k3, 150).unwrap());
+
+    s.delete_admin_sessions_except(None).unwrap();
+    assert!(!s.admin_session_valid(&k2, 150).unwrap());
+}
