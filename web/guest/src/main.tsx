@@ -6,8 +6,8 @@ import './styles.css';
 
 async function pickApi(): Promise<GuestApi | null> {
   const slug = slugFromPath(location.pathname);
-  // `npm run dev:mock` runs Vite in mode "mock"; VITE_MOCK also switches it on.
-  if (import.meta.env.VITE_MOCK || import.meta.env.MODE === 'mock') {
+  // `npm run dev:mock` loads .env.mock, which sets VITE_MOCK.
+  if (import.meta.env.VITE_MOCK) {
     const { mockGuestApi } = await import('./mock');
     const mockSlug = slug ?? new URLSearchParams(location.search).get('slug') ?? 'demo';
     const mock = mockGuestApi();

@@ -12,6 +12,10 @@ interface Props {
 
 type Field = 'name' | 'contact' | 'password';
 
+// Same limits the server enforces (it answers 422 invalid beyond them).
+export const NAME_MAX = 80;
+export const CONTACT_MAX = 120;
+
 const BLOCKED: Partial<Record<EventPublic['status'], string>> = {
   locked: "This event isn't accepting new guests.",
   closed: 'This event is closed.',
@@ -38,7 +42,9 @@ export function Landing({ api, event, initialName, onEntered }: Props) {
     if (busy) return;
     const problems: Partial<Record<Field, string>> = {};
     if (!name.trim()) problems.name = 'Please enter your name.';
+    else if (name.trim().length > NAME_MAX) problems.name = 'That name is too long.';
     if (event.require_contact && !contact.trim()) problems.contact = 'Please enter a phone number or email.';
+    else if (contact.trim().length > CONTACT_MAX) problems.contact = 'That phone number or email is too long.';
     if (!password) problems.password = 'Please enter the event password.';
     setInvalid(problems);
     const first = (['name', 'contact', 'password'] as Field[]).find((f) => problems[f]);
@@ -112,6 +118,7 @@ export function Landing({ api, event, initialName, onEntered }: Props) {
                 {...fieldProps('name')}
                 type="text"
                 autoComplete="name"
+                maxLength={NAME_MAX}
                 autoCapitalize="words"
                 enterKeyHint="next"
                 value={name}
@@ -125,6 +132,7 @@ export function Landing({ api, event, initialName, onEntered }: Props) {
                 {...fieldProps('contact')}
                 type="text"
                 autoComplete="email"
+                maxLength={CONTACT_MAX}
                 autoCapitalize="off"
                 enterKeyHint="next"
                 value={contact}

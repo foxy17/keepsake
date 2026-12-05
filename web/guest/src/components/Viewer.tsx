@@ -1,5 +1,6 @@
 import type { PhotoItem } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { fetchDownload } from '../api';
 
 export const SWIPE_PX = 50;
 
@@ -15,6 +16,21 @@ interface Props {
   onIndex(index: number): void;
   onClose(): void;
   onNeedMore(): void;
+  /** A refused or failed single download (downloads_disabled, file_missing, 401, network). */
+  onDownloadError(e: unknown): void;
+}
+
+/** Hand a fetched blob to the browser as a download. */
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.hidden = true;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function Icon({ d, size = 22 }: { d: string; size?: number }) {
@@ -26,13 +42,14 @@ function Icon({ d, size = 22 }: { d: string; size?: number }) {
 }
 
 export function Viewer(props: Props) {
-  const { items, index, total, hasMore, thumbUrl, previewUrl, downloadUrl, onClose, onNeedMore } = props;
+  const { items, index, total, hasMore, thumbUrl, previewUrl, downloadUrl, onClose, onNeedMore, onDownloadError } = props;
   const photo = items[index];
   const hasPrev = index > 0;
   const hasNext = index < items.length - 1;
   // Keyed by id: a cached preview can fire load before any effect runs.
   const [loadedId, setLoadedId] = useState<number | null>(null);
   const [dragX, setDragX] = useState(0);
+  const [downloading, setDownloading] = useState(false);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const latest = useRef(props);
@@ -73,6 +90,23 @@ export function Viewer(props: Props) {
 
   if (!photo) return null;
 
+  // Fetched rather than followed, so a refusal (downloads turned off, original moved) shows a
+  // message here instead of a failed or JSON download in the browser.
+  async function download(e: MouseEvent) {
+    e.preventDefault();
+    if (!downloadUrl || downloading) return;
+    const id = photo.id;
+    setDownloading(true);
+    try {
+      const { blob, filename } = await fetchDownload(downloadUrl(id));
+      saveBlob(blob, filename ?? `photo-${id}.jpg`);
+    } catch (err) {
+      onDownloadError(err);
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   function onTouchStart(e: TouchEvent) {
     if (e.touches.length !== 1) {
       touch.current = null;
@@ -111,8 +145,20 @@ export function Viewer(props: Props) {
           {index + 1} of {total}
         </span>
         {downloadUrl ? (
-          <a class="icon-btn viewer-dl" data-testid="viewer-download" href={downloadUrl(photo.id)} download aria-label="Download">
-            <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
+          <a
+            class="icon-btn viewer-dl"
+            data-testid="viewer-download"
+            href={downloadUrl(photo.id)}
+            download
+            aria-label="Download"
+            aria-busy={downloading}
+            onClick={download}
+          >
+            {downloading ? (
+              <span class="spinner spinner-sm" aria-hidden="true" />
+            ) : (
+              <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
+            )}
           </a>
         ) : (
           <span class="icon-btn" aria-hidden="true" />

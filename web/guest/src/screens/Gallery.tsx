@@ -1,6 +1,6 @@
 import type { EventPublic, GuestPage, PhotoItem, Scope } from '@photofinder/shared';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { errorMessage, type GuestApi } from '../api';
+import { ALL_PHOTOS_OFF, ApiError, DOWNLOADS_OFF, errorMessage, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectBar } from '../components/SelectBar';
@@ -71,7 +71,11 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
   const [list, setList] = useState<ListState>(EMPTY_LIST);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // offset says what Try again re-requests: 0 restarts the list, otherwise the failed next page.
+  const [error, setError] = useState<{ message: string; offset: number } | null>(null);
+  // The owner can turn these off while a guest is browsing; the server's refusal flips them.
+  const [allOff, setAllOff] = useState(!event.allow_all_photos);
+  const [downloadsOff, setDownloadsOff] = useState(event.download_mode === 'none');
   const [selecting, setSelecting] = useState(false);
   const [selection, setSelection] = useState(() => new Selection());
   const [selectingAll, setSelectingAll] = useState(false);
@@ -80,8 +84,32 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
   const request = useRef(0);
   const busy = useRef(false);
 
-  const canDownload = event.download_mode !== 'none';
-  const scope: Scope = event.allow_all_photos ? tab : 'mine';
+  const canDownload = !downloadsOff;
+  const scope: Scope = allOff ? 'mine' : tab;
+
+  /** Errors the gallery recovers from by itself. Returns true when handled. */
+  function recover(e: unknown): boolean {
+    if (onSessionError(e)) return true;
+    if (!(e instanceof ApiError)) return false;
+    if (e.code === 'all_photos_disabled') {
+      setAllOff(true);
+      setTab('mine');
+      setList(EMPTY_LIST);
+      setViewer(null);
+      stopSelecting();
+      setToast(ALL_PHOTOS_OFF);
+      return true;
+    }
+    if (e.code === 'downloads_disabled') {
+      setDownloadsOff(true);
+      stopSelecting();
+      setToast(DOWNLOADS_OFF);
+      return true;
+    }
+    return false;
+  }
+  const recoverRef = useRef(recover);
+  recoverRef.current = recover;
 
   const fetchPage = useCallback(
     async (offset: number) => {
@@ -100,8 +128,8 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
           loaded: true,
         }));
       } catch (e) {
-        if (id !== request.current || onSessionError(e)) return;
-        setError(errorMessage(e));
+        if (id !== request.current || recoverRef.current(e)) return;
+        setError({ message: errorMessage(e), offset });
       } finally {
         if (id === request.current) {
           busy.current = false;
@@ -110,7 +138,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
         }
       }
     },
-    [api, scope, adjust, onSessionError],
+    [api, scope, adjust],
   );
 
   useEffect(() => {
@@ -159,7 +187,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
       const { ids } = await api.photoIds(scope, adjust);
       setSelection((s) => s.selectAll(ids));
     } catch (e) {
-      if (!onSessionError(e)) setToast(errorMessage(e));
+      if (!recover(e)) setToast(errorMessage(e));
     } finally {
       setSelectingAll(false);
     }
@@ -204,7 +232,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
           >
             Your photos
           </button>
-          {event.allow_all_photos && (
+          {!allOff && (
             <button
               type="button"
               role="tab"
@@ -256,8 +284,8 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
 
       {error && (
         <div class="alert gallery-alert" role="alert">
-          <span>{error}</span>
-          <button type="button" class="link-btn" onClick={() => void fetchPage(list.next ?? 0)}>
+          <span>{error.message}</span>
+          <button type="button" class="link-btn" onClick={() => void fetchPage(error.offset)}>
             Try again
           </button>
         </div>
@@ -317,6 +345,9 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
           onIndex={setViewer}
           onClose={() => setViewer(null)}
           onNeedMore={loadMore}
+          onDownloadError={(e) => {
+            if (!recover(e)) setToast(errorMessage(e));
+          }}
         />
       )}
     </div>
