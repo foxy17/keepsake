@@ -38,7 +38,11 @@ pub struct ArcFaceEmbedder {
 }
 
 impl ArcFaceEmbedder {
-    /// Loads the model on `provider` and runs one warm-up inference. Errors if either fails.
+    /// Loads the model on `provider` and runs warm-up inferences. Errors if either fails.
+    ///
+    /// On DirectML the warm-up covers batch 1 and the largest batch `embed` sends
+    /// (`MAX_BATCH`), so shape or memory problems show up here and the engine can fall back
+    /// to CPU at load.
     pub fn new(path: &Path, provider: Provider, intra_threads: usize) -> Result<Self> {
         let session = match provider {
             Provider::DirectMl => directml_session(path, intra_threads)?,
@@ -56,22 +60,12 @@ impl ArcFaceEmbedder {
             session: Mutex::new(session),
             provider,
         };
-        // Batch sizes 1 and 2, so a provider that only copes with one fails here, not later.
         let blank = RgbImage::new(ALIGNED_SIZE, ALIGNED_SIZE);
         emb.embed(std::slice::from_ref(&blank))?;
-        emb.embed(&[blank.clone(), blank])?;
-        Ok(emb)
-    }
-
-    /// Loads on DirectML when asked and possible, otherwise on CPU.
-    pub fn load(path: &Path, use_directml: bool, intra_threads: usize) -> Result<Self> {
-        if use_directml {
-            match Self::new(path, Provider::DirectMl, intra_threads) {
-                Ok(e) => return Ok(e),
-                Err(e) => tracing::warn!("ArcFace on DirectML failed, using CPU: {e}"),
-            }
+        if provider == Provider::DirectMl {
+            emb.embed(&vec![blank; MAX_BATCH])?;
         }
-        Self::new(path, Provider::Cpu, intra_threads)
+        Ok(emb)
     }
 
     pub fn provider(&self) -> Provider {

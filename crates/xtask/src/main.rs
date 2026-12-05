@@ -100,9 +100,13 @@ fn fetch_assets(assets: &Path) -> Result<()> {
 
     let lfw = assets.join("lfw");
     fetch(&LFW_PAIRS, &lfw)?;
-    if lfw.join(LFW_MARKER).is_file() {
+    if lfw.join(LFW_MARKER).is_file() && lfw.join("lfw").is_dir() {
         println!("  {:<24} already extracted", LFW_TGZ.name);
     } else {
+        // A stale marker (images deleted) must not survive an interrupted re-extraction.
+        if lfw.join(LFW_MARKER).exists() {
+            fs::remove_file(lfw.join(LFW_MARKER))?;
+        }
         let tgz = fetch(&LFW_TGZ, &assets.join("downloads"))?;
         extract_tgz(&tgz, &lfw)?;
         fs::write(lfw.join(LFW_MARKER), b"")?;

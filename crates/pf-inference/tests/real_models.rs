@@ -188,3 +188,95 @@ fn analyze_timed_reports_faces() {
     assert_eq!(timing.faces, faces.len());
     assert!(timing.detect_ms > 0.0 && timing.embed_ms > 0.0);
 }
+
+fn iou(a: &pf_core::types::BBox, b: &pf_core::types::BBox) -> f32 {
+    let ix = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let iy = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    if ix <= 0.0 || iy <= 0.0 {
+        return 0.0;
+    }
+    ix * iy / (a.w * a.h + b.w * b.h - ix * iy)
+}
+
+/// `rel` upscaled by `factor` (CatmullRom), then centre-cropped to at most `crop` px square.
+fn upscaled(rel: &str, factor: u32, crop: u32) -> image::RgbImage {
+    let img = load(rel);
+    let (w, h) = (img.width() * factor, img.height() * factor);
+    let big = image::imageops::resize(&img, w, h, image::imageops::FilterType::CatmullRom);
+    let (cw, ch) = (w.min(crop), h.min(crop));
+    image::imageops::crop_imm(&big, (w - cw) / 2, (h - ch) / 2, cw, ch).to_image()
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn face_over_1000px_in_index_photo_is_found() {
+    let rel = "lfw/lfw/George_W_Bush/George_W_Bush_0001.jpg";
+    // 250 px x12 = 3000 px, centre-cropped to 2000x2000: the face is ~1080 px wide.
+    let img = upscaled(rel, 12, 2000);
+    let (faces, timing) = engine(false)
+        .analyze_timed(&img, &AnalyzeOpts::INDEX)
+        .unwrap();
+    eprintln!(
+        "big Bush: {:?} {timing:?}",
+        faces.iter().map(|f| f.bbox).collect::<Vec<_>>()
+    );
+    assert_eq!(faces.len(), 1);
+    assert!(faces[0].bbox.w > 1000.0, "bbox {:?}", faces[0].bbox);
+    let native = lfw(engine(false), "George_W_Bush", 1);
+    let sim = cos(&faces[0].embedding, &native);
+    eprintln!("big Bush vs native cos {sim:.4}");
+    assert!(sim > 0.9, "cos {sim}");
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn frame_filling_selfie_has_one_face() {
+    // Tom Hanks x4: 448x448, the face fills the frame (~330 px at SELFIE's 640).
+    let img = upscaled("samples/Tom_Hanks_54745.png", 4, 448);
+    assert_eq!(
+        engine(false)
+            .analyze(&img, &AnalyzeOpts::SELFIE)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn t1_multiscale_merge_has_no_duplicates() {
+    for opts in [AnalyzeOpts::SELFIE, AnalyzeOpts::INDEX] {
+        let faces = analyze("samples/t1.jpg", opts);
+        assert_eq!(faces.len(), 6, "{opts:?}");
+        for i in 0..faces.len() {
+            for j in i + 1..faces.len() {
+                let o = iou(&faces[i].bbox, &faces[j].bbox);
+                assert!(o < 0.1, "faces {i} and {j} overlap: IoU {o}");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn directml_run_error_falls_back_to_cpu_and_retries() {
+    let e = FaceEngine::load(&config(DetectorModel::Scrfd10g, true)).unwrap();
+    if e.provider() != Provider::DirectMl {
+        eprintln!("DirectML unavailable; skipped");
+        return;
+    }
+    e.fail_next_run_for_tests();
+    let faces = e
+        .analyze(&load("samples/t1.jpg"), &AnalyzeOpts::SELFIE)
+        .unwrap();
+    assert_eq!(faces.len(), 6);
+    assert_eq!(e.provider(), Provider::Cpu);
+    // Later calls stay on CPU and keep working.
+    assert_eq!(
+        e.analyze(&load("samples/t1.jpg"), &AnalyzeOpts::SELFIE)
+            .unwrap()
+            .len(),
+        6
+    );
+}

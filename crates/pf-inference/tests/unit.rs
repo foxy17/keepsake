@@ -202,3 +202,18 @@ fn strip_declared_shapes_drops_value_info_and_output_shapes() {
         None
     );
 }
+
+#[test]
+fn pyramid_adds_coarser_passes_until_large_faces_fit() {
+    use pf_inference::scrfd::pyramid_edges;
+    // Index: 1920, then 1/3 steps until a frame-filling face is under SCRFD's size limit.
+    assert_eq!(pyramid_edges(6000, 4000, 1920), vec![1920, 640, 214]);
+    // Selfie at 640: a face filling the frame needs the 214 pass too.
+    assert_eq!(pyramid_edges(4000, 3000, 640), vec![640, 214]);
+    // The pyramid starts at the effective (never upscaled) long edge.
+    assert_eq!(pyramid_edges(1280, 886, 1920), vec![1280, 427, 143]);
+    assert_eq!(pyramid_edges(448, 448, 640), vec![448, 150]);
+    // Small images need one pass.
+    assert_eq!(pyramid_edges(250, 250, 640), vec![250]);
+    assert_eq!(pyramid_edges(112, 112, 640), vec![112]);
+}
