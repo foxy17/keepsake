@@ -1,0 +1,276 @@
+import type {
+  AdminPhotoPage,
+  AdminState,
+  ApiErrorBody,
+  ChangePassword,
+  EventAdmin,
+  EventCreate,
+  EventPatch,
+  GlobalSettings,
+  GlobalSettingsPatch,
+  GuestAdmin,
+  IndexAction,
+  IndexErrorItem,
+  IndexStatus,
+  LiveStatus,
+  LogPage,
+  ModelsStatus,
+  TunnelAction,
+  TunnelStatus,
+} from '@photofinder/shared';
+import { createContext } from 'preact';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+
+export interface LogFilter {
+  event_id?: number;
+  guest_id?: number;
+}
+
+export interface LogQuery extends LogFilter {
+  offset?: number;
+  limit?: number;
+}
+
+/** One method per row of the Admin HTTP table (base `/admin/api`). */
+export interface AdminApi {
+  state(): Promise<AdminState>;
+  setup(password: string): Promise<void>;
+  login(password: string): Promise<void>;
+  logout(): Promise<void>;
+  events(): Promise<EventAdmin[]>;
+  createEvent(body: EventCreate): Promise<EventAdmin>;
+  event(id: number): Promise<EventAdmin>;
+  patchEvent(id: number, patch: EventPatch): Promise<EventAdmin>;
+  deleteEvent(id: number): Promise<void>;
+  indexStatus(id: number): Promise<IndexStatus>;
+  indexCommand(id: number, action: IndexAction): Promise<IndexStatus>;
+  indexErrors(id: number): Promise<IndexErrorItem[]>;
+  eventPhotos(id: number, offset?: number, limit?: number): Promise<AdminPhotoPage>;
+  eventPhotoThumbUrl(id: number, photoId: number): string;
+  tunnel(): Promise<TunnelStatus>;
+  tunnelCommand(action: TunnelAction): Promise<TunnelStatus>;
+  tunnelAck(): Promise<void>;
+  live(): Promise<LiveStatus>;
+  guests(eventId?: number): Promise<GuestAdmin[]>;
+  revokeGuest(guestId: number): Promise<void>;
+  log(query: LogQuery): Promise<LogPage>;
+  logCsvUrl(filter: LogFilter): string;
+  settings(): Promise<GlobalSettings>;
+  patchSettings(patch: GlobalSettingsPatch): Promise<GlobalSettings>;
+  changePassword(body: ChangePassword): Promise<void>;
+  models(): Promise<ModelsStatus>;
+}
+
+/** A failed request. `code` is the server's machine code (`wrong_password`, …), `network` or `http_<status>`. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly retryAfterSecs: number | null;
+
+  constructor(status: number, code: string, message: string, retryAfterSecs: number | null = null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.retryAfterSecs = retryAfterSecs;
+  }
+}
+
+/** Query string from defined values, with a leading `?` (or empty). */
+export function query(params: Record<string, number | string | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+export function httpAdminApi(base = '/admin/api'): AdminApi {
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetch(base + path, {
+        method,
+        credentials: 'same-origin',
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiError(0, 'network', "Can't reach PhotoFinder. Check that it's still running.");
+    }
+    if (!res.ok) {
+      let err: Partial<ApiErrorBody> = {};
+      try {
+        err = (await res.json()) as ApiErrorBody;
+      } catch {
+        // not JSON; fall through
+      }
+      throw new ApiError(
+        res.status,
+        err.error ?? `http_${res.status}`,
+        err.message ?? `Request failed (${res.status})`,
+        err.retry_after_secs ?? null,
+      );
+    }
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+  const get = <T>(path: string) => call<T>('GET', path);
+  const post = <T>(path: string, body?: unknown) => call<T>('POST', path, body);
+
+  return {
+    state: () => get('/state'),
+    setup: (password) => post('/setup', { password }),
+    login: (password) => post('/login', { password }),
+    logout: () => post('/logout'),
+    events: () => get('/events'),
+    createEvent: (body) => post('/events', body),
+    event: (id) => get(`/events/${id}`),
+    patchEvent: (id, patch) => call('PATCH', `/events/${id}`, patch),
+    deleteEvent: (id) => call('DELETE', `/events/${id}`),
+    indexStatus: (id) => get(`/events/${id}/index`),
+    indexCommand: (id, action) => post(`/events/${id}/index`, { action }),
+    indexErrors: (id) => get(`/events/${id}/index/errors`),
+    eventPhotos: (id, offset, limit) => get(`/events/${id}/photos${query({ offset, limit })}`),
+    eventPhotoThumbUrl: (id, photoId) => `${base}/events/${id}/photos/${photoId}/thumb`,
+    tunnel: () => get('/tunnel'),
+    tunnelCommand: (action) => post('/tunnel', { action }),
+    tunnelAck: () => post('/tunnel/ack'),
+    live: () => get('/live'),
+    guests: (eventId) => get(`/guests${query({ event_id: eventId })}`),
+    revokeGuest: (guestId) => post(`/guests/${guestId}/revoke`),
+    log: (q) => get(`/log${query({ event_id: q.event_id, guest_id: q.guest_id, offset: q.offset, limit: q.limit })}`),
+    logCsvUrl: (f) => `${base}/log.csv${query({ event_id: f.event_id, guest_id: f.guest_id })}`,
+    settings: () => get('/settings'),
+    patchSettings: (patch) => call('PATCH', '/settings', patch),
+    changePassword: (body) => post('/settings/password', body),
+    models: () => get('/models'),
+  };
+}
+
+/** Wraps every method so an `unauthorized` error also calls `onUnauthorized` (the session expired). */
+export function guardApi(api: AdminApi, onUnauthorized: () => void): AdminApi {
+  const out = {} as Record<string, unknown>;
+  for (const key of Object.keys(api) as (keyof AdminApi)[]) {
+    out[key] = (...args: unknown[]) => {
+      const r = (api[key] as (...a: unknown[]) => unknown)(...args);
+      if (r instanceof Promise) {
+        return r.catch((e: unknown) => {
+          if (e instanceof ApiError && e.code === 'unauthorized') onUnauthorized();
+          throw e;
+        });
+      }
+      return r;
+    };
+  }
+  return out as unknown as AdminApi;
+}
+
+/** Plain-language text for an error, with fixed copy for the codes the owner can act on. */
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    switch (e.code) {
+      case 'wrong_password':
+        return "That password isn't right.";
+      case 'rate_limited':
+        return e.retryAfterSecs ? `Too many tries. Try again in ${e.retryAfterSecs} s.` : 'Too many tries. Wait a moment and try again.';
+      case 'folder_not_found':
+        return "That folder doesn't exist on this computer.";
+      case 'name_required':
+        return 'Give the event a name.';
+      case 'models_not_ready':
+        return 'Face models are still loading';
+      case 'not_found':
+        return "That couldn't be found. It may have been deleted.";
+      case 'unauthorized':
+        return 'Please log in again.';
+      default:
+        return e.message || 'Something went wrong. Try again.';
+    }
+  }
+  return e instanceof Error && e.message ? e.message : 'Something went wrong. Try again.';
+}
+
+export const ApiContext = createContext<AdminApi | null>(null);
+
+export function useApi(): AdminApi {
+  const api = useContext(ApiContext);
+  if (!api) throw new Error('ApiContext missing');
+  return api;
+}
+
+/** The latest face-model status, polled by the app shell (null until the first answer). */
+export const ModelsContext = createContext<ModelsStatus | null>(null);
+
+export interface Polled<T> {
+  data: T | undefined;
+  error: unknown;
+  /** Fetch now (and reschedule). */
+  reload: () => void;
+  /** Replace the data locally, e.g. with a command's response, and reschedule from it. */
+  set: (value: T) => void;
+}
+
+/**
+ * Loads `load()` now and again after `nextDelay(latest)` ms; `null` stops polling.
+ * Restarts when `deps` change; stops on unmount. After an error it retries on the same schedule (at least 2 s apart).
+ */
+export function usePoll<T>(load: () => Promise<T>, nextDelay: (latest: T | undefined) => number | null, deps: unknown[]): Polled<T> {
+  const [data, setData] = useState<T | undefined>(undefined);
+  const [error, setError] = useState<unknown>(undefined);
+  const loadRef = useRef(load);
+  const delayRef = useRef(nextDelay);
+  loadRef.current = load;
+  delayRef.current = nextDelay;
+  const ctl = useRef<{ gen: number; timer?: ReturnType<typeof setTimeout>; last?: T; tick?: () => void; schedule?: (v: T | undefined, failed: boolean) => void }>({
+    gen: 0,
+  });
+
+  useEffect(() => {
+    const c = ctl.current;
+    const gen = ++c.gen;
+    c.last = undefined;
+    setData(undefined);
+    setError(undefined);
+    const schedule = (v: T | undefined, failed: boolean) => {
+      clearTimeout(c.timer);
+      if (gen !== c.gen) return;
+      const delay = delayRef.current(v);
+      if (delay !== null) c.timer = setTimeout(tick, failed ? Math.max(delay, 2000) : delay);
+    };
+    const tick = async () => {
+      clearTimeout(c.timer);
+      try {
+        const v = await loadRef.current();
+        if (gen !== c.gen) return;
+        c.last = v;
+        setData(v);
+        setError(undefined);
+        schedule(v, false);
+      } catch (e) {
+        if (gen !== c.gen) return;
+        setError(e);
+        schedule(c.last, true);
+      }
+    };
+    c.tick = () => void tick();
+    c.schedule = schedule;
+    void tick();
+    return () => {
+      c.gen++;
+      clearTimeout(c.timer);
+    };
+  }, deps);
+
+  return {
+    data,
+    error,
+    reload: () => ctl.current.tick?.(),
+    set: (v: T) => {
+      ctl.current.last = v;
+      setData(v);
+      setError(undefined);
+      ctl.current.schedule?.(v, false);
+    },
+  };
+}
