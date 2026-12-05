@@ -133,14 +133,16 @@ fn run_job(
     let Some(face) = faces.into_iter().max_by(|a, b| area(a).total_cmp(&area(b))) else {
         return failed(SelfieFailure::NoFace);
     };
-    state.guest_mem.set_selfie(guest, face.embedding.clone());
+    // The search runs first: if it fails, the previous selfie (if any) stays in place and the
+    // guest is asked to try again (the contract has no "server error" reason).
     let matches = match refresh_matches(state, event, guest, &face.embedding, 0) {
         Ok(m) => m.len(),
         Err(e) => {
             tracing::error!("selfie search for event {} failed: {e}", event.id);
-            0
+            return failed(SelfieFailure::BadImage);
         }
     };
+    state.guest_mem.set_selfie(guest, face.embedding);
     let entry = log_entry(
         event.id,
         Some(guest),

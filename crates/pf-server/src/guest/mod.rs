@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use pf_core::api::LogKind;
 use pf_core::config::{GUEST_ADJUST_MAX, GUEST_ADJUST_STEP};
@@ -205,11 +205,16 @@ async fn serve_file(
 /// `<photo_dir>/<rel_path>`, or `None` when `rel_path` could leave the folder (`..`, a root
 /// or a drive prefix).
 fn original_path(event: &EventRow, rel_path: &str) -> Option<PathBuf> {
-    let rel = Path::new(rel_path);
-    let inside = rel
-        .components()
-        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-    (inside && !rel_path.is_empty()).then(|| Path::new(&event.photo_dir).join(rel))
+    is_inside(rel_path).then(|| Path::new(&event.photo_dir).join(rel_path))
+}
+
+/// True when `rel_path` is non-empty and made only of plain components (no `..`, root or drive
+/// prefix), so it can neither leave a folder nor become an unsafe zip entry name.
+fn is_inside(rel_path: &str) -> bool {
+    !rel_path.is_empty()
+        && Path::new(rel_path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
 /// Last segment of a forward-slash relative path.
@@ -247,9 +252,80 @@ fn attachment(filename: &str) -> String {
     format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
 }
 
+/// For routes a browser opens directly (the zip form post, the single download link): a refusal
+/// becomes a small HTML page when the request accepts `text/html`, else the usual JSON body.
+fn page_or_json(result: ApiResult<Response>, headers: &HeaderMap, slug: &str) -> Response {
+    match result {
+        Ok(resp) => resp,
+        Err(e) if wants_html(headers) => html_error(slug, &e),
+        Err(e) => e.into_response(),
+    }
+}
+
+fn wants_html(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"))
+}
+
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The refusal as a small page with a link back to the gallery; same status code.
+fn html_error(slug: &str, e: &ApiError) -> Response {
+    let mut back = String::from("/e/");
+    for b in slug.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            back.push(char::from(b));
+        } else {
+            back.push_str(&format!("%{b:02X}"));
+        }
+    }
+    back.push('/');
+    let page = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Download unavailable</title></head>\
+         <body style=\"font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;line-height:1.5\">\
+         <h1 style=\"font-size:1.25rem\">Download unavailable</h1><p>{}</p>\
+         <p><a href=\"{}\">Back to the photos</a></p></body></html>\n",
+        escape_html(e.message()),
+        escape_html(&back),
+    );
+    let mut resp = (e.status(), page).into_response();
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
 #[cfg(test)]
 mod helper_tests {
     use super::*;
+
+    #[test]
+    fn html_is_escaped() {
+        assert_eq!(
+            escape_html("<a href=\"x\">&'"),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&#39;"
+        );
+    }
 
     #[test]
     fn file_names() {

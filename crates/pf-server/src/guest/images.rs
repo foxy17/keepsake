@@ -3,7 +3,7 @@
 //! set while "All photos" is off, is 404 `not_found`.
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use pf_core::api::{DownloadMode, LogKind};
 use pf_core::types::PhotoId;
@@ -11,8 +11,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{
-    IMMUTABLE, accessible_photo, attachment, basename, log, log_entry, original_path, serve_file,
-    with_jpg_ext,
+    IMMUTABLE, accessible_photo, attachment, basename, log, log_entry, original_path, page_or_json,
+    serve_file, with_jpg_ext,
 };
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
@@ -27,8 +27,13 @@ pub(super) struct PhotoPath {
 impl PhotoPath {
     /// A non-numeric id names no photo.
     fn id(&self) -> ApiResult<PhotoId> {
-        self.id.parse().map_err(|_| ApiError::not_found())
+        parse_id(&self.id)
     }
+}
+
+/// A non-numeric id names no photo.
+fn parse_id(id: &str) -> ApiResult<PhotoId> {
+    id.parse().map_err(|_| ApiError::not_found())
 }
 
 /// Download cache policy: the same URL can switch between original and preview.
@@ -78,19 +83,40 @@ pub(super) fn downloads_disabled() -> ApiError {
     )
 }
 
+#[derive(Deserialize)]
+pub(super) struct DownloadPath {
+    slug: String,
+    id: String,
+}
+
 /// The original (`originals`) or the preview JPEG (`previews`) as an attachment; logs
-/// `download`. A moved or deleted original is 404 `file_missing`.
+/// `download`. A moved or deleted original is 404 `file_missing`. The guest page uses a plain
+/// link, so refusals (including session errors) are a small HTML page for browsers.
 pub(super) async fn download(
     State(state): State<AppState>,
-    session: GuestSession,
+    Path(path): Path<DownloadPath>,
+    headers: HeaderMap,
+    session: Result<GuestSession, ApiError>,
     client: ClientInfo,
-    Path(path): Path<PhotoPath>,
+) -> Response {
+    let result = match session {
+        Ok(session) => send_download(&state, &session, &client, &path.id).await,
+        Err(e) => Err(e),
+    };
+    page_or_json(result, &headers, &path.slug)
+}
+
+async fn send_download(
+    state: &AppState,
+    session: &GuestSession,
+    client: &ClientInfo,
+    id: &str,
 ) -> ApiResult<Response> {
     let mode = session.event.download_mode;
     if mode == DownloadMode::None {
         return Err(downloads_disabled());
     }
-    let photo = accessible_photo(&state, &session, path.id()?).await?;
+    let photo = accessible_photo(state, session, parse_id(id)?).await?;
     let name = basename(&photo.rel_path);
     let resp = match mode {
         DownloadMode::Previews => {
@@ -122,8 +148,8 @@ pub(super) async fn download(
         Some(session.guest.id),
         LogKind::Download,
         detail,
-        &client,
+        client,
     );
-    log(&state, entry).await;
+    log(state, entry).await;
     Ok(resp)
 }

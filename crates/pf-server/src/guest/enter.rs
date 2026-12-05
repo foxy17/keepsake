@@ -1,8 +1,11 @@
 //! `POST /enter`: name, optional contact and the event password give a session cookie.
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum_extra::extract::cookie::SignedCookieJar;
@@ -10,6 +13,7 @@ use pf_core::api::{EnterRequest, EventStatus, GuestSessionInfo, LogKind};
 use pf_core::config::{FAIL_WINDOW_SECS, PW_FAIL_LIMIT};
 use pf_store::NewGuest;
 use serde_json::json;
+use tokio::sync::{OwnedMutexGuard, Semaphore};
 
 use super::{SlugPath, invalid, log, rate_limited};
 use crate::auth::{guest_cookie, new_token, verify_password};
@@ -27,8 +31,9 @@ pub(super) async fn enter(
     Path(SlugPath { slug }): Path<SlugPath>,
     client: ClientInfo,
     jar: SignedCookieJar,
-    Json(req): Json<EnterRequest>,
+    body: Result<Json<EnterRequest>, JsonRejection>,
 ) -> ApiResult<(SignedCookieJar, Json<GuestSessionInfo>)> {
+    let Json(req) = body.map_err(|_| invalid("Send a name and the event password."))?;
     let ev = db(&state, move |s| s.get_event_by_slug(&slug))
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -52,6 +57,8 @@ pub(super) async fn enter(
 
     let key = format!("pw:{}:{}", client.ip, ev.id);
     let window = Duration::from_secs(FAIL_WINDOW_SECS);
+    // Held until the attempt is counted, so parallel guesses cannot all pass the check first.
+    let _attempt = AttemptLock::acquire(&key).await;
     if let Some(retry) = state
         .limiter
         .blocked(&key, PW_FAIL_LIMIT, window, Instant::now())
@@ -90,8 +97,7 @@ pub(super) async fn enter(
         ));
     }
 
-    if !verify_password(req.password, ev.password_hash.clone()).await {
-        // A refused hit means a parallel request already reached the limit: still a 401.
+    if !verify_limited(req.password, ev.password_hash.clone()).await {
         let _ = state
             .limiter
             .hit(&key, PW_FAIL_LIMIT, window, Instant::now());
@@ -137,4 +143,80 @@ pub(super) async fn enter(
             has_selfie: false,
         }),
     ))
+}
+
+/// At most this many Argon2 verifications run at once (each takes ~19 MiB and a core).
+static VERIFY_SLOTS: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(std::thread::available_parallelism().map_or(4, |n| n.get())));
+
+/// `verify_password` behind [`VERIFY_SLOTS`], so a burst of attempts queues instead of
+/// allocating memory for every request at once.
+async fn verify_limited(password: String, hash: String) -> bool {
+    let Ok(_slot) = VERIFY_SLOTS.acquire().await else {
+        return false;
+    };
+    verify_password(password, hash).await
+}
+
+type KeyLocks = Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
+
+/// One async lock per rate-limit key; entries are removed when nobody holds or waits on them.
+static ATTEMPT_LOCKS: LazyLock<KeyLocks> = LazyLock::new(KeyLocks::default);
+
+/// Serializes password attempts for one (IP, event) from the limit check to the failure count.
+/// Other addresses and events are not affected.
+struct AttemptLock {
+    key: String,
+    lock: Arc<tokio::sync::Mutex<()>>,
+    guard: Option<OwnedMutexGuard<()>>,
+}
+
+impl AttemptLock {
+    async fn acquire(key: &str) -> Self {
+        let lock = ATTEMPT_LOCKS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.to_owned())
+            .or_default()
+            .clone();
+        let guard = lock.clone().lock_owned().await;
+        AttemptLock {
+            key: key.to_owned(),
+            lock,
+            guard: Some(guard),
+        }
+    }
+}
+
+impl Drop for AttemptLock {
+    fn drop(&mut self) {
+        self.guard.take();
+        let mut locks = ATTEMPT_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        // Clones are only made under the map lock: 2 means the map and us, nobody waiting.
+        if Arc::strong_count(&self.lock) == 2 {
+            locks.remove(&self.key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    fn held(key: &str) -> bool {
+        ATTEMPT_LOCKS.lock().unwrap().contains_key(key)
+    }
+
+    #[tokio::test]
+    async fn attempt_locks_are_removed_when_free() {
+        let key = "unit:attempt-lock";
+        let first = AttemptLock::acquire(key).await;
+        assert!(held(key));
+        let waiter = tokio::spawn(AttemptLock::acquire(key));
+        tokio::task::yield_now().await;
+        drop(first);
+        assert!(held(key), "a waiter still needs the lock");
+        drop(waiter.await.unwrap());
+        assert!(!held(key));
+    }
 }

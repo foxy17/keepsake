@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use axum::Json;
 use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use pf_core::api::{Heartbeat, LiveGuest};
 
@@ -16,8 +17,9 @@ pub(super) async fn heartbeat(
     State(state): State<AppState>,
     session: GuestSession,
     client: ClientInfo,
-    Json(beat): Json<Heartbeat>,
+    body: Result<Json<Heartbeat>, JsonRejection>,
 ) -> ApiResult<StatusCode> {
+    let Json(beat) = body.map_err(|_| super::invalid("Send the current page."))?;
     let t = now();
     let guest_id = session.guest.id;
     state.presence.beat(

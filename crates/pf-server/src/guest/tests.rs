@@ -1366,26 +1366,24 @@ async fn zip_stops_when_client_disconnects() {
     assert!(read < N as u64 * SIZE / 4, "read {read} bytes");
 }
 
-#[tokio::test]
-#[ignore = "writes ~4.5 GB"]
-async fn zip64_over_4gb() {
-    const SIZE: u64 = 1_100_000_000;
+/// Streams a zip of `sizes.len()` sparse files of those sizes; returns the byte count, the
+/// first 4 KB and the last 4+ KB of the archive.
+async fn huge_zip(sizes: &[u64]) -> (u64, Vec<u8>, Vec<u8>) {
     let app = test_app().await;
-    let seeds: Vec<SeedPhoto> = ["a.png", "b.png", "c.png", "d.png"]
-        .into_iter()
-        .map(|rel_path| SeedPhoto {
-            rel_path,
+    let seeds: Vec<SeedPhoto> = (0..sizes.len())
+        .map(|i| SeedPhoto {
+            rel_path: Box::leak(format!("f{i}.png").into_boxed_str()),
             left: RED,
             right: RED,
         })
         .collect();
     let ev = app.seed_event("Huge", "huge", &seeds).await;
-    for s in &seeds {
+    for (s, &size) in seeds.iter().zip(sizes) {
         let f = std::fs::OpenOptions::new()
             .write(true)
             .open(app.photo_dir("huge").join(s.rel_path))
             .unwrap();
-        f.set_len(SIZE).unwrap();
+        f.set_len(size).unwrap();
     }
     let ids = app.state.store.list_photo_ids(ev.id).unwrap();
     let cookie = app.guest_cookie("huge", "Asha").await;
@@ -1394,20 +1392,110 @@ async fn zip64_over_4gb() {
 
     let mut body = resp.into_body();
     let mut count: u64 = 0;
+    let mut head: Vec<u8> = Vec::new();
     let mut tail: Vec<u8> = Vec::new();
     while let Some(frame) = body.frame().await {
         if let Ok(data) = frame.unwrap().into_data() {
             count += data.len() as u64;
+            if head.len() < 4096 {
+                head.extend_from_slice(&data[..data.len().min(4096 - head.len())]);
+            }
             tail.extend_from_slice(&data);
             if tail.len() > 64 * 1024 {
                 tail.drain(..tail.len() - 4096);
             }
         }
     }
+    (count, head, tail)
+}
+
+/// One central directory entry: name, size, local header offset, zip64 extra present.
+type CdEntry = (String, u64, u64, bool);
+
+/// Checks the zip64 end records at the end of `tail` (the last bytes of a `total`-byte
+/// archive) and returns the central directory entries.
+fn zip64_central_directory(tail: &[u8], total: u64) -> Vec<CdEntry> {
+    let n = tail.len();
+    let at = |i: usize| total - (n - i) as u64;
+    let eocd = n - 22;
+    assert_eq!(u32_at(tail, eocd), 0x0605_4b50, "end of central directory");
+    assert_eq!(
+        u32_at(tail, eocd + 16),
+        u32::MAX,
+        "offset deferred to zip64"
+    );
+    let locator = eocd - 20;
+    assert_eq!(u32_at(tail, locator), 0x0706_4b50, "zip64 locator");
+    let record = locator - 56;
+    assert_eq!(u32_at(tail, record), 0x0606_4b50, "zip64 end record");
+    assert_eq!(u64_at(tail, locator + 8), at(record));
+    let (count, cd_size, cd_offset) = (
+        u64_at(tail, record + 32),
+        u64_at(tail, record + 40),
+        u64_at(tail, record + 48),
+    );
+    assert_eq!(cd_offset + cd_size, at(record));
+    let mut p = n - (total - cd_offset) as usize;
+    let mut out = Vec::new();
+    for _ in 0..count {
+        assert_eq!(u32_at(tail, p), 0x0201_4b50);
+        let (nlen, xlen) = (u16_at(tail, p + 28) as usize, u16_at(tail, p + 30) as usize);
+        let name = String::from_utf8(tail[p + 46..p + 46 + nlen].to_vec()).unwrap();
+        let mut size = u64::from(u32_at(tail, p + 24));
+        let mut offset = u64::from(u32_at(tail, p + 42));
+        let mut x = p + 46 + nlen;
+        if xlen > 0 {
+            assert_eq!(u16_at(tail, x), 1, "only zip64 extras");
+            x += 4;
+            if size == u64::from(u32::MAX) {
+                assert_eq!(u64_at(tail, x), u64_at(tail, x + 8));
+                size = u64_at(tail, x);
+                x += 16;
+            }
+            if offset == u64::from(u32::MAX) {
+                offset = u64_at(tail, x);
+            }
+        }
+        out.push((name, size, offset, xlen > 0));
+        p += 46 + nlen + xlen;
+    }
+    out
+}
+
+#[tokio::test]
+#[ignore = "writes ~4.5 GB"]
+async fn zip64_over_4gb() {
+    const SIZE: u64 = 1_100_000_000;
+    let (count, head, tail) = huge_zip(&[SIZE; 4]).await;
     assert!(count > 4_400_000_000, "streamed {count} bytes");
     assert!(
         tail.windows(4).any(|w| w == b"PK\x06\x07"),
         "zip64 end-of-central-directory locator"
+    );
+    // Entries under 4 GiB stay plain; only the archive end needs zip64.
+    assert_eq!((u16_at(&head, 4), u16_at(&head, 28)), (20, 0));
+    let entries = zip64_central_directory(&tail, count);
+    assert_eq!(entries.len(), 4);
+    assert!(entries.iter().all(|(_, size, _, _)| *size == SIZE));
+}
+
+#[tokio::test]
+#[ignore = "writes ~4.4 GB"]
+async fn zip64_entry_over_4gb() {
+    const SIZE: u64 = 4_400_000_000;
+    let (count, head, tail) = huge_zip(&[SIZE]).await;
+    // Local header: version 4.5, zip64 extra, sizes deferred to the descriptor.
+    assert_eq!(u32_at(&head, 0), 0x0403_4b50);
+    assert_eq!((u16_at(&head, 4), u16_at(&head, 28)), (45, 20));
+    let entries = zip64_central_directory(&tail, count);
+    assert_eq!(entries, vec![("f0.png".to_string(), SIZE, 0, true)]);
+    // The 8-byte-size data descriptor sits right before the central directory.
+    let cd_start = tail.len() - 22 - 20 - 56 - (46 + "f0.png".len() + 20);
+    let desc = cd_start - 24;
+    assert_eq!(u32_at(&tail, desc), 0x0807_4b50);
+    assert_eq!(
+        (u64_at(&tail, desc + 8), u64_at(&tail, desc + 16)),
+        (SIZE, SIZE)
     );
 }
 
@@ -1491,4 +1579,326 @@ async fn views_downloads_and_zips_are_logged() {
         vec![json!({"count": 2, "mode": "originals"})]
     );
     assert_eq!(by_kind.len(), 3, "thumbnails are not logged: {by_kind:?}");
+}
+
+/// Writes a sample zip (subfolder, Unicode and spaces in names, a missing file) to the path in
+/// `PF_ZIP_DUMP`, for checking with other extractors (`Expand-Archive`, `tar -xf`, phones).
+#[tokio::test]
+#[ignore = "writes a sample zip to $PF_ZIP_DUMP for manual extractor checks"]
+async fn zip_sample_for_extractors() {
+    let Some(out) = std::env::var_os("PF_ZIP_DUMP") else {
+        panic!("set PF_ZIP_DUMP to the output path");
+    };
+    let app = test_app().await;
+    let seeds = [
+        ("a.png", RED),
+        ("sub dir/Ünï café.png", GREEN),
+        ("sub dir/deeper/b.png", BLUE),
+        ("gone.png", RED),
+    ]
+    .map(|(rel_path, c)| SeedPhoto {
+        rel_path,
+        left: c,
+        right: c,
+    });
+    let ev = app.seed_event("Sample", "sample", &seeds).await;
+    std::fs::remove_file(app.photo_dir("sample").join("gone.png")).unwrap();
+    let ids = app.state.store.list_photo_ids(ev.id).unwrap();
+    let cookie = app.guest_cookie("sample", "Asha").await;
+    let resp = post_zip(&app.local, "sample", Some(&cookie), &ids_csv(&ids)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = body_bytes(resp).await;
+    std::fs::write(out, &bytes).unwrap();
+}
+
+// ------------------------------------------------------------------ fix round 1
+
+fn u16_at(b: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([b[i], b[i + 1]])
+}
+
+fn u32_at(b: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
+}
+
+fn u64_at(b: &[u8], i: usize) -> u64 {
+    u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
+}
+
+/// Reads a small (non-zip64) archive strictly: every local header, data block and data
+/// descriptor back to back as a streaming reader sees them, and a central directory and end
+/// record that agree with them byte for byte. Returns `(name, data)` per entry.
+fn strict_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use super::zip::writer::crc32_update;
+    assert!(
+        !bytes
+            .windows(4)
+            .any(|w| w == b"PK\x06\x06" || w == b"PK\x06\x07"),
+        "no zip64 records in a small archive"
+    );
+    let eocd = bytes.len() - 22;
+    assert_eq!(u32_at(bytes, eocd), 0x0605_4b50);
+    assert_eq!((u16_at(bytes, eocd + 4), u16_at(bytes, eocd + 6)), (0, 0));
+    let count = usize::from(u16_at(bytes, eocd + 8));
+    assert_eq!(u16_at(bytes, eocd + 10) as usize, count);
+    let cd_size = u32_at(bytes, eocd + 12) as usize;
+    let cd_offset = u32_at(bytes, eocd + 16) as usize;
+    assert_eq!(u16_at(bytes, eocd + 20), 0, "no comment");
+    assert_eq!(cd_offset + cd_size, eocd);
+
+    let mut out = Vec::new();
+    let mut local = 0; // where the next local header must start
+    let mut cd = cd_offset;
+    for _ in 0..count {
+        // Central directory entry.
+        assert_eq!(u32_at(bytes, cd), 0x0201_4b50);
+        assert_eq!((u16_at(bytes, cd + 4), u16_at(bytes, cd + 6)), (20, 20));
+        assert_eq!(u16_at(bytes, cd + 8), 0x0808, "descriptor + UTF-8 flags");
+        assert_eq!(u16_at(bytes, cd + 10), 0, "stored");
+        let crc = u32_at(bytes, cd + 16);
+        let size = u32_at(bytes, cd + 20) as usize;
+        assert_eq!(u32_at(bytes, cd + 24) as usize, size);
+        let nlen = usize::from(u16_at(bytes, cd + 28));
+        assert_eq!((u16_at(bytes, cd + 30), u16_at(bytes, cd + 32)), (0, 0));
+        assert_eq!(
+            u32_at(bytes, cd + 42) as usize,
+            local,
+            "entries are back to back"
+        );
+        let name = &bytes[cd + 46..cd + 46 + nlen];
+
+        // Local header: same version, flags, method, time and name; CRC and sizes zero.
+        assert_eq!(u32_at(bytes, local), 0x0403_4b50);
+        assert_eq!(&bytes[local + 4..local + 14], &bytes[cd + 6..cd + 16]);
+        assert_eq!(&bytes[local + 14..local + 26], &[0u8; 12]);
+        assert_eq!(usize::from(u16_at(bytes, local + 26)), nlen);
+        assert_eq!(u16_at(bytes, local + 28), 0, "no extra field");
+        assert_eq!(&bytes[local + 30..local + 30 + nlen], name);
+        let data_start = local + 30 + nlen;
+        let data = &bytes[data_start..data_start + size];
+        assert_eq!(crc32_update(0, data), crc);
+
+        // Data descriptor with its signature and 4-byte sizes.
+        let desc = data_start + size;
+        assert_eq!(u32_at(bytes, desc), 0x0807_4b50);
+        assert_eq!(u32_at(bytes, desc + 4), crc);
+        assert_eq!(u32_at(bytes, desc + 8) as usize, size);
+        assert_eq!(u32_at(bytes, desc + 12) as usize, size);
+
+        out.push((String::from_utf8(name.to_vec()).unwrap(), data.to_vec()));
+        local = desc + 16;
+        cd += 46 + nlen;
+    }
+    assert_eq!(local, cd_offset, "central directory follows the last entry");
+    assert_eq!(cd, eocd);
+    out
+}
+
+#[tokio::test]
+async fn zip_layout_is_standard() {
+    let fx = fixture().await;
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let ids = [
+        fx.id(&fx.a, "r1.png"),
+        fx.id(&fx.a, "r2.png"),
+        fx.id(&fx.a, "rg.png"),
+    ];
+    std::fs::remove_file(fx.app.photo_dir("alpha").join("r2.png")).unwrap();
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &ids_csv(&ids)).await;
+    let bytes = body_bytes(resp).await;
+    let strict = strict_entries(&bytes);
+    assert_eq!(names(&strict), vec!["r1.png", "rg.png", "MISSING.txt"]);
+    assert_eq!(
+        strict,
+        unzip(&bytes),
+        "the zip crate reads the same entries"
+    );
+    assert_eq!(
+        strict[0].1,
+        std::fs::read(fx.app.photo_dir("alpha").join("r1.png")).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn zip_in_previews_mode_refuses_unsafe_names() {
+    let fx = fixture().await;
+    fx.update(
+        &fx.a,
+        EventUpdate {
+            download_mode: Some(DownloadMode::Previews),
+            ..Default::default()
+        },
+    );
+    let (id, _) = fx
+        .app
+        .state
+        .store
+        .insert_photo(
+            NewPhoto {
+                event_id: fx.a.id,
+                rel_path: "../secret.png".into(),
+                file_size: 1,
+                mtime_ms: 1,
+                width: 30,
+                height: 20,
+                indexed_at: 1,
+            },
+            &[],
+        )
+        .unwrap();
+    // Its preview exists, so only the name check keeps it out.
+    let (_, preview) = pf_indexer::cache_paths(&fx.app.state.cache_dir(), fx.a.id, id);
+    let r1 = fx.id(&fx.a, "r1.png");
+    let (_, r1_preview) = pf_indexer::cache_paths(&fx.app.state.cache_dir(), fx.a.id, r1);
+    std::fs::copy(r1_preview, preview).unwrap();
+
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &ids_csv(&[r1, id])).await;
+    let entries = strict_entries(&body_bytes(resp).await);
+    assert_eq!(names(&entries), vec!["r1.jpg", "MISSING.txt"]);
+}
+
+#[tokio::test]
+async fn concurrent_wrong_passwords_respect_the_limit() {
+    let fx = fixture().await;
+    let attempts = (0..40).map(|n| enter_from(&fx.app.public, "alpha", "203.0.113.9", "wrong", n));
+    let statuses: Vec<StatusCode> = futures_util::future::join_all(attempts)
+        .await
+        .into_iter()
+        .map(|r| r.status())
+        .collect();
+    let refused = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::UNAUTHORIZED)
+        .count();
+    let limited = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::TOO_MANY_REQUESTS)
+        .count();
+    assert_eq!((refused, limited), (20, 20), "{statuses:?}");
+    // Other addresses still get in.
+    let resp = enter_from(&fx.app.public, "alpha", "203.0.113.10", "alpha", 99).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn bad_json_bodies_get_the_error_body() {
+    let fx = fixture().await;
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    for (uri, cookie, body) in [
+        ("/e/alpha/api/enter", None, "{\"name\": \"Asha\"}"),
+        ("/e/alpha/api/enter", None, "not json"),
+        (
+            "/e/alpha/api/heartbeat",
+            Some(cookie.as_str()),
+            "{\"page\": \"nowhere\"}",
+        ),
+    ] {
+        let req = build("POST", uri, cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let resp = call(&fx.app.local, req).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{uri} {body}"
+        );
+        assert_eq!(error_code(resp).await, "invalid", "{uri} {body}");
+    }
+    // Missing content type too.
+    let req = build("POST", "/e/alpha/api/heartbeat", Some(&cookie))
+        .body(Body::from("{\"page\": \"mine\"}"))
+        .unwrap();
+    let resp = call(&fx.app.local, req).await;
+    assert_eq!(error_code(resp).await, "invalid");
+}
+
+/// A browser navigation (`Accept: text/html`) to a refused download gets a page, not JSON.
+async fn browser_get(
+    router: &Router,
+    uri: &str,
+    cookie: Option<&str>,
+) -> (StatusCode, String, String) {
+    let req = build("GET", uri, cookie)
+        .header(header::ACCEPT, "text/html,application/xhtml+xml,*/*;q=0.8")
+        .body(Body::empty())
+        .unwrap();
+    let resp = call(router, req).await;
+    let status = resp.status();
+    let ct = resp.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let body = String::from_utf8_lossy(&body_bytes(resp).await).into_owned();
+    (status, ct, body)
+}
+
+#[tokio::test]
+async fn download_errors_are_html_for_browsers() {
+    let fx = fixture().await;
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let (r1, r2) = (fx.id(&fx.a, "r1.png"), fx.id(&fx.a, "r2.png"));
+    let uri = |id: i64| format!("/e/alpha/api/photos/{id}/download");
+    let expect_page = |(status, ct, body): (StatusCode, String, String), want: StatusCode| {
+        assert_eq!(status, want, "{body}");
+        assert!(ct.starts_with("text/html"), "{ct}");
+        assert!(body.contains("href=\"/e/alpha/\""), "{body}");
+        body
+    };
+
+    // File missing.
+    std::fs::remove_file(fx.app.photo_dir("alpha").join("r2.png")).unwrap();
+    let body = expect_page(
+        browser_get(&fx.app.local, &uri(r2), Some(&cookie)).await,
+        StatusCode::NOT_FOUND,
+    );
+    assert!(body.contains("moved or deleted"), "{body}");
+    // No session.
+    expect_page(
+        browser_get(&fx.app.local, &uri(r1), None).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    // The success path is untouched for browsers.
+    let (status, ct, _) = browser_get(&fx.app.local, &uri(r1), Some(&cookie)).await;
+    assert_eq!((status, ct.as_str()), (StatusCode::OK, "image/png"));
+    // Downloads disabled.
+    fx.update(
+        &fx.a,
+        EventUpdate {
+            download_mode: Some(DownloadMode::None),
+            ..Default::default()
+        },
+    );
+    let body = expect_page(
+        browser_get(&fx.app.local, &uri(r1), Some(&cookie)).await,
+        StatusCode::FORBIDDEN,
+    );
+    assert!(body.contains("turned off"), "{body}");
+    // Revoked guest.
+    let guest = fx.app.state.store.list_guests(Some(fx.a.id)).unwrap()[0]
+        .guest
+        .id;
+    fx.app.state.store.revoke_guest(guest, 1).unwrap();
+    expect_page(
+        browser_get(&fx.app.local, &uri(r1), Some(&cookie)).await,
+        StatusCode::UNAUTHORIZED,
+    );
+    // Closed event.
+    let other = fx.cookie(&fx.a, "Ravi").await;
+    fx.update(
+        &fx.a,
+        EventUpdate {
+            status: Some(EventStatus::Closed),
+            ..Default::default()
+        },
+    );
+    let body = expect_page(
+        browser_get(&fx.app.local, &uri(r1), Some(&other)).await,
+        StatusCode::FORBIDDEN,
+    );
+    assert!(body.contains("closed"), "{body}");
+    // API clients still get the JSON body.
+    let resp = get(&fx.app.local, &uri(r1), Some(&other)).await;
+    assert_eq!(error_code(resp).await, "event_closed");
 }
