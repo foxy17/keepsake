@@ -170,16 +170,19 @@ pub fn main(cmd: EvalCmd, models_dir: &Path) -> Result<()> {
                 engine = Some(e);
             }
             let engine = engine.expect("at least one provider");
-            eprintln!(
-                "indexing {} on {}...",
-                photos.display(),
-                engine.provider().as_str()
-            );
+            let metrics_provider = engine.provider().as_str().to_string();
+            eprintln!("indexing {} on {metrics_provider}...", photos.display());
             let report = run_folder(&engine, &photos, &labels, &thresholds)?;
             println!("{}", speed_table(&speed));
+            println!("recall and false matches with {metrics_provider} embeddings:");
             println!("{}", folder_table(&report));
             if let Some(out) = out {
-                write_json(&out, &FolderOutput { report, speed })?;
+                let output = FolderOutput {
+                    provider: metrics_provider,
+                    report,
+                    speed,
+                };
+                write_json(&out, &output)?;
                 println!("wrote {}", out.display());
             }
         }

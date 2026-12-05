@@ -131,6 +131,8 @@ fn main_folder_both_providers() {
     #[cfg(windows)]
     assert_eq!(speed[1]["provider"], "directml");
     assert_eq!(json["report"]["rows"].as_array().unwrap().len(), 5);
+    // The recall table ran on the last engine loaded.
+    assert_eq!(json["provider"], speed[1]["provider"]);
 }
 
 /// `eval lfw --provider directml --limit 600` through `main`.
@@ -153,4 +155,25 @@ fn main_lfw_directml_first_fold() {
     #[cfg(windows)]
     assert_eq!(run["provider"], "directml");
     assert!(run["report"]["best_accuracy"].as_f64().unwrap() >= 0.99);
+}
+
+/// Unreadable files are skipped by the speed run, not fatal.
+#[test]
+#[ignore = "needs assets"]
+fn speed_skips_unreadable_photos() {
+    let src = assets_dir().join("sample-event").join("photos");
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["Colin_Powell_0002.jpg", "Colin_Powell_0003.jpg"] {
+        std::fs::copy(src.join(name), dir.path().join(name)).unwrap();
+    }
+    // Sorts first, so it is also the would-be warm-up photo.
+    let bytes = std::fs::read(src.join("Colin_Powell_0004.jpg")).unwrap();
+    std::fs::write(
+        dir.path().join("A_truncated.jpg"),
+        &bytes[..bytes.len() / 2],
+    )
+    .unwrap();
+    let r = run_speed(cpu_engine(), dir.path(), 10).unwrap();
+    assert_eq!(r.photos, 2);
+    assert!(r.faces >= 2, "faces {}", r.faces);
 }

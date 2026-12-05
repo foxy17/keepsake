@@ -254,14 +254,84 @@ fn tables_and_json() {
 
     let lfw = score_pairs(&[0.8], &[0.1], &[0.5]);
     assert!(pf_eval::lfw_table("cpu", &lfw).contains("best accuracy 1.0000 at 0.50"));
+    assert!(table_mentions_optimistic(&pf_eval::lfw_table("cpu", &lfw)));
 
     let out = dir.path().join("out").join("folder.json");
     let output = pf_eval::FolderOutput {
         report,
+        provider: "cpu".into(),
         speed: vec![],
     };
     pf_eval::write_json(&out, &output).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
     assert_eq!(json["report"]["people"], 2);
+    assert_eq!(json["provider"], "cpu");
+    assert_eq!(json["report"]["unreadable"], serde_json::json!([]));
     assert!((json["report"]["rows"][0]["recall"].as_f64().unwrap() - 0.9).abs() < 1e-6);
+}
+
+fn table_mentions_optimistic(table: &str) -> bool {
+    table.contains("threshold chosen on the same pairs (optimistic)")
+}
+
+/// Writes `dir/name`: a 150x60 split-colour JPEG cut in half (no end-of-image marker).
+fn write_truncated_jpeg(dir: &Path, name: &str, left: [u8; 3], right: [u8; 3]) {
+    let png = dir.join(format!("{name}.tmp.png"));
+    write_color_png(&png, 150, 60, left, right);
+    let img = pf_imaging::load_oriented(&png).unwrap();
+    std::fs::remove_file(&png).unwrap();
+    let jpeg = pf_imaging::encode_jpeg(&img, 90).unwrap();
+    std::fs::write(dir.join(name), &jpeg[..jpeg.len() / 2]).unwrap();
+}
+
+#[test]
+fn unreadable_photos_are_skipped_and_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    write_photos(dir.path());
+    let photos = dir.path().join("photos");
+    // A truncated JPEG of Green (labelled), and a "HEIC renamed .jpg" (unlabelled).
+    write_truncated_jpeg(&photos, "bad.jpg", GREEN, GREEN);
+    std::fs::write(
+        photos.join("sub").join("heic.jpg"),
+        b"\0\0\0\x18ftypheic not a jpeg",
+    )
+    .unwrap();
+    let green = r#"{"name":"Green","selfie":"selfies/green.png","photos":["g1.png","bad.jpg"]}"#;
+    let labels = write_labels(dir.path(), &format!("{RED_PERSON},{green}"));
+    let report = run_folder(&FakeAnalyzer, &photos, &labels, &[0.40]).unwrap();
+
+    assert_eq!(report.photos, 8, "files found, readable or not");
+    assert_eq!(report.faces, 6);
+    assert_eq!(
+        report.unreadable,
+        vec!["bad.jpg".to_string(), "sub/heic.jpg".to_string()]
+    );
+    // Red 4/5; Green returned {g1, rg}: the unreadable labelled photo is a miss, 1/2.
+    let row = &report.rows[0];
+    assert!((row.recall - 0.65).abs() < 1e-6, "{}", row.recall);
+    assert!(
+        (row.false_matches - 0.5).abs() < 1e-6,
+        "{}",
+        row.false_matches
+    );
+
+    let table = pf_eval::folder_table(&report);
+    assert!(table.contains("2 unreadable"), "{table}");
+    assert!(table.contains("bad.jpg"), "{table}");
+}
+
+#[test]
+fn lfw_table_warns_when_best_is_on_sweep_edge() {
+    // Best at the lowest swept threshold (0.10): edge warning.
+    let low = score_pairs(&[0.8, 0.6], &[0.05], &[0.10, 0.20, 0.30]);
+    assert!((low.best_threshold - 0.10).abs() < 1e-6);
+    assert!(pf_eval::lfw_table("cpu", &low).contains("edge of the sweep"));
+    // Best at the highest swept threshold: edge warning.
+    let high = score_pairs(&[0.9], &[0.25], &[0.10, 0.20, 0.30]);
+    assert!((high.best_threshold - 0.30).abs() < 1e-6);
+    assert!(pf_eval::lfw_table("cpu", &high).contains("edge of the sweep"));
+    // Best inside the sweep: no warning.
+    let mid = score_pairs(&[0.9], &[0.15], &[0.10, 0.20, 0.30]);
+    assert!((mid.best_threshold - 0.20).abs() < 1e-6);
+    assert!(!pf_eval::lfw_table("cpu", &mid).contains("edge of the sweep"));
 }

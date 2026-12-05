@@ -11,6 +11,8 @@ use crate::{FolderReport, LfwReport, SpeedReport};
 /// What `eval folder --out` writes.
 #[derive(Clone, Debug, Serialize)]
 pub struct FolderOutput {
+    /// The provider whose embeddings produced `report` (the last engine loaded).
+    pub provider: String,
     pub report: FolderReport,
     pub speed: Vec<SpeedReport>,
 }
@@ -53,6 +55,22 @@ pub fn folder_table(r: &FolderReport) -> String {
             r.no_face_selfies.join(", ")
         );
     }
+    if !r.unreadable.is_empty() {
+        const SHOWN: usize = 10;
+        let shown = r.unreadable.len().min(SHOWN);
+        let more = r.unreadable.len() - shown;
+        let _ = writeln!(
+            s,
+            "{} unreadable photos skipped (labelled ones count as misses): {}{}",
+            r.unreadable.len(),
+            r.unreadable[..shown].join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        );
+    }
     let _ = writeln!(
         s,
         "{:>9}  {:>7}  {:>11}  {:>13}  {:>15}",
@@ -76,9 +94,24 @@ pub fn lfw_table(provider: &str, r: &LfwReport) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "LFW on {provider}: {} pairs scored, {} skipped (no face); best accuracy {:.4} at {:.2}",
-        r.pairs, r.skipped, r.best_accuracy, r.best_threshold
+        "LFW on {provider}: {} pairs scored, {} skipped (no face)",
+        r.pairs, r.skipped
     );
+    let _ = writeln!(
+        s,
+        "best accuracy {:.4} at {:.2}, threshold chosen on the same pairs (optimistic)",
+        r.best_accuracy, r.best_threshold
+    );
+    let lowest = r.rows.iter().map(|x| x.threshold).reduce(f32::min);
+    let highest = r.rows.iter().map(|x| x.threshold).reduce(f32::max);
+    if let (Some(lo), Some(hi)) = (lowest, highest)
+        && (r.best_threshold == lo || r.best_threshold == hi)
+    {
+        let _ = writeln!(
+            s,
+            "warning: the best threshold is on the edge of the sweep ({lo:.2} to {hi:.2}); the true optimum may lie outside it"
+        );
+    }
     let _ = writeln!(
         s,
         "{:>9}  {:>7}  {:>7}  {:>8}",

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use pf_core::traits::FaceAnalyzer;
-use pf_core::types::{AnalyzeOpts, AnalyzedFace, PhotoId};
+use pf_core::types::{AnalyzeOpts, AnalyzedFace, FaceId, PhotoId};
 use pf_core::{Error, Result};
 use pf_search::{EventIndex, PhotoMatch};
 use serde::Serialize;
@@ -27,14 +27,17 @@ pub struct ThresholdRow {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FolderReport {
-    /// Supported image files indexed under the photos folder.
+    /// Supported image files found under the photos folder, readable or not.
     pub photos: usize,
-    /// Faces found in them.
+    /// Faces found in the readable ones.
     pub faces: usize,
     /// People whose selfie has a face (the ones the means are over).
     pub people: usize,
     /// Names of people whose selfie has no face.
     pub no_face_selfies: Vec<String>,
+    /// Photos (keys relative to the photos folder) that could not be decoded. They are
+    /// skipped, as the app's indexer skips them; a labelled one counts as a miss.
+    pub unreadable: Vec<String>,
     pub rows: Vec<ThresholdRow>,
 }
 
@@ -90,6 +93,7 @@ struct Query {
 /// false matches per threshold, for plain and expanded search.
 ///
 /// A labelled photo that is not a supported image under `photos` is an error naming it.
+/// A photo that cannot be decoded is reported on stderr, listed in `unreadable` and skipped.
 /// People whose selfie has no face are listed in `no_face_selfies` and left out of the means.
 pub fn run_folder(
     analyzer: &dyn FaceAnalyzer,
@@ -123,16 +127,7 @@ pub fn run_folder(
         labelled_sets.push(set);
     }
 
-    let mut index = EventIndex::new();
-    let mut faces = 0usize;
-    for (i, (_, path)) in files.iter().enumerate() {
-        let img = pf_imaging::load_oriented(path)?;
-        for face in analyzer.analyze(&img, &AnalyzeOpts::INDEX)? {
-            index.push(faces as i64, i as PhotoId, &face.embedding);
-            faces += 1;
-        }
-    }
-
+    // Selfies next, so a bad selfie also fails before the indexing pass.
     let labels_dir = labels.parent().unwrap_or(Path::new("."));
     let mut queries = Vec::new();
     let mut no_face_selfies = Vec::new();
@@ -147,6 +142,24 @@ pub fn run_folder(
         }
     }
 
+    let mut index = EventIndex::new();
+    let mut faces = 0usize;
+    let mut unreadable = Vec::new();
+    for (i, (key, path)) in files.iter().enumerate() {
+        let img = match pf_imaging::load_oriented(path) {
+            Ok(img) => img,
+            Err(e) => {
+                eprintln!("skipping unreadable photo: {e}");
+                unreadable.push(key.clone());
+                continue;
+            }
+        };
+        for face in analyzer.analyze(&img, &AnalyzeOpts::INDEX)? {
+            index.push(faces as FaceId, i as PhotoId, &face.embedding);
+            faces += 1;
+        }
+    }
+
     let rows = thresholds
         .iter()
         .map(|&t| threshold_row(&index, &queries, t))
@@ -156,6 +169,7 @@ pub fn run_folder(
         faces,
         people: queries.len(),
         no_face_selfies,
+        unreadable,
         rows,
     })
 }
