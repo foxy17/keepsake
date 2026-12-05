@@ -1,0 +1,429 @@
+import type {
+  AdminPhoto,
+  EventAdmin,
+  GlobalSettings,
+  GuestAdmin,
+  GuestPage,
+  IndexErrorItem,
+  IndexStatus,
+  LogEntry,
+  LogKind,
+  ModelsStatus,
+  TunnelStatus,
+} from '@photofinder/shared';
+import { type AdminApi, ApiError, type LogFilter, query } from './api';
+
+/**
+ * An in-memory AdminApi for tests and `npm run dev:mock`. Deterministic: models are ready, the
+ * tunnel is stopped, and indexing advances one step per `indexStatus` call while running.
+ * Any method can be replaced through `overrides` (and spied on with `vi.spyOn`).
+ */
+export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
+  const now = () => Math.floor(Date.now() / 1000);
+  const t0 = now();
+  const clone = <T>(v: T): T => structuredClone(v);
+
+  let authenticated = true;
+  let needsSetup = false;
+  let adminPassword = 'admin-password';
+
+  const photoTotals = new Map<number, number>([
+    [1, 300],
+    [2, 0],
+  ]);
+  const events: EventAdmin[] = [
+    {
+      id: 1,
+      slug: 'asha-rohan',
+      name: 'Asha & Rohan',
+      photo_dir: 'C:\\Users\\owner\\Pictures\\Engagement',
+      status: 'open',
+      cover_photo_id: 3,
+      match_threshold: 0.4,
+      allow_all_photos: true,
+      download_mode: 'originals',
+      require_contact: false,
+      created_at: t0 - 86_400 * 3,
+      photo_count: 300,
+      face_count: 512,
+      guest_count: 4,
+    },
+    {
+      id: 2,
+      slug: 'sangeet-night',
+      name: 'Sangeet Night',
+      photo_dir: 'C:\\Users\\owner\\Pictures\\Sangeet',
+      status: 'open',
+      cover_photo_id: null,
+      match_threshold: 0.4,
+      allow_all_photos: true,
+      download_mode: 'originals',
+      require_contact: false,
+      created_at: t0 - 3600,
+      photo_count: 0,
+      face_count: 0,
+      guest_count: 0,
+    },
+  ];
+  let nextEventId = 3;
+
+  const blankStatus = (): IndexStatus => ({
+    state: 'idle',
+    total: 0,
+    done: 0,
+    faces: 0,
+    errors: 0,
+    photos_per_sec: 0,
+    eta_secs: null,
+    message: null,
+  });
+  const index = new Map<number, IndexStatus>([
+    [1, { ...blankStatus(), state: 'done', total: 300, done: 300, faces: 512, errors: 2 }],
+    [2, blankStatus()],
+  ]);
+  const indexErrors = new Map<number, IndexErrorItem[]>([
+    [
+      1,
+      [
+        { rel_path: 'DSC_0412.jpg', message: 'not a valid JPEG file', ts: t0 - 7200 },
+        { rel_path: 'reception/IMG_9921.png', message: 'the file is cut short (truncated)', ts: t0 - 7100 },
+      ],
+    ],
+  ]);
+
+  let tunnel: TunnelStatus = { state: 'stopped', url: null, url_changed: false, error: null };
+  let tunnelTicks = 0;
+  let lastSharedUrl: string | null = 'https://old-meadow-cards.trycloudflare.com';
+  const TUNNEL_URL = 'https://quiet-river-lamp.trycloudflare.com';
+
+  const guests: GuestAdmin[] = [
+    guest(1, 'Smoke Tester', 'smoke@example.com', 'Windows · Chrome', 'IN', 30, 3, 14, 2),
+    guest(2, 'Priya', '+91 98765 43210', 'iPhone · Safari', 'IN', 600, 2, 31, 6),
+    guest(3, 'Kabir', null, 'Android · Chrome', 'AE', 2400, 1, 8, 0),
+    guest(4, 'Meera Aunty', null, 'iPhone · Safari', 'GB', 86_000, 1, 3, 1),
+  ];
+  guests[3].revoked = true;
+  function guest(
+    id: number,
+    name: string,
+    contact: string | null,
+    device: string,
+    country: string,
+    ago: number,
+    searches: number,
+    views: number,
+    downloads: number,
+  ): GuestAdmin {
+    return {
+      id,
+      event_id: 1,
+      name,
+      contact,
+      first_seen: t0 - ago - 1800,
+      last_seen: t0 - ago,
+      ip: `203.0.113.${10 + id}`,
+      country,
+      device,
+      revoked: false,
+      searches,
+      views,
+      downloads,
+    };
+  }
+
+  const log: LogEntry[] = [];
+  {
+    let id = 1;
+    const add = (g: GuestAdmin | null, kind: LogKind, detail: LogEntry['detail'], ago: number, name?: string) =>
+      log.push({
+        id: id++,
+        ts: t0 - ago,
+        event_id: 1,
+        event_name: 'Asha & Rohan',
+        guest_id: g?.id ?? null,
+        guest_name: g?.name ?? name ?? null,
+        contact: g?.contact ?? null,
+        kind,
+        detail,
+        ip: g?.ip ?? '203.0.113.99',
+        country: g?.country ?? null,
+        device: g?.device ?? 'Android · Chrome',
+      });
+    add(null, 'enter_failed', { name: 'Smoke Tester' }, 900, 'Smoke Tester');
+    add(guests[0], 'enter', {}, 880);
+    add(guests[0], 'search', { matches: 24 }, 860);
+    add(guests[0], 'view', { photo_id: 12 }, 840);
+    add(guests[0], 'download', { photo_id: 12, mode: 'originals' }, 820);
+    add(guests[0], 'zip', { count: 3, mode: 'originals' }, 800);
+    add(guests[1], 'enter', {}, 3000);
+    add(guests[1], 'search', { matches: 41 }, 2950);
+    for (let i = 0; i < 6; i++) add(guests[1], 'view', { photo_id: 40 + i }, 2900 - i * 30);
+    add(guests[2], 'enter', {}, 5000);
+    add(guests[2], 'search', { matches: 9 }, 4990);
+    log.sort((a, b) => b.ts - a.ts);
+  }
+
+  let settings: GlobalSettings = {
+    port: 8470,
+    data_dir: 'C:\\Users\\owner\\PhotoFinder\\data',
+    detector_model: 'scrfd_10g',
+    index_threads: 4,
+    use_directml: true,
+    expose_admin: false,
+  };
+
+  const eventById = (id: number) => {
+    const e = events.find((x) => x.id === id);
+    if (!e) throw new ApiError(404, 'not_found', 'not found');
+    return e;
+  };
+
+  /** Advance a running index by one step (each poll ≈ one second of work). */
+  function stepIndex(id: number) {
+    const st = index.get(id) ?? blankStatus();
+    if (st.state === 'scanning') {
+      st.state = 'running';
+      st.total = photoTotals.get(id) || 240;
+    } else if (st.state === 'running') {
+      st.done = Math.min(st.total, st.done + 9);
+      st.faces = Math.round(st.done * 1.7);
+      st.photos_per_sec = 9;
+      st.eta_secs = Math.ceil((st.total - st.done) / 9);
+      if (st.done >= st.total) {
+        st.state = 'done';
+        st.eta_secs = null;
+        st.photos_per_sec = 0;
+        const e = eventById(id);
+        e.photo_count = st.total;
+        e.face_count = st.faces;
+        photoTotals.set(id, st.total);
+      }
+    }
+    index.set(id, st);
+    return st;
+  }
+
+  const photo = (eventId: number, i: number): AdminPhoto => ({
+    id: i + 1,
+    rel_path: `IMG_${String(1000 + i)}.jpg`,
+    face_count: ((i * 7) % 5) + (eventId === 1 ? 1 : 0),
+  });
+
+  const base: AdminApi = {
+    async state() {
+      return { needs_setup: needsSetup, authenticated, version: '0.1.0-mock' };
+    },
+    async setup(password) {
+      if (password.length < 8) throw new ApiError(422, 'invalid', 'Use at least 8 characters.');
+      adminPassword = password;
+      needsSetup = false;
+      authenticated = true;
+    },
+    async login(password) {
+      if (password !== adminPassword && password !== 'admin') throw new ApiError(401, 'wrong_password', 'wrong password');
+      authenticated = true;
+    },
+    async logout() {
+      authenticated = false;
+    },
+    async events() {
+      return clone(events);
+    },
+    async createEvent(body) {
+      if (!body.name.trim()) throw new ApiError(422, 'name_required', 'name required');
+      if (!body.photo_dir.trim() || /missing|nowhere/i.test(body.photo_dir)) {
+        throw new ApiError(422, 'folder_not_found', 'folder not found');
+      }
+      if (!body.password) throw new ApiError(422, 'invalid', 'The guest password is required.');
+      const stem =
+        body.name
+          .toLowerCase()
+          .replace(/[^a-z0-9\s-]/g, '')
+          .trim()
+          .replace(/\s+/g, '-') || 'event';
+      let slug = stem;
+      for (let n = 2; events.some((e) => e.slug === slug); n++) slug = `${stem}-${n}`;
+      const ev: EventAdmin = {
+        id: nextEventId++,
+        slug,
+        name: body.name.trim(),
+        photo_dir: body.photo_dir.trim(),
+        status: 'open',
+        cover_photo_id: null,
+        match_threshold: 0.4,
+        allow_all_photos: true,
+        download_mode: 'originals',
+        require_contact: false,
+        created_at: now(),
+        photo_count: 0,
+        face_count: 0,
+        guest_count: 0,
+      };
+      events.push(ev);
+      index.set(ev.id, blankStatus());
+      photoTotals.set(ev.id, 0);
+      return clone(ev);
+    },
+    async event(id) {
+      return clone(eventById(id));
+    },
+    async patchEvent(id, patch) {
+      const e = eventById(id);
+      const { password, ...rest } = patch;
+      void password;
+      if (rest.match_threshold !== undefined) rest.match_threshold = Math.min(0.6, Math.max(0.25, rest.match_threshold));
+      Object.assign(e, rest);
+      return clone(e);
+    },
+    async deleteEvent(id) {
+      eventById(id);
+      events.splice(
+        events.findIndex((e) => e.id === id),
+        1,
+      );
+    },
+    async indexStatus(id) {
+      eventById(id);
+      return clone(stepIndex(id));
+    },
+    async indexCommand(id, action) {
+      eventById(id);
+      const st = index.get(id) ?? blankStatus();
+      if (action === 'pause') {
+        if (st.state === 'running' || st.state === 'scanning') {
+          st.state = 'paused';
+          st.eta_secs = null;
+          st.photos_per_sec = 0;
+        }
+      } else if (st.state === 'paused') {
+        st.state = 'running';
+      } else if (st.state !== 'running' && st.state !== 'scanning') {
+        Object.assign(st, blankStatus(), { state: 'scanning', errors: st.errors });
+      }
+      index.set(id, st);
+      return clone(st);
+    },
+    async indexErrors(id) {
+      return clone(indexErrors.get(id) ?? []);
+    },
+    async eventPhotos(id, offset = 0, limit = 60) {
+      const total = photoTotals.get(id) ?? 0;
+      const items: AdminPhoto[] = [];
+      for (let i = offset; i < Math.min(total, offset + limit); i++) items.push(photo(id, i));
+      return { items, total, next_offset: offset + limit < total ? offset + limit : null };
+    },
+    eventPhotoThumbUrl(id, photoId) {
+      const hue = (photoId * 47 + id * 90) % 360;
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">` +
+        `<rect width="160" height="120" fill="hsl(${hue} 45% 72%)"/>` +
+        `<circle cx="80" cy="52" r="20" fill="hsl(${hue} 35% 52%)"/>` +
+        `<rect x="48" y="78" width="64" height="30" rx="14" fill="hsl(${hue} 35% 52%)"/>` +
+        `<text x="8" y="18" font-family="sans-serif" font-size="13" fill="#fff">${photoId}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    },
+    async tunnel() {
+      if (tunnel.state === 'downloading' || tunnel.state === 'starting') {
+        tunnelTicks++;
+        if (tunnelTicks === 2) tunnel = { ...tunnel, state: 'starting' };
+        if (tunnelTicks >= 3) {
+          tunnel = { state: 'running', url: TUNNEL_URL, url_changed: lastSharedUrl !== null && lastSharedUrl !== TUNNEL_URL, error: null };
+        }
+      }
+      return clone(tunnel);
+    },
+    async tunnelCommand(action) {
+      if (action === 'stop') tunnel = { state: 'stopped', url: null, url_changed: false, error: null };
+      else if (tunnel.state === 'stopped' || tunnel.state === 'error') {
+        tunnelTicks = 0;
+        tunnel = { state: 'downloading', url: null, url_changed: false, error: null };
+      }
+      return clone(tunnel);
+    },
+    async tunnelAck() {
+      if (tunnel.url) lastSharedUrl = tunnel.url;
+      tunnel = { ...tunnel, url_changed: false };
+    },
+    async live() {
+      const n = now();
+      const pages: GuestPage[] = ['mine', 'viewer', 'all'];
+      const active = guests.filter((g) => !g.revoked).slice(0, 3);
+      return {
+        guests: active.map((g, i) => ({
+          guest_id: g.id,
+          event_id: g.event_id,
+          event_name: events.find((e) => e.id === g.event_id)?.name ?? '',
+          name: g.name,
+          device: g.device,
+          country: g.country,
+          page: pages[i % pages.length],
+          last_seen: n - ((i * 11 + (n % 7)) % 40),
+        })),
+        bandwidth_bps: 600_000 + ((n * 7919) % 1_900_000),
+        selfie_queue: n % 4 === 0 ? 2 : 0,
+      };
+    },
+    async guests(eventId) {
+      return clone(guests.filter((g) => eventId === undefined || g.event_id === eventId));
+    },
+    async revokeGuest(guestId) {
+      const g = guests.find((x) => x.id === guestId);
+      if (!g) throw new ApiError(404, 'not_found', 'not found');
+      g.revoked = true;
+    },
+    async log(q) {
+      const all = log.filter(
+        (e) => (q.event_id === undefined || e.event_id === q.event_id) && (q.guest_id === undefined || e.guest_id === q.guest_id),
+      );
+      const offset = q.offset ?? 0;
+      const limit = q.limit ?? 100;
+      return { items: clone(all.slice(offset, offset + limit)), next_offset: offset + limit < all.length ? offset + limit : null };
+    },
+    logCsvUrl(f: LogFilter) {
+      return `/admin/api/log.csv${query({ event_id: f.event_id, guest_id: f.guest_id })}`;
+    },
+    async settings() {
+      return clone(settings);
+    },
+    async patchSettings(patch) {
+      if (patch.port !== undefined && (patch.port < 1024 || patch.port > 65534)) {
+        throw new ApiError(422, 'invalid', 'The port must be between 1024 and 65534.');
+      }
+      if (patch.index_threads !== undefined && (patch.index_threads < 1 || patch.index_threads > 64)) {
+        throw new ApiError(422, 'invalid', 'Threads must be between 1 and 64.');
+      }
+      settings = { ...settings, ...patch };
+      return clone(settings);
+    },
+    async changePassword(body) {
+      if (body.current !== adminPassword && body.current !== 'admin') throw new ApiError(401, 'wrong_password', 'wrong password');
+      if (body.new.length < 8) throw new ApiError(422, 'invalid', 'Use at least 8 characters.');
+      adminPassword = body.new;
+    },
+    async models() {
+      return { state: 'ready', files: [], provider: 'DirectML', error: null };
+    },
+  };
+  return { ...base, ...overrides };
+}
+
+/** A `models()` that walks through a first-run download (for `dev:mock`): downloading, loading, ready. */
+export function simulatedModels(): () => Promise<ModelsStatus> {
+  let calls = 0;
+  const sizes = [16_923_827, 260_665_334];
+  const names = ['scrfd_10g_bnkps.onnx', 'glintr100.onnx'];
+  return async () => {
+    calls++;
+    if (calls > 12) return { state: 'ready', files: [], provider: 'DirectML', error: null };
+    if (calls > 9) return { state: 'loading', files: [], provider: null, error: null };
+    const frac = calls / 9;
+    const total = sizes[0] + sizes[1];
+    let left = Math.round(total * frac);
+    const files = sizes.map((size, i) => {
+      const done = Math.min(size, left);
+      left -= done;
+      return { name: names[i], done, total: size };
+    });
+    return { state: 'downloading', files, provider: null, error: null };
+  };
+}
