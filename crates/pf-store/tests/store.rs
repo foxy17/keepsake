@@ -350,6 +350,44 @@ fn insert_photo_replaces_same_path() {
 }
 
 #[test]
+fn insert_photo_replace_keeps_cover() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let other = s.create_event(new_event("other", 2)).unwrap();
+    let old = add_photo(&s, e.id, "a.jpg", 1);
+    let other_cover = add_photo(&s, other.id, "a.jpg", 1);
+    for (ev, cover) in [(e.id, old), (other.id, other_cover)] {
+        s.update_event(
+            ev,
+            EventUpdate {
+                cover_photo_id: Some(Some(cover)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    let new = add_photo(&s, e.id, "a.jpg", 2);
+    assert_ne!(new, old);
+    assert_eq!(
+        s.get_event(e.id).unwrap().unwrap().cover_photo_id,
+        Some(new)
+    );
+    assert_eq!(
+        s.get_event(other.id).unwrap().unwrap().cover_photo_id,
+        Some(other_cover),
+        "other events' covers are untouched"
+    );
+
+    // A brand-new path does not touch any cover.
+    add_photo(&s, e.id, "b.jpg", 0);
+    assert_eq!(
+        s.get_event(e.id).unwrap().unwrap().cover_photo_id,
+        Some(new)
+    );
+}
+
+#[test]
 fn list_photos_orders_by_rel_path_and_pages() {
     let s = store();
     let e = s.create_event(new_event("party", 1)).unwrap();

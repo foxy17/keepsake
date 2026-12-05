@@ -63,15 +63,22 @@ impl Store {
 
     /// Inserts a photo and its faces in one transaction and clears any recorded index error for
     /// the same path. An existing photo at the same `(event, rel_path)` is replaced (its faces go
-    /// with it), so re-indexing a changed file needs no separate delete.
+    /// with it), so re-indexing a changed file needs no separate delete. The replacement gets a
+    /// new id; an event cover that pointed at the old id is moved to the new one.
     pub fn insert_photo(&self, p: NewPhoto, faces: &[NewFace]) -> Result<(PhotoId, Vec<FaceId>)> {
         let mut conn = self.conn();
         let tx = conn.transaction().db()?;
-        tx.execute(
-            "DELETE FROM photos WHERE event_id = ?1 AND rel_path = ?2",
-            params![p.event_id, p.rel_path],
-        )
-        .db()?;
+        let replaced: Option<PhotoId> = tx
+            .query_row(
+                "SELECT id FROM photos WHERE event_id = ?1 AND rel_path = ?2",
+                params![p.event_id, p.rel_path],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?;
+        if let Some(old) = replaced {
+            tx.execute("DELETE FROM photos WHERE id = ?1", [old]).db()?;
+        }
         tx.execute(
             "INSERT INTO photos
                  (event_id, rel_path, file_size, mtime_ms, width, height, face_count, indexed_at)
@@ -89,6 +96,13 @@ impl Store {
         )
         .db()?;
         let photo_id = tx.last_insert_rowid();
+        if let Some(old) = replaced {
+            tx.execute(
+                "UPDATE events SET cover_photo_id = ?1 WHERE cover_photo_id = ?2",
+                [photo_id, old],
+            )
+            .db()?;
+        }
         let mut face_ids = Vec::with_capacity(faces.len());
         {
             let mut stmt = tx
@@ -154,6 +168,9 @@ impl Store {
     }
 
     /// One page of the event's photos, ordered by `rel_path`.
+    ///
+    /// `limit` is a plain SQL `LIMIT`: `0` returns no rows. (Unlike `query_log`, where `0` means
+    /// "no limit".) Callers clamp a requested limit to `1..=PAGE_MAX` before calling.
     pub fn list_photos(&self, event: EventId, offset: u32, limit: u32) -> Result<Vec<PhotoRow>> {
         let conn = self.conn();
         let mut stmt = conn
