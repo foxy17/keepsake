@@ -1,0 +1,10 @@
+target/
+node_modules/
+/assets/
+/data/
+/dist/
+web/*/dist/*
+!web/*/dist/.gitkeep
+web/e2e/test-results/
+web/e2e/playwright-report/
+.superpowers/
