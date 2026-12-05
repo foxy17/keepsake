@@ -1,0 +1,83 @@
+//! Indexing: status, start/pause, and the list of files that could not be indexed.
+
+use axum::extract::{Json, State};
+use axum::http::StatusCode;
+use pf_core::api::{IndexAction, IndexCommand, IndexErrorItem, IndexStatus};
+use pf_core::types::EventId;
+
+use super::events::check_folder;
+use super::{ApiJson, ApiPath, event_op_lock, load_event};
+use crate::auth::AdminSession;
+use crate::error::{ApiError, ApiResult, db};
+use crate::state::AppState;
+
+/// The indexer's status (its store reads run on the blocking pool).
+async fn index_status(state: &AppState, id: EventId) -> ApiResult<IndexStatus> {
+    let indexer = state.indexer.clone();
+    tokio::task::spawn_blocking(move || indexer.status(id))
+        .await
+        .map_err(ApiError::internal)
+}
+
+/// `GET /events/{id}/index`.
+pub(crate) async fn status(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<EventId>,
+) -> ApiResult<Json<IndexStatus>> {
+    load_event(&state, id).await?;
+    Ok(Json(index_status(&state, id).await?))
+}
+
+/// `POST /events/{id}/index`: `start` (also resume and rescan) or `pause`; returns the new
+/// status.
+///
+/// `start` checks the photo folder first so the owner gets an immediate 422 `folder_not_found`
+/// (the indexer itself would only report it later through the status, keeping the index).
+pub(crate) async fn command(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<EventId>,
+    ApiJson(cmd): ApiJson<IndexCommand>,
+) -> ApiResult<Json<IndexStatus>> {
+    match cmd.action {
+        IndexAction::Start => {
+            // Serialized against DELETE: once the event is deleted, this finds no event.
+            let _op = event_op_lock(&state, id).await;
+            let ev = load_event(&state, id).await?;
+            check_folder(&ev.photo_dir).await?;
+            state.indexer.start(id).map_err(|e| match e {
+                pf_core::Error::Invalid(code) if code == "models_not_ready" => ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "models_not_ready",
+                    "Face models are still loading. Try again in a moment.",
+                ),
+                other => ApiError::from(other),
+            })?;
+        }
+        IndexAction::Pause => {
+            load_event(&state, id).await?;
+            state.indexer.pause(id);
+        }
+    }
+    Ok(Json(index_status(&state, id).await?))
+}
+
+/// `GET /events/{id}/index/errors`.
+pub(crate) async fn errors(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<EventId>,
+) -> ApiResult<Json<Vec<IndexErrorItem>>> {
+    load_event(&state, id).await?;
+    let rows = db(&state, move |s| s.list_index_errors(id)).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|e| IndexErrorItem {
+                rel_path: e.rel_path,
+                message: e.message,
+                ts: e.ts,
+            })
+            .collect(),
+    ))
+}
