@@ -449,62 +449,20 @@ describe('fix round 1: no dead ends', () => {
     expect(screen.getByText('All photos is no longer available. Showing your photos.')).toBeTruthy();
   });
 
-  function jsonResponse(status: number, body: unknown) {
-    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  async function openViewer(api: GuestApi) {
+  it('downloads a single photo by plain navigation, not fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const api = mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2]) });
     render(<App api={api} />);
     const tiles = await screen.findAllByTestId('photo-tile');
-    fireEvent.click(tiles[0]);
-    return screen.findByTestId('viewer-download');
-  }
-
-  it('turns downloads off when a single download is refused', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => jsonResponse(403, { error: 'downloads_disabled', message: 'off', retry_after_secs: null })),
-    );
-    const dl = await openViewer(mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2]) }));
-    fireEvent.click(dl);
-    expect(await screen.findByText('Downloads have been turned off for this event.')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByTestId('viewer-download')).toBeNull());
-    expect(screen.getByTestId('viewer')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('viewer-close'));
-    await waitFor(() => expect(screen.queryByTestId('viewer')).toBeNull());
-    expect(screen.queryByTestId('select-toggle')).toBeNull();
-  });
-
-  it('explains a missing original', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => jsonResponse(404, { error: 'file_missing', message: 'gone', retry_after_secs: null })),
-    );
-    const dl = await openViewer(mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2]) }));
-    fireEvent.click(dl);
-    expect(await screen.findByText("This photo isn't available to download right now.")).toBeTruthy();
-    expect(screen.getByTestId('viewer-download')).toBeTruthy();
-  });
-
-  it('saves a successful single download under the server filename', async () => {
-    const fetchMock = vi.fn(
-      async () =>
-        new Response('jpeg', {
-          status: 200,
-          headers: { 'Content-Disposition': 'attachment; filename="IMG_0001.jpg"' },
-        }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }));
-    const saved: string[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-      saved.push(`${this.download}|${this.getAttribute('href')}`);
-    });
-    const api = mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2]) });
-    const dl = await openViewer(api);
-    fireEvent.click(dl);
-    await waitFor(() => expect(saved).toEqual(['IMG_0001.jpg|blob:x']));
-    expect(fetchMock).toHaveBeenCalledWith(api.downloadUrl(1), expect.anything());
+    fireEvent.click(tiles[1]);
+    const dl = await screen.findByTestId('viewer-download');
+    expect(dl.tagName).toBe('A');
+    expect(dl.getAttribute('href')).toBe(api.downloadUrl(2));
+    expect(dl.hasAttribute('download')).toBe(true);
+    // fireEvent returns false when a handler called preventDefault().
+    expect(fireEvent.click(dl)).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('asks for a retake when the ticket is unknown (404)', async () => {

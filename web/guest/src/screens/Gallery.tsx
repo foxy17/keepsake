@@ -1,6 +1,6 @@
 import type { EventPublic, GuestPage, PhotoItem, Scope } from '@photofinder/shared';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { ALL_PHOTOS_OFF, ApiError, DOWNLOADS_OFF, errorMessage, type GuestApi } from '../api';
+import { ALL_PHOTOS_OFF, ApiError, errorMessage, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectBar } from '../components/SelectBar';
@@ -73,9 +73,8 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
   const [refreshing, setRefreshing] = useState(false);
   // offset says what Try again re-requests: 0 restarts the list, otherwise the failed next page.
   const [error, setError] = useState<{ message: string; offset: number } | null>(null);
-  // The owner can turn these off while a guest is browsing; the server's refusal flips them.
+  // The owner can turn All photos off while a guest is browsing; the server's refusal flips this.
   const [allOff, setAllOff] = useState(!event.allow_all_photos);
-  const [downloadsOff, setDownloadsOff] = useState(event.download_mode === 'none');
   const [selecting, setSelecting] = useState(false);
   const [selection, setSelection] = useState(() => new Selection());
   const [selectingAll, setSelectingAll] = useState(false);
@@ -84,7 +83,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
   const request = useRef(0);
   const busy = useRef(false);
 
-  const canDownload = !downloadsOff;
+  const canDownload = event.download_mode !== 'none';
   const scope: Scope = allOff ? 'mine' : tab;
 
   /** Errors the gallery recovers from by itself. Returns true when handled. */
@@ -98,12 +97,6 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
       setViewer(null);
       stopSelecting();
       setToast(ALL_PHOTOS_OFF);
-      return true;
-    }
-    if (e.code === 'downloads_disabled') {
-      setDownloadsOff(true);
-      stopSelecting();
-      setToast(DOWNLOADS_OFF);
       return true;
     }
     return false;
@@ -345,9 +338,6 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
           onIndex={setViewer}
           onClose={() => setViewer(null)}
           onNeedMore={loadMore}
-          onDownloadError={(e) => {
-            if (!recover(e)) setToast(errorMessage(e));
-          }}
         />
       )}
     </div>

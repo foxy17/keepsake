@@ -1,4 +1,4 @@
-import { ApiError, errorMessage, filenameFrom, isTransient } from './api';
+import { ApiError, errorMessage, isTransient } from './api';
 
 describe('errorMessage', () => {
   it('has specific text for the codes guests can hit mid-session', () => {
@@ -21,12 +21,3 @@ describe('isTransient', () => {
   });
 });
 
-describe('filenameFrom', () => {
-  it('reads plain and RFC 5987 filenames', () => {
-    expect(filenameFrom('attachment; filename="IMG_1.jpg"')).toBe('IMG_1.jpg');
-    expect(filenameFrom("attachment; filename*=UTF-8''f%C3%AAte%201.jpg")).toBe('fête 1.jpg');
-    expect(filenameFrom('attachment; filename="a.jpg"; filename*=UTF-8\'\'b.jpg')).toBe('b.jpg');
-    expect(filenameFrom(null)).toBeNull();
-    expect(filenameFrom('inline')).toBeNull();
-  });
-});

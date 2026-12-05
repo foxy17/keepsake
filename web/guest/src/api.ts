@@ -73,26 +73,6 @@ export function isTransient(e: unknown): boolean {
   return e instanceof ApiError && (e.code === 'network' || (e.status >= 500 && e.code.startsWith('http_')));
 }
 
-/** GET a single-photo download as a blob, so a refusal can be shown in the page instead of the browser. */
-export async function fetchDownload(url: string): Promise<{ blob: Blob; filename: string | null }> {
-  const res = await call(url);
-  return { blob: await res.blob(), filename: filenameFrom(res.headers.get('Content-Disposition')) };
-}
-
-export function filenameFrom(disposition: string | null): string | null {
-  if (!disposition) return null;
-  const star = /filename\*=(?:UTF-8|utf-8)''([^;]+)/i.exec(disposition);
-  if (star) {
-    try {
-      return decodeURIComponent(star[1].trim());
-    } catch {
-      // fall through to the plain form
-    }
-  }
-  const plain = /filename="?([^";]+)"?/.exec(disposition);
-  return plain ? plain[1].trim() : null;
-}
-
 function post(body: unknown): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
