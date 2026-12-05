@@ -1,0 +1,13 @@
+{
+  "name": "photofinder-web",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "guest",
+    "admin"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  }
+}

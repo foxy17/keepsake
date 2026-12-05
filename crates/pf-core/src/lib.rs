@@ -1,0 +1,16 @@
+//! photofinder shared contract: constants, core types and traits, DTOs, the inference gate,
+//! the fake analyzer used by tests, and the model manifest.
+
+pub mod api;
+pub mod config;
+pub mod error;
+pub mod fake;
+pub mod gate;
+pub mod models;
+pub mod testing;
+pub mod traits;
+pub mod types;
+
+pub use error::{Error, Result};
+pub use gate::{InferenceGate, SelfieGuard};
+pub use traits::{AnalyzerSlot, FaceAnalyzer, FaceDetector, FaceEmbedder};

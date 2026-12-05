@@ -1,0 +1,14 @@
+[package]
+name = "pf-imaging"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pf-core.workspace = true
+image.workspace = true
+fast_image_resize.workspace = true
+kamadak-exif.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,38 @@
+//! Tunable constants shared by every crate.
+
+pub const EMBED_DIM: usize = 512;
+pub const THUMB_LONG_EDGE: u32 = 400;
+pub const THUMB_QUALITY: u8 = 80;
+pub const PREVIEW_LONG_EDGE: u32 = 1920;
+pub const PREVIEW_QUALITY: u8 = 85;
+pub const DETECT_LONG_EDGE: u32 = 1920;
+pub const SELFIE_DETECT_LONG_EDGE: u32 = 640;
+pub const MIN_FACE_PX: u32 = 40;
+pub const DET_THRESHOLD: f32 = 0.5;
+pub const NMS_IOU: f32 = 0.4;
+pub const MAX_DECODE_PIXELS: u64 = 200_000_000;
+pub const MAX_SELFIE_PIXELS: u64 = 50_000_000;
+/// Task 19 may change this after measurement.
+pub const DEFAULT_MATCH_THRESHOLD: f32 = 0.40;
+pub const THRESHOLD_MIN: f32 = 0.25;
+pub const THRESHOLD_MAX: f32 = 0.60;
+/// "Show more" = adjust +1 = threshold - 0.03.
+pub const GUEST_ADJUST_STEP: f32 = 0.03;
+pub const GUEST_ADJUST_MAX: i8 = 2;
+pub const EXPAND_MIN_SCORE: f32 = 0.55;
+pub const EXPAND_TOP_K: usize = 5;
+/// The public listener is `port + 1`.
+pub const DEFAULT_PORT: u16 = 8470;
+pub const HEARTBEAT_SECS: u64 = 15;
+pub const LIVE_WINDOW_SECS: u64 = 45;
+pub const SELFIE_MAX_BYTES: usize = 10 * 1024 * 1024;
+pub const SELFIE_WORKERS: usize = 2;
+pub const SELFIE_QUEUE_CAP: usize = 256;
+pub const PAGE_DEFAULT: u32 = 60;
+pub const PAGE_MAX: u32 = 200;
+pub const PW_FAIL_LIMIT: u32 = 20;
+pub const ADMIN_FAIL_LIMIT: u32 = 10;
+pub const FAIL_WINDOW_SECS: u64 = 600;
+pub const SELFIE_PER_SESSION_PER_MIN: u32 = 6;
+pub const SELFIE_PER_IP_PER_MIN: u32 = 120;
+pub const ADMIN_SESSION_DAYS: i64 = 30;

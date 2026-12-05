@@ -1,0 +1,19 @@
+[package]
+name = "pf-inference"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pf-core.workspace = true
+ort.workspace = true
+ndarray.workspace = true
+image.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ort = { workspace = true, features = ["directml"] }
+
+[dev-dependencies]
+pf-imaging.workspace = true
