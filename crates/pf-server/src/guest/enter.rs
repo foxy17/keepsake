@@ -1,0 +1,140 @@
+//! `POST /enter`: name, optional contact and the event password give a session cookie.
+
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum_extra::extract::cookie::SignedCookieJar;
+use pf_core::api::{EnterRequest, EventStatus, GuestSessionInfo, LogKind};
+use pf_core::config::{FAIL_WINDOW_SECS, PW_FAIL_LIMIT};
+use pf_store::NewGuest;
+use serde_json::json;
+
+use super::{SlugPath, invalid, log, rate_limited};
+use crate::auth::{guest_cookie, new_token, verify_password};
+use crate::client::ClientInfo;
+use crate::error::{ApiError, ApiResult, db, now};
+use crate::state::AppState;
+
+const NAME_MAX_CHARS: usize = 80;
+const CONTACT_MAX_CHARS: usize = 120;
+
+/// Checks, in order: event status, the failed-password limit for (IP, event), name and contact,
+/// then the password. Only wrong passwords count toward the limit.
+pub(super) async fn enter(
+    State(state): State<AppState>,
+    Path(SlugPath { slug }): Path<SlugPath>,
+    client: ClientInfo,
+    jar: SignedCookieJar,
+    Json(req): Json<EnterRequest>,
+) -> ApiResult<(SignedCookieJar, Json<GuestSessionInfo>)> {
+    let ev = db(&state, move |s| s.get_event_by_slug(&slug))
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    match ev.status {
+        EventStatus::Open => {}
+        EventStatus::Locked => {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "event_locked",
+                "This event isn't accepting new guests.",
+            ));
+        }
+        EventStatus::Closed => {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "event_closed",
+                "This event is closed.",
+            ));
+        }
+    }
+
+    let key = format!("pw:{}:{}", client.ip, ev.id);
+    let window = Duration::from_secs(FAIL_WINDOW_SECS);
+    if let Some(retry) = state
+        .limiter
+        .blocked(&key, PW_FAIL_LIMIT, window, Instant::now())
+    {
+        return Err(rate_limited(retry));
+    }
+
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "name_required",
+            "Please enter your name.",
+        ));
+    }
+    if name.chars().count() > NAME_MAX_CHARS {
+        return Err(invalid("That name is too long."));
+    }
+    let contact = req
+        .contact
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_string);
+    if contact
+        .as_ref()
+        .is_some_and(|c| c.chars().count() > CONTACT_MAX_CHARS)
+    {
+        return Err(invalid("That phone number or email is too long."));
+    }
+    if ev.require_contact && contact.is_none() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "contact_required",
+            "Please enter a phone number or email.",
+        ));
+    }
+
+    if !verify_password(req.password, ev.password_hash.clone()).await {
+        // A refused hit means a parallel request already reached the limit: still a 401.
+        let _ = state
+            .limiter
+            .hit(&key, PW_FAIL_LIMIT, window, Instant::now());
+        log(
+            &state,
+            super::log_entry(
+                ev.id,
+                None,
+                LogKind::EnterFailed,
+                json!({ "name": name }),
+                &client,
+            ),
+        )
+        .await;
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "wrong_password",
+            "That password isn't right.",
+        ));
+    }
+
+    let (token, token_hash) = new_token();
+    let new_guest = NewGuest {
+        event_id: ev.id,
+        name: name.clone(),
+        contact,
+        token_hash,
+        password_version: ev.password_version,
+        ip: Some(client.ip.clone()),
+        country: client.country.clone(),
+        user_agent: (!client.user_agent.is_empty()).then(|| client.user_agent.clone()),
+        now: now(),
+    };
+    let guest = db(&state, move |s| s.create_guest(new_guest)).await?;
+    let entry = super::log_entry(ev.id, Some(guest.id), LogKind::Enter, json!({}), &client);
+    log(&state, entry).await;
+
+    let jar = jar.add(guest_cookie(&ev.slug, token, client.https));
+    Ok((
+        jar,
+        Json(GuestSessionInfo {
+            name,
+            has_selfie: false,
+        }),
+    ))
+}

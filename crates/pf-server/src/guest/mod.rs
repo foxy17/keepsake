@@ -1,10 +1,297 @@
-//! Guest API, mounted at `/e/{slug}/api` on both listeners. Owned by Task 16.
+//! Guest API, mounted at `/e/{slug}/api` on both listeners.
+//!
+//! Every photo, thumbnail, preview and zip needs a session for the event in the path
+//! ([`GuestSession`]). With "All photos" off, a guest may open only photos in their matching set
+//! at the loosest threshold they can reach (`adjust = +GUEST_ADJUST_MAX`); see
+//! [`accessible_photo`].
+
+use std::path::{Component, Path, PathBuf};
 
 use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::Response;
+use axum::routing::{get, post};
+use pf_core::api::LogKind;
+use pf_core::config::{GUEST_ADJUST_MAX, GUEST_ADJUST_STEP};
+use pf_core::types::{GuestId, PhotoId};
+use pf_search::PhotoMatch;
+use pf_store::{EventRow, NewLogEntry, PhotoRow};
+use serde::Deserialize;
+use tokio_util::io::ReaderStream;
 
+use crate::auth::GuestSession;
+use crate::client::ClientInfo;
+use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
 
-/// Every row of the Guest HTTP table. Empty until Task 16.
+mod enter;
+mod event;
+mod heartbeat;
+mod images;
+mod photos;
+mod selfie;
+mod zip;
+
+#[cfg(test)]
+mod tests;
+
+/// Thumbnails and previews: a changed file gets a new photo id, so image URLs never change.
+const IMMUTABLE: &str = "private, max-age=31536000, immutable";
+
+/// Every row of the Guest HTTP table.
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/event", get(event::event_info))
+        .route("/cover", get(event::cover))
+        .route("/enter", post(enter::enter))
+        .route("/selfie", post(selfie::upload))
+        .route("/selfie/{ticket}", get(selfie::status))
+        .route("/photos", get(photos::photos))
+        .route("/photo-ids", get(photos::photo_ids))
+        .route("/photos/{id}/thumb", get(images::thumb))
+        .route("/photos/{id}/preview", get(images::preview))
+        .route("/photos/{id}/download", get(images::download))
+        .route("/zip", post(zip::zip))
+        .route("/heartbeat", post(heartbeat::heartbeat))
+}
+
+/// The `{slug}` path parameter (other parameters are ignored).
+#[derive(Deserialize)]
+struct SlugPath {
+    slug: String,
+}
+
+/// 422 `invalid`.
+fn invalid(message: &str) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid", message)
+}
+
+/// 429 `rate_limited` with a retry delay.
+fn rate_limited(retry_after_secs: u32) -> ApiError {
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        "Too many tries. Please wait a moment.",
+    )
+    .retry_after(retry_after_secs.max(1))
+}
+
+/// `match_threshold − adjust × GUEST_ADJUST_STEP`, with `adjust` clamped to ±`GUEST_ADJUST_MAX`.
+fn threshold(event: &EventRow, adjust: i8) -> f32 {
+    let adjust = adjust.clamp(-GUEST_ADJUST_MAX, GUEST_ADJUST_MAX);
+    event.match_threshold - f32::from(adjust) * GUEST_ADJUST_STEP
+}
+
+/// Blocking: the guest's matches at `adjust`, best score first. Also replaces the guest's
+/// allowed set with the matches at the loosest reachable threshold.
+fn refresh_matches(
+    state: &AppState,
+    event: &EventRow,
+    guest: GuestId,
+    selfie: &[f32],
+    adjust: i8,
+) -> pf_core::Result<Vec<PhotoMatch>> {
+    let index = pf_indexer::ensure_index_loaded(&state.store, &state.registry, event.id)?;
+    let index = index.read();
+    let loosest = index.search_expanded(selfie, threshold(event, GUEST_ADJUST_MAX));
+    state
+        .guest_mem
+        .set_allowed(guest, loosest.iter().map(|m| m.photo_id).collect());
+    if adjust >= GUEST_ADJUST_MAX {
+        Ok(loosest)
+    } else {
+        Ok(index.search_expanded(selfie, threshold(event, adjust)))
+    }
+}
+
+/// The session guest's matches at `adjust` (409 `no_selfie` without a selfie).
+async fn guest_matches(
+    state: &AppState,
+    session: &GuestSession,
+    adjust: Option<i8>,
+) -> ApiResult<Vec<PhotoMatch>> {
+    let selfie = state.guest_mem.selfie(session.guest.id).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "no_selfie",
+            "Take a selfie to find your photos.",
+        )
+    })?;
+    let (state, event, guest) = (state.clone(), session.event.clone(), session.guest.id);
+    tokio::task::spawn_blocking(move || {
+        refresh_matches(&state, &event, guest, &selfie, adjust.unwrap_or(0))
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::from)
+}
+
+/// The access rule for one photo: it belongs to the session's event and, when "All photos"
+/// is off, it is in the guest's allowed set. Anything else is 404 `not_found`.
+async fn accessible_photo(
+    state: &AppState,
+    session: &GuestSession,
+    id: PhotoId,
+) -> ApiResult<PhotoRow> {
+    if !may_open(state, session, id) {
+        return Err(ApiError::not_found());
+    }
+    let event = session.event.id;
+    db(state, move |s| s.get_photo(event, id))
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+/// The allowed-set half of the access rule (the event half is checked by the query).
+fn may_open(state: &AppState, session: &GuestSession, id: PhotoId) -> bool {
+    session.event.allow_all_photos || state.guest_mem.allowed(session.guest.id, id)
+}
+
+fn log_entry(
+    event_id: i64,
+    guest_id: Option<GuestId>,
+    kind: LogKind,
+    detail: serde_json::Value,
+    client: &ClientInfo,
+) -> NewLogEntry {
+    NewLogEntry {
+        ts: now(),
+        event_id,
+        guest_id,
+        kind,
+        detail,
+        ip: Some(client.ip.clone()),
+        country: client.country.clone(),
+        user_agent: (!client.user_agent.is_empty()).then(|| client.user_agent.clone()),
+    }
+}
+
+/// Writes an access-log row; a failure is logged, never shown to the guest.
+async fn log(state: &AppState, entry: NewLogEntry) {
+    if let Err(e) = db(state, move |s| s.log_access(entry)).await {
+        tracing::warn!("access log write failed: {e}");
+    }
+}
+
+/// Streams a regular file. `Err` when it is missing, unreadable or not a file.
+async fn serve_file(
+    path: &Path,
+    content_type: &str,
+    cache_control: &'static str,
+    disposition: Option<String>,
+) -> std::io::Result<Response> {
+    let file = tokio::fs::File::open(path).await?;
+    let meta = file.metadata().await?;
+    if !meta.is_file() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    let mut resp = Response::new(Body::from_stream(ReaderStream::new(file)));
+    let headers = resp.headers_mut();
+    let content_type = HeaderValue::from_str(content_type)
+        .unwrap_or(HeaderValue::from_static("application/octet-stream"));
+    headers.insert(header::CONTENT_TYPE, content_type);
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(meta.len()));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(cache_control),
+    );
+    if let Some(d) = disposition.and_then(|d| HeaderValue::from_str(&d).ok()) {
+        headers.insert(header::CONTENT_DISPOSITION, d);
+    }
+    Ok(resp)
+}
+
+/// `<photo_dir>/<rel_path>`, or `None` when `rel_path` could leave the folder (`..`, a root
+/// or a drive prefix).
+fn original_path(event: &EventRow, rel_path: &str) -> Option<PathBuf> {
+    let rel = Path::new(rel_path);
+    let inside = rel
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    (inside && !rel_path.is_empty()).then(|| Path::new(&event.photo_dir).join(rel))
+}
+
+/// Last segment of a forward-slash relative path.
+fn basename(rel_path: &str) -> &str {
+    rel_path.rsplit('/').next().unwrap_or(rel_path)
+}
+
+/// `rel_path` with the extension of its last segment replaced by `.jpg`.
+fn with_jpg_ext(rel_path: &str) -> String {
+    let start = rel_path.rfind('/').map_or(0, |i| i + 1);
+    match rel_path[start..].rfind('.') {
+        Some(dot) if dot > 0 => format!("{}.jpg", &rel_path[..start + dot]),
+        _ => format!("{rel_path}.jpg"),
+    }
+}
+
+/// `attachment; filename="..."`, plus an RFC 5987 `filename*` when the name is not plain ASCII.
+fn attachment(filename: &str) -> String {
+    let plain = |c: char| (c.is_ascii_graphic() || c == ' ') && c != '"' && c != '\\';
+    if filename.chars().all(plain) {
+        return format!("attachment; filename=\"{filename}\"");
+    }
+    let fallback: String = filename
+        .chars()
+        .map(|c| if plain(c) && c != '%' { c } else { '_' })
+        .collect();
+    let mut encoded = String::new();
+    for b in filename.bytes() {
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            encoded.push(char::from(b));
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    #[test]
+    fn file_names() {
+        assert_eq!(basename("a/b/c.png"), "c.png");
+        assert_eq!(basename("c.png"), "c.png");
+        assert_eq!(with_jpg_ext("a/b/c.png"), "a/b/c.jpg");
+        assert_eq!(with_jpg_ext("a.b/c"), "a.b/c.jpg");
+        assert_eq!(with_jpg_ext(".hidden"), ".hidden.jpg");
+        assert_eq!(attachment("r1.png"), "attachment; filename=\"r1.png\"");
+        assert_eq!(
+            attachment("Ünï \"q\".jpg"),
+            "attachment; filename=\"_n_ _q_.jpg\"; filename*=UTF-8''%C3%9Cn%C3%AF%20%22q%22.jpg"
+        );
+    }
+
+    #[test]
+    fn original_path_stays_inside_the_folder() {
+        let ev = EventRow {
+            id: 1,
+            slug: "a".into(),
+            name: "A".into(),
+            photo_dir: "/photos".into(),
+            password_hash: String::new(),
+            password_version: 1,
+            cover_photo_id: None,
+            status: pf_core::api::EventStatus::Open,
+            match_threshold: 0.4,
+            allow_all_photos: true,
+            download_mode: pf_core::api::DownloadMode::Originals,
+            require_contact: false,
+            created_at: 0,
+        };
+        assert_eq!(
+            original_path(&ev, "sub dir/a.jpg"),
+            Some(Path::new("/photos").join("sub dir/a.jpg"))
+        );
+        for bad in ["../a.jpg", "sub/../../a.jpg", "/etc/passwd", ""] {
+            assert_eq!(original_path(&ev, bad), None, "{bad}");
+        }
+        #[cfg(windows)]
+        for bad in ["C:\\x.jpg", "..\\a.jpg", "\\\\server\\share\\a.jpg"] {
+            assert_eq!(original_path(&ev, bad), None, "{bad}");
+        }
+    }
 }
