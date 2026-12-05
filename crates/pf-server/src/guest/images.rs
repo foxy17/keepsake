@@ -1,0 +1,155 @@
+//! Thumbnails, previews and single-photo downloads. Each one applies the access rule
+//! ([`super::accessible_photo`]): a photo of another event, or one outside the guest's allowed
+//! set while "All photos" is off, is 404 `not_found`.
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use pf_core::api::{DownloadMode, LogKind};
+use pf_core::types::PhotoId;
+use serde::Deserialize;
+use serde_json::json;
+
+use super::{
+    IMMUTABLE, accessible_photo, attachment, basename, log, log_entry, original_path, page_or_json,
+    serve_file, with_jpg_ext,
+};
+use crate::auth::GuestSession;
+use crate::client::ClientInfo;
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+
+#[derive(Deserialize)]
+pub(super) struct PhotoPath {
+    id: String,
+}
+
+impl PhotoPath {
+    /// A non-numeric id names no photo.
+    fn id(&self) -> ApiResult<PhotoId> {
+        parse_id(&self.id)
+    }
+}
+
+/// A non-numeric id names no photo.
+fn parse_id(id: &str) -> ApiResult<PhotoId> {
+    id.parse().map_err(|_| ApiError::not_found())
+}
+
+/// Download cache policy: the same URL can switch between original and preview.
+const DOWNLOAD_CACHE: &str = "private, no-cache";
+
+pub(super) async fn thumb(
+    State(state): State<AppState>,
+    session: GuestSession,
+    Path(path): Path<PhotoPath>,
+) -> ApiResult<Response> {
+    let photo = accessible_photo(&state, &session, path.id()?).await?;
+    let (thumb, _) = pf_indexer::cache_paths(&state.cache_dir(), photo.event_id, photo.id);
+    serve_file(&thumb, "image/jpeg", IMMUTABLE, None)
+        .await
+        .map_err(|_| ApiError::not_found())
+}
+
+/// Logs `view`.
+pub(super) async fn preview(
+    State(state): State<AppState>,
+    session: GuestSession,
+    client: ClientInfo,
+    Path(path): Path<PhotoPath>,
+) -> ApiResult<Response> {
+    let photo = accessible_photo(&state, &session, path.id()?).await?;
+    let (_, preview) = pf_indexer::cache_paths(&state.cache_dir(), photo.event_id, photo.id);
+    let resp = serve_file(&preview, "image/jpeg", IMMUTABLE, None)
+        .await
+        .map_err(|_| ApiError::not_found())?;
+    let detail = json!({ "photo_id": photo.id });
+    let entry = log_entry(
+        photo.event_id,
+        Some(session.guest.id),
+        LogKind::View,
+        detail,
+        &client,
+    );
+    log(&state, entry).await;
+    Ok(resp)
+}
+
+pub(super) fn downloads_disabled() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "downloads_disabled",
+        "Downloads are turned off for this event.",
+    )
+}
+
+#[derive(Deserialize)]
+pub(super) struct DownloadPath {
+    slug: String,
+    id: String,
+}
+
+/// The original (`originals`) or the preview JPEG (`previews`) as an attachment; logs
+/// `download`. A moved or deleted original is 404 `file_missing`. The guest page uses a plain
+/// link, so refusals (including session errors) are a small HTML page for browsers.
+pub(super) async fn download(
+    State(state): State<AppState>,
+    Path(path): Path<DownloadPath>,
+    headers: HeaderMap,
+    session: Result<GuestSession, ApiError>,
+    client: ClientInfo,
+) -> Response {
+    let result = match session {
+        Ok(session) => send_download(&state, &session, &client, &path.id).await,
+        Err(e) => Err(e),
+    };
+    page_or_json(result, &headers, &path.slug)
+}
+
+async fn send_download(
+    state: &AppState,
+    session: &GuestSession,
+    client: &ClientInfo,
+    id: &str,
+) -> ApiResult<Response> {
+    let mode = session.event.download_mode;
+    if mode == DownloadMode::None {
+        return Err(downloads_disabled());
+    }
+    let photo = accessible_photo(state, session, parse_id(id)?).await?;
+    let name = basename(&photo.rel_path);
+    let resp = match mode {
+        DownloadMode::Previews => {
+            let (_, preview) =
+                pf_indexer::cache_paths(&state.cache_dir(), photo.event_id, photo.id);
+            let disposition = attachment(&with_jpg_ext(name));
+            serve_file(&preview, "image/jpeg", DOWNLOAD_CACHE, Some(disposition))
+                .await
+                .map_err(|_| ApiError::not_found())?
+        }
+        _ => {
+            let file =
+                original_path(&session.event, &photo.rel_path).ok_or_else(ApiError::not_found)?;
+            let mime = mime_guess::from_path(&file).first_or_octet_stream();
+            serve_file(&file, mime.as_ref(), DOWNLOAD_CACHE, Some(attachment(name)))
+                .await
+                .map_err(|_| {
+                    ApiError::new(
+                        StatusCode::NOT_FOUND,
+                        "file_missing",
+                        "This photo's file has been moved or deleted.",
+                    )
+                })?
+        }
+    };
+    let detail = json!({ "photo_id": photo.id, "mode": mode });
+    let entry = log_entry(
+        photo.event_id,
+        Some(session.guest.id),
+        LogKind::Download,
+        detail,
+        client,
+    );
+    log(state, entry).await;
+    Ok(resp)
+}
