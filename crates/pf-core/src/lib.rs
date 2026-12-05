@@ -5,6 +5,7 @@ pub mod api;
 pub mod config;
 pub mod error;
 pub mod fake;
+pub mod fetch;
 pub mod gate;
 pub mod models;
 pub mod testing;
