@@ -22,7 +22,16 @@
 //! multiples of 32, RGB, `(pixel - 127.5) / 128.0`, NCHW. Decoding: anchor centres
 //! `(x·stride, y·stride)` row-major, each repeated twice; box = centre ∓ distance·stride;
 //! landmarks = centre + offset·stride; keep `score >= threshold`; NMS; divide by the scale.
+//!
+//! Multi-scale: SCRFD (largest anchor 512 at stride 32, trained on 640 crops) does not find
+//! faces wider than about 330 detector pixels. Measured on CPU with upscaled LFW faces: found
+//! at 268-332 px wide, missed beyond, on both 10G and 2.5G. A single pass at the index long
+//! edge (1920) therefore misses every face wider than ~17% of the photo, and a single pass at
+//! the selfie edge (640) misses a face filling the frame. `detect` runs a pyramid instead
+//! (`pyramid_edges`): the requested edge, then 1/3 steps until a frame-filling face is under
+//! the limit, and merges all passes with one NMS in image pixels.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::Instant;
 
@@ -31,7 +40,7 @@ use image::imageops::{FilterType, resize};
 use ort::session::Session;
 use ort::value::Tensor;
 use parking_lot::Mutex;
-use pf_core::config::NMS_IOU;
+use pf_core::config::{DETECT_LONG_EDGE, NMS_IOU};
 use pf_core::traits::FaceDetector;
 use pf_core::types::{BBox, DetectedFace};
 use pf_core::{Error, Result};
@@ -43,6 +52,27 @@ const ANCHORS_PER_CELL: usize = 2;
 const PAD_MULTIPLE: u32 = 32;
 const MEAN: f32 = 127.5;
 const STD: f32 = 128.0;
+/// Faces up to this wide (detector pixels) are found reliably; the measured cliff is ~330.
+const MAX_FACE_PX: u32 = 320;
+/// Each extra pyramid pass shrinks the long edge by this factor. With detectable faces spanning
+/// roughly 16-330 px per pass, factor 3 keeps consecutive passes overlapping.
+const PYRAMID_FACTOR: u32 = 3;
+
+/// Long edges of the detection passes for a `w`x`h` image at `long_edge`: the effective
+/// (never upscaled) long edge, then repeated 1/3 steps while the last edge is above
+/// `MAX_FACE_PX`, so that the last pass sees even a frame-filling face below the limit.
+/// For example, 1920 gives `[1920, 640, 214]`. The extra passes cost about 1/9 + 1/81 of the
+/// first by area.
+pub fn pyramid_edges(w: u32, h: u32, long_edge: u32) -> Vec<u32> {
+    let lb = Letterbox::new(w, h, long_edge);
+    let mut edge = lb.resized_w.max(lb.resized_h);
+    let mut edges = vec![edge];
+    while edge > MAX_FACE_PX {
+        edge = edge.div_ceil(PYRAMID_FACTOR);
+        edges.push(edge);
+    }
+    edges
+}
 
 /// How an image is scaled and padded into the detector input, and how to map back.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,21 +158,14 @@ pub fn nms(mut faces: Vec<DetectedFace>, iou_threshold: f32) -> Vec<DetectedFace
     kept
 }
 
-/// Builds the normalized NCHW input for `img` under `lb`.
-fn input_tensor(img: &RgbImage, lb: &Letterbox) -> Vec<f32> {
-    let resized;
-    let src = if (lb.resized_w, lb.resized_h) == img.dimensions() {
-        img
-    } else {
-        resized = resize(img, lb.resized_w, lb.resized_h, FilterType::Triangle);
-        &resized
-    };
+/// Builds the normalized NCHW input from `resized` (already `lb.resized_w` x `lb.resized_h`).
+fn input_tensor(resized: &RgbImage, lb: &Letterbox) -> Vec<f32> {
     let (tw, th) = (lb.tensor_w as usize, lb.tensor_h as usize);
     let plane = tw * th;
     // Padding is zero bytes before normalization, as in InsightFace.
     let mut data = vec![(0.0 - MEAN) / STD; 3 * plane];
-    let (rw, raw) = (src.width() as usize, src.as_raw());
-    for y in 0..src.height() as usize {
+    let (rw, raw) = (resized.width() as usize, resized.as_raw());
+    for y in 0..resized.height() as usize {
         let row = &raw[y * rw * 3..(y + 1) * rw * 3];
         for (x, px) in row.as_chunks::<3>().0.iter().enumerate() {
             let i = y * tw + x;
@@ -154,57 +177,97 @@ fn input_tensor(img: &RgbImage, lb: &Letterbox) -> Vec<f32> {
     data
 }
 
-/// SCRFD detector behind a mutex-guarded ONNX session.
+/// DirectML only: passes whose tensor fits in one of these squares are padded to it and run on
+/// that square's own session (see `ScrfdDetector::new`).
+const DIRECTML_SQUARES: [u32; 2] = [224, 640];
+
+/// SCRFD detector behind mutex-guarded ONNX sessions.
 pub struct ScrfdDetector {
-    session: Mutex<Session>,
+    /// `[general]` on CPU; `[general, square 224, square 640]` on DirectML.
+    sessions: Vec<Mutex<Session>>,
     provider: Provider,
 }
 
 impl ScrfdDetector {
-    /// Loads the model on `provider` and runs one warm-up inference. Errors if either fails.
+    /// Loads the model on `provider` and runs warm-up inferences. Errors if either fails.
+    ///
+    /// CPU uses one session for every pass. On DirectML (measured on an RX 9070 XT) a session
+    /// is fast only for the first input shape it ran: any other shape costs ~13-16 ms more per
+    /// run, which would make the small pyramid passes cost more than the main one. So DirectML
+    /// pads every pass that fits in 224x224 or 640x640 to that square and runs it on a session
+    /// whose first run was that square; larger passes use the general session.
+    ///
+    /// On DirectML the warm-up also covers the largest input indexing uses (`DETECT_LONG_EDGE`
+    /// square) and a non-square one, so shape or memory problems show up here and the engine
+    /// can fall back to CPU at load.
     pub fn new(path: &Path, provider: Provider, intra_threads: usize) -> Result<Self> {
-        let session = match provider {
-            Provider::DirectMl => directml_session(path, intra_threads)?,
-            Provider::Cpu => cpu_session(path, intra_threads)?,
+        let count = match provider {
+            Provider::DirectMl => 1 + DIRECTML_SQUARES.len(),
+            Provider::Cpu => 1,
         };
-        if session.inputs().len() != 1 || session.outputs().len() != 9 {
-            return Err(Error::Inference(format!(
-                "{}: expected 1 input and 9 outputs, found {} and {}",
-                path.display(),
-                session.inputs().len(),
-                session.outputs().len()
-            )));
+        let mut sessions = Vec::with_capacity(count);
+        for _ in 0..count {
+            let session = match provider {
+                Provider::DirectMl => directml_session(path, intra_threads)?,
+                Provider::Cpu => cpu_session(path, intra_threads)?,
+            };
+            if session.inputs().len() != 1 || session.outputs().len() != 9 {
+                return Err(Error::Inference(format!(
+                    "{}: expected 1 input and 9 outputs, found {} and {}",
+                    path.display(),
+                    session.inputs().len(),
+                    session.outputs().len()
+                )));
+            }
+            sessions.push(Mutex::new(session));
         }
-        let det = Self {
-            session: Mutex::new(session),
-            provider,
-        };
-        // Two input shapes, so a provider that only copes with one fails here, not later.
-        det.detect(&RgbImage::new(640, 640), 640, 0.5)?;
-        det.detect(&RgbImage::new(320, 224), 640, 0.5)?;
-        Ok(det)
-    }
-
-    /// Loads on DirectML when asked and possible, otherwise on CPU.
-    pub fn load(path: &Path, use_directml: bool, intra_threads: usize) -> Result<Self> {
-        if use_directml {
-            match Self::new(path, Provider::DirectMl, intra_threads) {
-                Ok(d) => return Ok(d),
-                Err(e) => tracing::warn!("SCRFD on DirectML failed, using CPU: {e}"),
+        let det = Self { sessions, provider };
+        match provider {
+            Provider::Cpu => {
+                det.detect(&RgbImage::new(320, 224), 640, 0.5)?;
+            }
+            Provider::DirectMl => {
+                // Each square session's first run is its square; then the general session at
+                // the largest index input, then a non-square one.
+                for side in DIRECTML_SQUARES {
+                    det.detect(&RgbImage::new(side, side), side, 0.5)?;
+                }
+                let side = DETECT_LONG_EDGE;
+                det.detect(&RgbImage::new(side, side), side, 0.5)?;
+                det.detect(&RgbImage::new(side, side * 9 / 16), side, 0.5)?;
             }
         }
-        Self::new(path, Provider::Cpu, intra_threads)
+        Ok(det)
     }
 
     pub fn provider(&self) -> Provider {
         self.provider
     }
 
-    /// Runs the model; returns candidates in detector-input pixels, before NMS.
-    fn run(&self, data: Vec<f32>, lb: &Letterbox, threshold: f32) -> Result<Vec<DetectedFace>> {
+    /// Picks the session for a pass and, on DirectML, pads its tensor to that session's square.
+    fn session_for(&self, mut lb: Letterbox) -> (usize, Letterbox) {
+        if self.provider == Provider::DirectMl {
+            let long = lb.tensor_w.max(lb.tensor_h);
+            if let Some(i) = DIRECTML_SQUARES.iter().position(|&s| long <= s) {
+                lb.tensor_w = DIRECTML_SQUARES[i];
+                lb.tensor_h = DIRECTML_SQUARES[i];
+                return (1 + i, lb);
+            }
+        }
+        (0, lb)
+    }
+
+    /// Runs one pass on session `slot`; returns candidates in detector-input pixels.
+    fn run(
+        &self,
+        slot: usize,
+        data: Vec<f32>,
+        lb: &Letterbox,
+        threshold: f32,
+    ) -> Result<Vec<DetectedFace>> {
         let (tw, th) = (lb.tensor_w as usize, lb.tensor_h as usize);
         let input = Tensor::from_array(([1usize, 3, th, tw], data)).map_err(ie)?;
-        let mut session = self.session.lock();
+        let mut session = self.sessions[slot].lock();
         let outputs = session.run(ort::inputs![input]).map_err(ie)?;
         let mut tensors: Vec<&[f32]> = Vec::with_capacity(9);
         for idx in 0..9 {
@@ -251,7 +314,25 @@ impl ScrfdDetector {
     }
 }
 
+/// Maps a detection from detector-input pixels to image pixels.
+fn to_image(f: &DetectedFace, lb: &Letterbox) -> DetectedFace {
+    let [x1, y1] = lb.to_image([f.bbox.x, f.bbox.y]);
+    let [x2, y2] = lb.to_image([f.bbox.x + f.bbox.w, f.bbox.y + f.bbox.h]);
+    DetectedFace {
+        bbox: BBox {
+            x: x1,
+            y: y1,
+            w: x2 - x1,
+            h: y2 - y1,
+        },
+        score: f.score,
+        landmarks: f.landmarks.map(|p| lb.to_image(p)),
+    }
+}
+
 impl FaceDetector for ScrfdDetector {
+    /// Runs one pass per `pyramid_edges` scale, maps every candidate to image pixels, then one
+    /// NMS over the union (higher score wins), then clamps boxes to the image.
     fn detect(
         &self,
         img: &RgbImage,
@@ -263,35 +344,41 @@ impl FaceDetector for ScrfdDetector {
             return Ok(Vec::new());
         }
         let started = Instant::now();
-        let lb = Letterbox::new(w, h, long_edge);
-        let data = input_tensor(img, &lb);
-        let candidates = self.run(data, &lb, det_threshold)?;
+        let mut candidates = Vec::new();
+        // Each pass resizes from the previous (larger) one, so only the first touches `img`.
+        let mut prev: Cow<'_, RgbImage> = Cow::Borrowed(img);
+        for edge in pyramid_edges(w, h, long_edge) {
+            let (slot, lb) = self.session_for(Letterbox::new(w, h, edge));
+            if (lb.resized_w, lb.resized_h) != prev.dimensions() {
+                prev = Cow::Owned(resize(
+                    prev.as_ref(),
+                    lb.resized_w,
+                    lb.resized_h,
+                    FilterType::Triangle,
+                ));
+            }
+            let found = self.run(slot, input_tensor(&prev, &lb), &lb, det_threshold)?;
+            candidates.extend(found.iter().map(|f| to_image(f, &lb)));
+        }
         let (wf, hf) = (w as f32, h as f32);
         let faces: Vec<DetectedFace> = nms(candidates, NMS_IOU)
             .into_iter()
-            .map(|f| {
-                let [x1, y1] = lb.to_image([f.bbox.x, f.bbox.y]);
-                let [x2, y2] = lb.to_image([f.bbox.x + f.bbox.w, f.bbox.y + f.bbox.h]);
-                let (x1, y1) = (x1.clamp(0.0, wf), y1.clamp(0.0, hf));
-                let (x2, y2) = (x2.clamp(0.0, wf), y2.clamp(0.0, hf));
-                DetectedFace {
-                    bbox: BBox {
-                        x: x1,
-                        y: y1,
-                        w: x2 - x1,
-                        h: y2 - y1,
-                    },
-                    score: f.score,
-                    landmarks: f.landmarks.map(|p| lb.to_image(p)),
-                }
+            .map(|mut f| {
+                let (x1, y1) = (f.bbox.x.clamp(0.0, wf), f.bbox.y.clamp(0.0, hf));
+                let x2 = (f.bbox.x + f.bbox.w).clamp(0.0, wf);
+                let y2 = (f.bbox.y + f.bbox.h).clamp(0.0, hf);
+                f.bbox = BBox {
+                    x: x1,
+                    y: y1,
+                    w: x2 - x1,
+                    h: y2 - y1,
+                };
+                f
             })
             .collect();
         tracing::trace!(
-            "SCRFD {}x{} -> {}x{}: {} faces in {:?}",
-            w,
-            h,
-            lb.tensor_w,
-            lb.tensor_h,
+            "SCRFD {w}x{h} at {:?}: {} faces in {:?}",
+            pyramid_edges(w, h, long_edge),
             faces.len(),
             started.elapsed()
         );
