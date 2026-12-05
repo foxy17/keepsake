@@ -1,0 +1,32 @@
+# PhotoFinder on a VPS or any Docker host. From this folder:
+#   mkdir -p photos data && sudo chown -R 1000:1000 data
+#   docker compose up -d --build
+# Put the event photos in ./photos. Everything PhotoFinder creates goes in ./data.
+# See README.md, "Running on a VPS with Docker".
+services:
+  photofinder:
+    image: photofinder:dev
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    ports:
+      # Dashboard (admin): this machine only. From your own computer, use an SSH tunnel:
+      #   ssh -L 8470:localhost:8470 you@your-vps   then open http://localhost:8470/admin/
+      - "127.0.0.1:8470:8470"
+      # Guest pages. Also this machine only: the built-in public link (cloudflared) runs inside
+      # the container and does not need this port published at all, and a reverse proxy on
+      # this machine (Caddy, nginx) reaches it on 127.0.0.1.
+      #
+      # Only change this to "8471:8471" if something on ANOTHER machine must connect directly,
+      # and then put a reverse proxy in front that overwrites the Cf-Connecting-Ip and
+      # X-Forwarded-For headers. Port 8471 trusts those headers for the visitor's IP address
+      # (they are set by Cloudflare), so anyone who can reach it directly can fake their IP in
+      # the access log and slip past the per-IP rate limits.
+      - "127.0.0.1:8471:8471"
+    volumes:
+      # Read-only: PhotoFinder never changes your photos. In the dashboard the event's
+      # photo folder is /photos (or a subfolder such as /photos/engagement).
+      - ./photos:/photos:ro
+      # Database, face models (downloaded on first start, about 280 MB), thumbnails.
+      - ./data:/data
