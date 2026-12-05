@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use pf_indexer::{
     FileEntry, IndexManager, IndexerDeps, cache_paths, ensure_index_loaded, scan_diff,
 };
 use pf_search::SearchRegistry;
-use pf_store::{IndexErrorRow, NewEvent, PhotoFile, Store};
+use pf_store::{EventUpdate, IndexErrorRow, NewEvent, PhotoFile, Store};
 use tempfile::TempDir;
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -63,6 +63,21 @@ struct Env {
 /// `delay_ms`: `Some` uses `SlowAnalyzer`, `None` uses `CountingAnalyzer`. `models: false` leaves
 /// the analyzer slot empty.
 fn env_with(delay_ms: Option<u64>, threads: usize, models: bool) -> Env {
+    env_from(threads, |calls| {
+        models.then(|| -> Arc<dyn FaceAnalyzer> {
+            match delay_ms {
+                Some(ms) => Arc::new(SlowAnalyzer(ms, calls)),
+                None => Arc::new(CountingAnalyzer(calls)),
+            }
+        })
+    })
+}
+
+/// An env whose analyzer slot is filled by `make` (given the shared call counter).
+fn env_from(
+    threads: usize,
+    make: impl FnOnce(Arc<AtomicUsize>) -> Option<Arc<dyn FaceAnalyzer>>,
+) -> Env {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().to_path_buf();
     let photos = root.join("photos");
@@ -81,11 +96,7 @@ fn env_with(delay_ms: Option<u64>, threads: usize, models: bool) -> Env {
         .id;
     let calls = Arc::new(AtomicUsize::new(0));
     let slot: AnalyzerSlot = Arc::new(OnceLock::new());
-    if models {
-        let analyzer: Arc<dyn FaceAnalyzer> = match delay_ms {
-            Some(ms) => Arc::new(SlowAnalyzer(ms, calls.clone())),
-            None => Arc::new(CountingAnalyzer(calls.clone())),
-        };
+    if let Some(analyzer) = make(calls.clone()) {
         assert!(slot.set(analyzer).is_ok());
     }
     let registry = SearchRegistry::new();
@@ -237,7 +248,7 @@ async fn rescan_processes_only_new_and_changed() {
 
     let old_a = photo_id(&e, "a.png");
     let (old_thumb, old_preview) = cache_paths(&e.cache, e.event, old_a);
-    std::thread::sleep(Duration::from_millis(20));
+    tokio::time::sleep(Duration::from_millis(20)).await;
     fs::remove_file(e.photos.join("a.png")).unwrap();
     write_color_png(e.photos.join("a.png"), 200, 120, BLUE, BLUE);
     png(&e.photos, "e.png", GREEN, GREEN);
@@ -337,7 +348,7 @@ async fn corrupt_file_recorded_and_skipped() {
     assert_eq!((s.total, s.done, s.errors), (4, 4, 2));
     assert_eq!(e.calls.load(Ordering::SeqCst), 0);
 
-    std::thread::sleep(Duration::from_millis(20));
+    tokio::time::sleep(Duration::from_millis(20)).await;
     fs::write(e.photos.join("bad.jpg"), &good).unwrap();
     e.mgr.start(e.event).unwrap();
     let s = wait_done(&e.mgr, e.event).await;
@@ -345,6 +356,274 @@ async fn corrupt_file_recorded_and_skipped() {
     assert_eq!(s.errors, 1);
     assert_eq!(error_count(&e), 1);
     assert_eq!(photo_count(&e), 3);
+
+    // A broken file that is removed takes its error row with it.
+    fs::remove_file(e.photos.join("z.png")).unwrap();
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (3, 3, 0));
+    assert_eq!(error_count(&e), 0);
+
+    // An indexed photo that is overwritten with garbage leaves the index and is then skipped.
+    let g1 = photo_id(&e, "g1.png");
+    fs::write(e.photos.join("g1.png"), b"garbage").unwrap();
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (3, 3, 1));
+    assert!(e.store.get_photo(e.event, g1).unwrap().is_none());
+    assert!(!indexed_photos_with(&e, 1).contains(&g1));
+    assert_eq!(photo_count(&e), 2);
+    e.calls.store(0, Ordering::SeqCst);
+    let s = rescan(&e).await;
+    assert_eq!((s.done, s.errors), (3, 1));
+    assert_eq!(e.calls.load(Ordering::SeqCst), 0);
+}
+
+async fn rescan(e: &Env) -> IndexStatus {
+    e.mgr.start(e.event).unwrap();
+    wait_done(&e.mgr, e.event).await
+}
+
+/// `FakeAnalyzer` that fails with an inference error while `fail` is set.
+struct FlakyAnalyzer {
+    fail: Arc<AtomicBool>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl FaceAnalyzer for FlakyAnalyzer {
+    fn analyze(&self, img: &RgbImage, opts: &AnalyzeOpts) -> Result<Vec<AnalyzedFace>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(Error::Inference("device lost".into()));
+        }
+        FakeAnalyzer.analyze(img, opts)
+    }
+}
+
+#[tokio::test]
+async fn inference_errors_are_retried_not_recorded() {
+    let fail = Arc::new(AtomicBool::new(true));
+    let flag = fail.clone();
+    let e = env_from(2, move |calls| {
+        Some(Arc::new(FlakyAnalyzer { fail: flag, calls }) as Arc<dyn FaceAnalyzer>)
+    });
+    sample_set(&e);
+    e.mgr.start(e.event).unwrap();
+    let s = wait_state(&e.mgr, e.event, IndexState::Error).await;
+    let msg = s.message.unwrap();
+    assert!(msg.contains("3 photos could not be indexed"), "{msg}");
+    assert!(msg.contains("device lost"), "{msg}");
+    assert_eq!(s.errors, 0);
+    assert_eq!(error_count(&e), 0);
+    assert_eq!(photo_count(&e), 0);
+
+    fail.store(false, Ordering::SeqCst);
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (3, 3, 0));
+    assert_eq!(photo_count(&e), 3);
+}
+
+#[tokio::test]
+async fn transient_failure_keeps_the_old_version_of_a_changed_photo() {
+    let fail = Arc::new(AtomicBool::new(false));
+    let flag = fail.clone();
+    let e = env_from(1, move |calls| {
+        Some(Arc::new(FlakyAnalyzer { fail: flag, calls }) as Arc<dyn FaceAnalyzer>)
+    });
+    sample_set(&e);
+    rescan(&e).await;
+    let old_a = photo_id(&e, "a.png");
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    write_color_png(e.photos.join("a.png"), 200, 120, BLUE, BLUE);
+    fail.store(true, Ordering::SeqCst);
+    e.mgr.start(e.event).unwrap();
+    wait_state(&e.mgr, e.event, IndexState::Error).await;
+    // Still searchable as before; nothing recorded.
+    assert!(e.store.get_photo(e.event, old_a).unwrap().is_some());
+    assert!(indexed_photos_with(&e, 1).contains(&old_a));
+    assert_eq!(error_count(&e), 0);
+
+    fail.store(false, Ordering::SeqCst);
+    rescan(&e).await;
+    let new_a = photo_id(&e, "a.png");
+    assert_ne!(new_a, old_a);
+    assert!(indexed_photos_with(&e, 4).contains(&new_a));
+    assert!(!indexed_photos_with(&e, 1).contains(&old_a));
+}
+
+#[tokio::test]
+async fn cache_write_failure_is_retried_not_recorded() {
+    let e = env();
+    sample_set(&e);
+    // A file where the cache folder should be: every cache write fails.
+    fs::write(&e.cache, b"not a folder").unwrap();
+    e.mgr.start(e.event).unwrap();
+    let s = wait_state(&e.mgr, e.event, IndexState::Error).await;
+    assert!(s.message.unwrap().contains("3 photos could not be indexed"));
+    assert_eq!(error_count(&e), 0);
+    assert_eq!(
+        photo_count(&e),
+        0,
+        "rows are rolled back when the cache write fails"
+    );
+    assert_eq!(index_len(&e), 0);
+
+    fs::remove_file(&e.cache).unwrap();
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (3, 3, 0));
+    assert_eq!(index_len(&e), 3);
+}
+
+/// Waits until the analyzer has been called at least `n` times.
+async fn wait_calls(e: &Env, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while e.calls.load(Ordering::SeqCst) < n {
+        assert!(Instant::now() < deadline, "no progress");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// `fs::rename`, retried while Windows still has a handle open on the source.
+async fn rename_retry(from: &Path, to: &Path) {
+    for _ in 0..200 {
+        if fs::rename(from, to).is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("could not rename {} to {}", from.display(), to.display());
+}
+
+#[tokio::test]
+async fn file_removed_mid_run_is_retried_not_recorded() {
+    let e = env_with(Some(80), 1, true);
+    for i in 0..8 {
+        png(&e.photos, &format!("p{i}.png"), RED, RED);
+    }
+    e.mgr.start(e.event).unwrap();
+    wait_calls(&e, 1).await;
+    // Taken away after the scan saw it, before a worker reaches it (e.g. a flaky share).
+    let aside = e.root.join("p7.png.aside");
+    rename_retry(&e.photos.join("p7.png"), &aside).await;
+
+    let s = wait_state(&e.mgr, e.event, IndexState::Error).await;
+    assert!(s.message.unwrap().contains("1 photo could not be indexed"));
+    assert_eq!(error_count(&e), 0);
+    assert_eq!(photo_count(&e), 7);
+
+    rename_retry(&aside, &e.photos.join("p7.png")).await;
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (8, 8, 0));
+    assert_eq!(photo_count(&e), 8);
+}
+
+#[tokio::test]
+async fn folder_removed_mid_run_stops_without_damage() {
+    let e = env_with(Some(80), 1, true);
+    for i in 0..8 {
+        png(&e.photos, &format!("p{i}.png"), RED, RED);
+    }
+    e.mgr.start(e.event).unwrap();
+    wait_calls(&e, 1).await;
+    rename_retry(&e.photos, &e.root.join("unplugged")).await;
+
+    let s = wait_state(&e.mgr, e.event, IndexState::Error).await;
+    let msg = s.message.unwrap();
+    assert!(msg.starts_with("Photo folder not found"), "{msg}");
+    assert_eq!(error_count(&e), 0);
+    let kept = photo_count(&e);
+    assert!((1..8).contains(&kept), "{kept}");
+
+    rename_retry(&e.root.join("unplugged"), &e.photos).await;
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (8, 8, 0));
+}
+
+#[tokio::test]
+async fn changed_cover_photo_keeps_the_cover() {
+    let e = env();
+    sample_set(&e);
+    rescan(&e).await;
+    let old_a = photo_id(&e, "a.png");
+    e.store
+        .update_event(
+            e.event,
+            EventUpdate {
+                cover_photo_id: Some(Some(old_a)),
+                ..EventUpdate::default()
+            },
+        )
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    write_color_png(e.photos.join("a.png"), 200, 120, BLUE, BLUE);
+    rescan(&e).await;
+    let new_a = photo_id(&e, "a.png");
+    assert_ne!(new_a, old_a);
+    let cover = e.store.get_event(e.event).unwrap().unwrap().cover_photo_id;
+    assert_eq!(cover, Some(new_a));
+}
+
+/// Denies everyone read access to `dir` (undone by [`allow_read`]).
+fn deny_read(dir: &Path) {
+    #[cfg(windows)]
+    let ok = std::process::Command::new("icacls")
+        .arg(dir)
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(RX)"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    #[cfg(unix)]
+    let ok = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).is_ok()
+    };
+    assert!(ok, "could not deny access to {}", dir.display());
+}
+
+fn allow_read(dir: &Path) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("icacls")
+        .arg(dir)
+        .args(["/remove:d", "*S-1-1-0"])
+        .output();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[tokio::test]
+async fn unreadable_subfolder_keeps_its_photos() {
+    let e = env();
+    sample_set(&e);
+    rescan(&e).await;
+    let b = photo_id(&e, "sub/b.png");
+    let (thumb, _) = cache_paths(&e.cache, e.event, b);
+    let deep = e.photos.join("sub").join("deep");
+
+    deny_read(&e.photos.join("sub"));
+    if fs::read_dir(e.photos.join("sub")).is_ok() {
+        // Running with privileges that bypass the ACL (e.g. root): nothing to test.
+        allow_read(&e.photos.join("sub"));
+        return;
+    }
+    png(&e.photos, "new.png", GREEN, GREEN);
+    e.mgr.start(e.event).unwrap();
+    let s = wait_state(&e.mgr, e.event, IndexState::Error).await;
+    allow_read(&e.photos.join("sub"));
+    let msg = s.message.unwrap();
+    assert!(msg.contains("could not be read"), "{msg}");
+    // b and c are still indexed, the new file was picked up.
+    assert_eq!(photo_count(&e), 4);
+    assert!(e.store.get_photo(e.event, b).unwrap().is_some());
+    assert!(thumb.is_file());
+    assert!(indexed_photos_with(&e, 2).contains(&b));
+    assert!(deep.join("c.png").is_file());
+
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (4, 4, 0));
 }
 
 #[tokio::test]

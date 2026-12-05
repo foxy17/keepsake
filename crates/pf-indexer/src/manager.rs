@@ -3,17 +3,19 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use parking_lot::Mutex;
 use pf_core::api::{IndexState, IndexStatus};
-use pf_core::types::{EventId, PhotoId};
+use pf_core::types::EventId;
 use pf_core::{Error, FaceAnalyzer, Result};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::progress::Progress;
-use crate::worker::{self, Cancel, RunCtx, blocking, remove_cache_files};
-use crate::{IndexerDeps, ScanDiff, ensure_index_loaded, scan_diff};
+use crate::scan::{self, Scanned};
+use crate::worker::{self, Cancel, RunCtx, Transient, Work, blocking, remove_cache_files};
+use crate::{IndexerDeps, ensure_index_loaded};
 
 /// State of one event's job, shared by the manager, the job task and its workers.
 pub(crate) struct Job {
@@ -181,7 +183,8 @@ impl IndexManager {
         }
     }
 
-    /// One pass: scan and diff, apply the guards, drop stale photos, index the rest.
+    /// One pass: scan and diff, apply the guards, drop missing photos, index new and changed
+    /// files.
     async fn run_once(
         &self,
         event: EventId,
@@ -191,8 +194,8 @@ impl IndexManager {
     ) -> Outcome {
         let store = self.deps.store.clone();
         let scanned = blocking(move || scan(&store, event)).await;
-        let (dir, diff) = match scanned {
-            Ok(Scan::Ready { dir, diff }) => (dir, diff),
+        let (dir, scanned) = match scanned {
+            Ok(Scan::Ready { dir, scanned }) => (dir, scanned),
             Ok(Scan::Refused { message, indexed }) => {
                 cell.lock()
                     .progress
@@ -201,11 +204,22 @@ impl IndexManager {
             }
             Err(err) => return Outcome::Failed(format!("Indexing failed: {err}")),
         };
-        let work: VecDeque<_> = diff
+        let Scanned {
+            diff,
+            unreadable,
+            stale_errors,
+        } = scanned;
+        let work: VecDeque<Work> = diff
             .new
-            .iter()
-            .cloned()
-            .chain(diff.changed.iter().map(|(_, f)| f.clone()))
+            .into_iter()
+            .map(|file| Work {
+                file,
+                replaces: None,
+            })
+            .chain(diff.changed.into_iter().map(|(id, file)| Work {
+                file,
+                replaces: Some(id),
+            }))
             .collect();
         let total = diff.total_files;
         let accounted = total.saturating_sub(u32::try_from(work.len()).unwrap_or(u32::MAX));
@@ -216,12 +230,9 @@ impl IndexManager {
             return Outcome::Paused;
         }
 
-        let stale: Vec<PhotoId> = diff
-            .missing
-            .iter()
-            .copied()
-            .chain(diff.changed.iter().map(|(id, _)| *id))
-            .collect();
+        // Only files that are really gone are dropped up front. Changed files keep their
+        // current version until the new one is indexed (`insert_photo` swaps them).
+        let missing = diff.missing;
         let (store, registry, cache_dir) = (
             self.deps.store.clone(),
             Arc::clone(&self.deps.registry),
@@ -229,13 +240,16 @@ impl IndexManager {
         );
         let dropped = blocking(move || {
             let index = ensure_index_loaded(&store, &registry, event)?;
-            if !stale.is_empty() {
+            store.delete_index_errors(event, &stale_errors)?;
+            if !missing.is_empty() {
                 // Index first, then rows, then files: nothing ever points at a deleted file.
+                // If the row delete fails the index lacks photos the DB still has; the next
+                // rescan finds them missing again and retries.
                 index
                     .write()
-                    .remove_photos(&stale.iter().copied().collect::<HashSet<_>>());
-                store.delete_photos(&stale)?;
-                for id in &stale {
+                    .remove_photos(&missing.iter().copied().collect::<HashSet<_>>());
+                store.delete_photos(&missing)?;
+                for id in &missing {
                     remove_cache_files(&cache_dir, event, *id);
                 }
             }
@@ -245,44 +259,77 @@ impl IndexManager {
         if let Err(err) = dropped {
             return Outcome::Failed(format!("Indexing failed: {err}"));
         }
-        if work.is_empty() {
-            return Outcome::Done;
+
+        let mut transient = Transient::default();
+        if !work.is_empty() {
+            let workers = self.deps.threads.clamp(1, work.len());
+            let ctx = Arc::new(RunCtx {
+                event,
+                dir: dir.clone(),
+                store: self.deps.store.clone(),
+                registry: Arc::clone(&self.deps.registry),
+                gate: Arc::clone(&self.deps.gate),
+                cache_dir: self.deps.cache_dir.clone(),
+                analyzer: Arc::clone(analyzer),
+                cancel,
+                queue: Mutex::new(work),
+                job: Arc::clone(cell),
+                transient: Mutex::default(),
+                folder_lost: AtomicBool::new(false),
+            });
+            let mut set = JoinSet::new();
+            for _ in 0..workers {
+                set.spawn(worker::run(Arc::clone(&ctx)));
+            }
+            while let Some(res) = set.join_next().await {
+                if let Err(err) = res {
+                    tracing::warn!("an index worker for event {event} failed: {err}");
+                }
+            }
+            if ctx.folder_lost.load(Ordering::SeqCst) {
+                return Outcome::Failed(format!("Photo folder not found: {}", dir.display()));
+            }
+            if !ctx.queue.lock().is_empty() {
+                return Outcome::Paused;
+            }
+            transient = std::mem::take(&mut *ctx.transient.lock());
         }
 
-        let workers = self.deps.threads.clamp(1, work.len());
-        let ctx = Arc::new(RunCtx {
-            event,
-            dir,
-            store: self.deps.store.clone(),
-            registry: Arc::clone(&self.deps.registry),
-            gate: Arc::clone(&self.deps.gate),
-            cache_dir: self.deps.cache_dir.clone(),
-            analyzer: Arc::clone(analyzer),
-            cancel,
-            queue: Mutex::new(work),
-            job: Arc::clone(cell),
-        });
-        let mut set = JoinSet::new();
-        for _ in 0..workers {
-            set.spawn(worker::run(Arc::clone(&ctx)));
+        let mut problems = Vec::new();
+        if transient.count > 0 {
+            problems.push(format!(
+                "{} could not be indexed and will be retried on the next scan (first error: {})",
+                plural(transient.count, "photo"),
+                transient.first.unwrap_or_default()
+            ));
         }
-        while let Some(res) = set.join_next().await {
-            if let Err(err) = res {
-                tracing::warn!("an index worker for event {event} failed: {err}");
-            }
+        if unreadable > 0 {
+            problems.push(format!(
+                "{} in the photo folder could not be read; photos there were kept and will be \
+                 checked again on the next scan",
+                plural(unreadable, "item")
+            ));
         }
-        if ctx.queue.lock().is_empty() {
+        if problems.is_empty() {
             Outcome::Done
         } else {
-            Outcome::Paused
+            Outcome::Failed(problems.join(". "))
         }
+    }
+}
+
+fn plural(n: u32, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
     }
 }
 
 enum Scan {
     Ready {
         dir: PathBuf,
-        diff: ScanDiff,
+        scanned: Scanned,
     },
     /// A guard tripped; nothing was changed. `indexed` = photos currently in the index.
     Refused {
@@ -297,19 +344,19 @@ fn scan(store: &pf_store::Store, event: EventId) -> Result<Scan> {
     let errors = store.list_index_errors(event)?;
     let indexed = u32::try_from(known.len()).unwrap_or(u32::MAX);
     let dir = PathBuf::from(&row.photo_dir);
-    let Ok(diff) = scan_diff(&dir, &known, &errors) else {
+    let Ok(scanned) = scan::diff(&dir, &known, &errors) else {
         return Ok(Scan::Refused {
             message: format!("Photo folder not found: {}", row.photo_dir),
             indexed,
         });
     };
-    if diff.total_files == 0 && !known.is_empty() {
+    if scanned.diff.total_files == 0 && !known.is_empty() {
         return Ok(Scan::Refused {
             message: "Photo folder is empty; index kept".into(),
             indexed,
         });
     }
-    Ok(Scan::Ready { dir, diff })
+    Ok(Scan::Ready { dir, scanned })
 }
 
 /// Marks the job stopped if its task ends without reaching a final state (a panic or an abort).

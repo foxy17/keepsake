@@ -54,14 +54,15 @@ pub struct ScanDiff {
 ///
 /// Hidden entries and unsupported extensions are skipped; `rel_path`s use forward slashes. A
 /// file is unchanged when path, size and mtime match a photo, *changed* when only the path
-/// matches, and skipped when it matches a recorded error on all three. Fails when `dir` is
-/// missing or unreadable.
+/// matches, and skipped when it matches a recorded error on all three. If part of the folder
+/// cannot be read, `missing` is left empty so an unreadable subfolder never looks like deleted
+/// photos. Fails when `dir` itself is missing or unreadable.
 pub fn scan_diff(
     dir: &Path,
     known: &[PhotoFile],
     known_errors: &[IndexErrorRow],
 ) -> Result<ScanDiff> {
-    scan::diff(dir, known, known_errors)
+    scan::diff(dir, known, known_errors).map(|s| s.diff)
 }
 
 /// Returns the event's loaded search index, loading it from the database on first use.

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use pf_core::{Error, Result};
@@ -11,15 +11,33 @@ use walkdir::{DirEntry, WalkDir};
 
 use crate::{FileEntry, ScanDiff};
 
-/// Every supported, non-hidden image under `dir`, sorted by `rel_path` (forward slashes).
-/// Fails only when `dir` itself cannot be read; unreadable subfolders are skipped with a warning.
-pub(crate) fn list_files(dir: &Path) -> Result<Vec<FileEntry>> {
+/// The supported files of a folder, and how much of it could not be read.
+pub(crate) struct Listing {
+    /// Sorted by `rel_path` (forward slashes).
+    pub files: Vec<FileEntry>,
+    /// Subfolders or files that could not be read. When non-zero the listing is incomplete:
+    /// a photo that is not listed may still exist.
+    pub unreadable: u32,
+}
+
+/// A diff plus what the run needs beyond the public [`ScanDiff`].
+pub(crate) struct Scanned {
+    pub diff: ScanDiff,
+    pub unreadable: u32,
+    /// Recorded errors that no longer apply: the file is gone (only when the walk was complete)
+    /// or has changed and will be retried.
+    pub stale_errors: Vec<String>,
+}
+
+/// Every supported, non-hidden image under `dir`. Fails only when `dir` itself cannot be read;
+/// unreadable subfolders and files are counted in [`Listing::unreadable`].
+pub(crate) fn list_files(dir: &Path) -> Result<Listing> {
     // Surface a missing or unreadable root as an error instead of an empty listing.
     std::fs::read_dir(dir)?;
 
     let mut files = Vec::new();
+    let mut unreadable = 0u32;
     let walker = WalkDir::new(dir)
-        .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !is_hidden(e));
     for item in walker {
@@ -27,7 +45,8 @@ pub(crate) fn list_files(dir: &Path) -> Result<Vec<FileEntry>> {
             Ok(entry) => entry,
             Err(err) if err.depth() == 0 => return Err(walk_error(err)),
             Err(err) => {
-                tracing::warn!("skipping unreadable entry in {}: {err}", dir.display());
+                tracing::warn!("cannot read part of {}: {err}", dir.display());
+                unreadable += 1;
                 continue;
             }
         };
@@ -35,6 +54,7 @@ pub(crate) fn list_files(dir: &Path) -> Result<Vec<FileEntry>> {
             continue;
         }
         let Some(rel_path) = rel_path(dir, entry.path()) else {
+            // Cannot be stored, so it can never be a known photo either.
             tracing::warn!(
                 "skipping {}: path is not valid Unicode",
                 entry.path().display()
@@ -44,7 +64,8 @@ pub(crate) fn list_files(dir: &Path) -> Result<Vec<FileEntry>> {
         let meta = match entry.metadata() {
             Ok(meta) => meta,
             Err(err) => {
-                tracing::warn!("skipping {}: {err}", entry.path().display());
+                tracing::warn!("cannot read {}: {err}", entry.path().display());
+                unreadable += 1;
                 continue;
             }
         };
@@ -55,16 +76,18 @@ pub(crate) fn list_files(dir: &Path) -> Result<Vec<FileEntry>> {
         });
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-    Ok(files)
+    Ok(Listing { files, unreadable })
 }
 
 /// Classifies the files under `dir` against the indexed photos and the recorded errors.
+/// If part of the folder could not be read, nothing is reported `missing`: an unreadable
+/// subfolder must not look like deleted photos.
 pub(crate) fn diff(
     dir: &Path,
     known: &[PhotoFile],
     known_errors: &[IndexErrorRow],
-) -> Result<ScanDiff> {
-    let files = list_files(dir)?;
+) -> Result<Scanned> {
+    let Listing { files, unreadable } = list_files(dir)?;
     let by_path: HashMap<&str, &PhotoFile> =
         known.iter().map(|p| (p.rel_path.as_str(), p)).collect();
     let errors: HashMap<&str, &IndexErrorRow> = known_errors
@@ -76,32 +99,48 @@ pub(crate) fn diff(
         total_files: u32::try_from(files.len()).unwrap_or(u32::MAX),
         ..ScanDiff::default()
     };
+    let mut stale_errors = Vec::new();
     let mut seen = HashSet::with_capacity(files.len());
     for file in files {
         seen.insert(file.rel_path.clone());
+        let error = errors.get(file.rel_path.as_str());
         if let Some(photo) = by_path.get(file.rel_path.as_str()) {
             if photo.file_size != file.file_size || photo.mtime_ms != file.mtime_ms {
                 out.changed.push((photo.id, file));
             }
-        } else if errors
-            .get(file.rel_path.as_str())
-            .is_some_and(|e| e.file_size == file.file_size && e.mtime_ms == file.mtime_ms)
-        {
-            out.skipped_known_errors += 1;
+        } else if let Some(e) = error {
+            if e.file_size == file.file_size && e.mtime_ms == file.mtime_ms {
+                out.skipped_known_errors += 1;
+            } else {
+                stale_errors.push(file.rel_path.clone());
+                out.new.push(file);
+            }
         } else {
             out.new.push(file);
         }
     }
-    out.missing = known
-        .iter()
-        .filter(|p| !seen.contains(&p.rel_path))
-        .map(|p| p.id)
-        .collect();
-    Ok(out)
+    if unreadable == 0 {
+        out.missing = known
+            .iter()
+            .filter(|p| !seen.contains(&p.rel_path))
+            .map(|p| p.id)
+            .collect();
+        stale_errors.extend(
+            known_errors
+                .iter()
+                .filter(|e| !seen.contains(&e.rel_path))
+                .map(|e| e.rel_path.clone()),
+        );
+    }
+    Ok(Scanned {
+        diff: out,
+        unreadable,
+        stale_errors,
+    })
 }
 
 /// `rel` (forward slashes) resolved under `dir`, one component at a time.
-pub(crate) fn abs_path(dir: &Path, rel: &str) -> std::path::PathBuf {
+pub(crate) fn abs_path(dir: &Path, rel: &str) -> PathBuf {
     let mut path = dir.to_path_buf();
     path.extend(rel.split('/'));
     path
@@ -113,7 +152,7 @@ fn rel_path(dir: &Path, path: &Path) -> Option<String> {
     Some(parts?.join("/"))
 }
 
-fn mtime_ms(meta: &Metadata) -> i64 {
+pub(crate) fn mtime_ms(meta: &Metadata) -> i64 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
