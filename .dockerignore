@@ -1,0 +1,14 @@
+# Keep the build context small: only Cargo.toml, Cargo.lock, .cargo/, crates/ and web/ are used.
+.git
+**/target
+**/node_modules
+/assets
+/data
+/photos
+/dist
+/docs
+.superpowers
+web/*/dist
+web/e2e/test-results
+web/e2e/playwright-report
+*.log
