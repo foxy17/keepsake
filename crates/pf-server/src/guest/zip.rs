@@ -26,7 +26,7 @@ use pf_core::api::{DownloadMode, LogKind};
 use pf_core::types::PhotoId;
 use serde::Deserialize;
 use serde_json::json;
-use tokio::io::{AsyncReadExt, DuplexStream};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, DuplexStream};
 use tokio::sync::oneshot;
 use tokio_util::io::ReaderStream;
 
@@ -155,7 +155,7 @@ async fn start(
     tokio::spawn(async move {
         #[cfg(test)]
         let _active = Active::new();
-        let result = produce(writer, items).await;
+        let result = produce(writer, items, &done_tx).await;
         if let Err(e) = &result {
             tracing::debug!("zip stream ended early: {e}");
         }
@@ -199,42 +199,63 @@ fn parse_ids(raw: &str) -> Vec<PhotoId> {
         .collect()
 }
 
-/// Writes the archive into the pipe. Returns early (with the error) when the pipe closes.
-async fn produce(pipe: DuplexStream, items: Vec<Item>) -> std::io::Result<()> {
+/// Writes the archive into the pipe. Returns early with an error when the pipe closes (client
+/// gone) or when a file changed between its checksum pass and its data pass (the response is
+/// then aborted rather than ending with a corrupt entry). `done` is the channel the body waits
+/// on; it closes when the body is dropped, which stops the checksum pass too.
+async fn produce(
+    pipe: DuplexStream,
+    items: Vec<Item>,
+    done: &oneshot::Sender<std::io::Result<()>>,
+) -> std::io::Result<()> {
     let mut zip = writer::ZipWriter::new(pipe);
     let mut missing = Vec::new();
     let mut buf = vec![0u8; CHUNK];
     for item in items {
-        let file = match &item.source {
+        if item.name.len() > usize::from(u16::MAX) {
+            missing.push(item.rel_path);
+            continue;
+        }
+        let opened = match &item.source {
             Some(path) => open_regular(path).await,
             None => None,
         };
-        let Some((file, len, modified)) = file else {
+        let Some((mut file, len, modified)) = opened else {
             missing.push(item.rel_path);
             continue;
         };
-        // Read no more than the size seen at open, so the entry's zip64 decision holds.
-        let mut file = file.take(len);
+
+        // Pass 1: the CRC, so the local header can carry real values (no data descriptor).
+        let crc = match checksum(&mut file, len, &mut buf, done).await? {
+            Ok(crc) => crc,
+            Err(why) => {
+                missing.push(format!("{} ({why})", item.rel_path));
+                continue;
+            }
+        };
+        // Unchanged since it was opened?
+        let still = file.metadata().await.ok();
+        if still.as_ref().map(|m| (m.len(), m.modified().ok())) != Some((len, modified)) {
+            missing.push(format!("{} (changed while downloading)", item.rel_path));
+            continue;
+        }
+        file.seek(std::io::SeekFrom::Start(0)).await?;
+
+        // Pass 2: header, then the data; a mismatch now aborts the response.
         let mut entry = zip
-            .begin_entry(&item.name, modified.map(dos_time), len)
+            .begin_entry(&item.name, modified.map(dos_time), len, crc)
             .await?;
+        let mut data = file.take(len);
         loop {
-            let n = match file.read(&mut buf).await {
-                Ok(0) => break,
-                Ok(n) => {
-                    #[cfg(test)]
-                    FILE_BYTES_READ.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
-                    n
-                }
-                Err(e) => {
-                    // Keep the archive valid; the entry is cut short and listed as missing.
-                    missing.push(format!("{} (read error: {e})", item.rel_path));
-                    break;
-                }
-            };
+            let n = data.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            #[cfg(test)]
+            FILE_BYTES_READ.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
             zip.write_data(&mut entry, &buf[..n]).await?;
         }
-        zip.finish_entry(entry).await?;
+        zip.finish_entry(entry)?;
     }
     if !missing.is_empty() {
         let mut text = String::from(
@@ -244,13 +265,46 @@ async fn produce(pipe: DuplexStream, items: Vec<Item>) -> std::io::Result<()> {
             text.push_str(rel);
             text.push_str("\r\n");
         }
+        let bytes = text.as_bytes();
+        let crc = writer::crc32_update(0, bytes);
         let mut entry = zip
-            .begin_entry("MISSING.txt", None, text.len() as u64)
+            .begin_entry("MISSING.txt", None, bytes.len() as u64, crc)
             .await?;
-        zip.write_data(&mut entry, text.as_bytes()).await?;
-        zip.finish_entry(entry).await?;
+        zip.write_data(&mut entry, bytes).await?;
+        zip.finish_entry(entry)?;
     }
     zip.finish().await.map(drop)
+}
+
+/// CRC-32 of the first `len` bytes of `file`. Inner `Err` (the file is skipped): a read error
+/// or a different length. Outer `Err`: the client went away.
+async fn checksum(
+    file: &mut tokio::fs::File,
+    len: u64,
+    buf: &mut [u8],
+    done: &oneshot::Sender<std::io::Result<()>>,
+) -> std::io::Result<Result<u32, String>> {
+    let mut crc = 0;
+    let mut seen = 0u64;
+    let mut data = (&mut *file).take(len);
+    loop {
+        if done.is_closed() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        let n = match data.read(buf).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => return Ok(Err(format!("read error: {e}"))),
+        };
+        #[cfg(test)]
+        FILE_BYTES_READ.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
+        crc = writer::crc32_update(crc, &buf[..n]);
+        seen += n as u64;
+    }
+    if seen != len {
+        return Ok(Err("changed while downloading".into()));
+    }
+    Ok(Ok(crc))
 }
 
 /// Opens `path` if it is a regular file; also returns its length and modification time.
@@ -277,24 +331,25 @@ fn dos_time(t: SystemTime) -> (u16, u16) {
     (time, date)
 }
 
-/// A minimal streaming zip writer: Stored entries, UTF-8 names, sizes and CRC in a data
-/// descriptor after each entry (general purpose bits 3 and 11), zip64 only where needed.
+/// A minimal streaming zip writer: Stored entries with UTF-8 names (general purpose bit 11)
+/// and the real CRC and sizes in the local header, so there are no data descriptors (Java's
+/// `ZipInputStream`, used by many Android apps, refuses STORED entries with one).
 ///
-/// Per APPNOTE 6.3: an entry whose expected size reaches 4 GiB carries a zip64 extra field in
-/// its local header and an 8-byte-size data descriptor; every other entry has no extra field
-/// and a 4-byte-size descriptor. The central directory adds zip64 fields only for values that
-/// do not fit 32 bits, and the zip64 end records are written only when the archive needs them.
+/// An entry of 4 GiB or more has version 4.5, sizes `0xFFFFFFFF` and a zip64 extra field with
+/// the real sizes in its local header. The central directory adds zip64 fields only for values
+/// that do not fit 32 bits, and the zip64 end records are written only when the archive needs
+/// them. The caller declares CRC and length up front; [`ZipWriter::finish_entry`] fails if the
+/// data written does not match, so a changed file aborts the archive instead of corrupting it.
 pub(super) mod writer {
     use tokio::io::{AsyncWrite, AsyncWriteExt};
 
     const LOCAL_SIG: u32 = 0x0403_4b50;
-    const DESCRIPTOR_SIG: u32 = 0x0807_4b50;
     const CENTRAL_SIG: u32 = 0x0201_4b50;
     const ZIP64_EOCD_SIG: u32 = 0x0606_4b50;
     const ZIP64_LOCATOR_SIG: u32 = 0x0706_4b50;
     const EOCD_SIG: u32 = 0x0605_4b50;
-    /// Data descriptor follows (bit 3) + UTF-8 names (bit 11).
-    const FLAGS: u16 = 0x0808;
+    /// UTF-8 names (bit 11). Bit 3 (data descriptor) is never set.
+    const FLAGS: u16 = 0x0800;
     const VERSION_DEFAULT: u16 = 20;
     const VERSION_ZIP64: u16 = 45;
     const U32_MAX: u64 = 0xFFFF_FFFF;
@@ -309,14 +364,11 @@ pub(super) mod writer {
         zip64_local: bool,
     }
 
-    /// An entry being written: its running CRC and size.
+    /// An entry being written: what was declared and what has been written so far.
     pub struct Entry {
-        name: Vec<u8>,
-        dos: (u16, u16),
-        offset: u64,
-        zip64_local: bool,
+        central: Central,
         crc: u32,
-        size: u64,
+        written: u64,
     }
 
     pub struct ZipWriter<W> {
@@ -340,24 +392,29 @@ pub(super) mod writer {
             Ok(())
         }
 
-        /// Writes the local header. `expected_len` decides whether the entry uses zip64.
+        /// Writes the local header for an entry of `len` bytes with CRC-32 `crc`. Names longer
+        /// than `u16::MAX` bytes are refused.
         pub async fn begin_entry(
             &mut self,
             name: &str,
             dos: Option<(u16, u16)>,
-            expected_len: u64,
+            len: u64,
+            crc: u32,
         ) -> std::io::Result<Entry> {
-            let entry = Entry {
+            let name_len = u16::try_from(name.len())
+                .map_err(|_| std::io::Error::other("entry name too long"))?;
+            let central = Central {
                 name: name.as_bytes().to_vec(),
                 dos: dos.unwrap_or(DOS_EPOCH),
+                crc,
+                size: len,
                 offset: self.offset,
-                zip64_local: expected_len >= U32_MAX,
-                crc: 0,
-                size: 0,
+                zip64_local: len >= U32_MAX,
             };
-            let mut h = Vec::with_capacity(30 + entry.name.len() + 20);
+            let zip64 = central.zip64_local;
+            let mut h = Vec::with_capacity(30 + central.name.len() + 20);
             h.extend_from_slice(&LOCAL_SIG.to_le_bytes());
-            let version = if entry.zip64_local {
+            let version = if zip64 {
                 VERSION_ZIP64
             } else {
                 VERSION_DEFAULT
@@ -365,56 +422,48 @@ pub(super) mod writer {
             h.extend_from_slice(&version.to_le_bytes());
             h.extend_from_slice(&FLAGS.to_le_bytes());
             h.extend_from_slice(&0u16.to_le_bytes()); // stored
-            h.extend_from_slice(&entry.dos.0.to_le_bytes());
-            h.extend_from_slice(&entry.dos.1.to_le_bytes());
-            h.extend_from_slice(&0u32.to_le_bytes()); // crc: in the descriptor
-            let size_field: u32 = if entry.zip64_local { u32::MAX } else { 0 };
-            h.extend_from_slice(&size_field.to_le_bytes()); // compressed size
-            h.extend_from_slice(&size_field.to_le_bytes()); // uncompressed size
-            h.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
-            let extra_len: u16 = if entry.zip64_local { 20 } else { 0 };
+            h.extend_from_slice(&central.dos.0.to_le_bytes());
+            h.extend_from_slice(&central.dos.1.to_le_bytes());
+            h.extend_from_slice(&crc.to_le_bytes());
+            let size32 = if zip64 { u32::MAX } else { len as u32 };
+            h.extend_from_slice(&size32.to_le_bytes()); // compressed size
+            h.extend_from_slice(&size32.to_le_bytes()); // uncompressed size
+            h.extend_from_slice(&name_len.to_le_bytes());
+            let extra_len: u16 = if zip64 { 20 } else { 0 };
             h.extend_from_slice(&extra_len.to_le_bytes());
-            h.extend_from_slice(&entry.name);
-            if entry.zip64_local {
+            h.extend_from_slice(&central.name);
+            if zip64 {
                 h.extend_from_slice(&1u16.to_le_bytes()); // zip64 extended information
                 h.extend_from_slice(&16u16.to_le_bytes());
-                h.extend_from_slice(&0u64.to_le_bytes()); // uncompressed: in the descriptor
-                h.extend_from_slice(&0u64.to_le_bytes()); // compressed: in the descriptor
+                h.extend_from_slice(&len.to_le_bytes()); // uncompressed
+                h.extend_from_slice(&len.to_le_bytes()); // compressed
             }
             self.put(&h).await?;
-            Ok(entry)
+            Ok(Entry {
+                central,
+                crc: 0,
+                written: 0,
+            })
         }
 
+        /// Writes entry data; fails before writing past the declared length.
         pub async fn write_data(&mut self, entry: &mut Entry, data: &[u8]) -> std::io::Result<()> {
+            if entry.written + data.len() as u64 > entry.central.size {
+                return Err(std::io::Error::other("entry data longer than declared"));
+            }
             entry.crc = crc32_update(entry.crc, data);
-            entry.size += data.len() as u64;
+            entry.written += data.len() as u64;
             self.put(data).await
         }
 
-        /// Writes the data descriptor.
-        pub async fn finish_entry(&mut self, entry: Entry) -> std::io::Result<()> {
-            if !entry.zip64_local && entry.size >= U32_MAX {
-                return Err(std::io::Error::other("entry grew past 4 GiB"));
+        /// Checks the data matched the header and records the entry.
+        pub fn finish_entry(&mut self, entry: Entry) -> std::io::Result<()> {
+            if entry.written != entry.central.size || entry.crc != entry.central.crc {
+                return Err(std::io::Error::other(
+                    "entry data does not match its header",
+                ));
             }
-            let mut d = Vec::with_capacity(24);
-            d.extend_from_slice(&DESCRIPTOR_SIG.to_le_bytes());
-            d.extend_from_slice(&entry.crc.to_le_bytes());
-            if entry.zip64_local {
-                d.extend_from_slice(&entry.size.to_le_bytes());
-                d.extend_from_slice(&entry.size.to_le_bytes());
-            } else {
-                d.extend_from_slice(&(entry.size as u32).to_le_bytes());
-                d.extend_from_slice(&(entry.size as u32).to_le_bytes());
-            }
-            self.put(&d).await?;
-            self.entries.push(Central {
-                name: entry.name,
-                dos: entry.dos,
-                crc: entry.crc,
-                size: entry.size,
-                offset: entry.offset,
-                zip64_local: entry.zip64_local,
-            });
+            self.entries.push(entry.central);
             Ok(())
         }
 
@@ -602,21 +651,19 @@ mod unit {
         u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
     }
 
-    /// An entry expected to reach 4 GiB gets a zip64 local extra and an 8-byte descriptor.
+    /// An entry of 4 GiB or more gets version 4.5, `0xFFFFFFFF` sizes and a zip64 extra field
+    /// with the real sizes; never a data descriptor.
     #[tokio::test]
     async fn large_entries_use_zip64_locally() {
+        const LEN: u64 = 5_000_000_000;
         let mut zip = writer::ZipWriter::new(Vec::new());
-        let mut big = zip.begin_entry("big.bin", None, 0xFFFF_FFFF).await.unwrap();
-        zip.write_data(&mut big, b"hello").await.unwrap();
-        zip.finish_entry(big).await.unwrap();
-        let mut small = zip.begin_entry("small.txt", None, 3).await.unwrap();
-        zip.write_data(&mut small, b"abc").await.unwrap();
-        zip.finish_entry(small).await.unwrap();
+        let entry = zip.begin_entry("big.bin", None, LEN, 0xDEAD_BEEF).await;
+        drop(entry.unwrap()); // only the header is inspected
         let bytes = zip.finish().await.unwrap();
-
-        // Local header: version 4.5, sizes 0xFFFFFFFF, zip64 extra with zero sizes.
         assert_eq!(u32_at(&bytes, 0), 0x0403_4b50);
         assert_eq!(u16_at(&bytes, 4), 45);
+        assert_eq!(u16_at(&bytes, 6) & 0x0008, 0, "no data descriptor");
+        assert_eq!(u32_at(&bytes, 14), 0xDEAD_BEEF);
         assert_eq!(
             (u32_at(&bytes, 18), u32_at(&bytes, 22)),
             (u32::MAX, u32::MAX)
@@ -626,32 +673,38 @@ mod unit {
         assert_eq!((u16_at(&bytes, extra), u16_at(&bytes, extra + 2)), (1, 16));
         assert_eq!(
             (u64_at(&bytes, extra + 4), u64_at(&bytes, extra + 12)),
-            (0, 0)
+            (LEN, LEN)
         );
-        // Data, then a descriptor with 8-byte sizes.
-        let desc = extra + 20 + 5;
-        assert_eq!(&bytes[extra + 20..desc], b"hello");
-        assert_eq!(u32_at(&bytes, desc), 0x0807_4b50);
-        assert_eq!(u32_at(&bytes, desc + 4), writer::crc32_update(0, b"hello"));
-        assert_eq!(
-            (u64_at(&bytes, desc + 8), u64_at(&bytes, desc + 16)),
-            (5, 5)
-        );
-        // The next entry is a plain one.
-        let next = desc + 24;
-        assert_eq!(u32_at(&bytes, next), 0x0403_4b50);
-        assert_eq!(
-            (u16_at(&bytes, next + 4), u16_at(&bytes, next + 28)),
-            (20, 0)
-        );
+    }
 
+    /// Data that does not match the declared length or CRC is an error, never an entry.
+    #[tokio::test]
+    async fn mismatched_entry_data_is_refused() {
+        let crc = writer::crc32_update(0, b"abc");
+        let mut zip = writer::ZipWriter::new(Vec::new());
+        let mut short = zip.begin_entry("a", None, 3, crc).await.unwrap();
+        zip.write_data(&mut short, b"ab").await.unwrap();
+        assert!(zip.finish_entry(short).is_err(), "too short");
+        let mut long = zip.begin_entry("b", None, 3, crc).await.unwrap();
+        assert!(
+            zip.write_data(&mut long, b"abcd").await.is_err(),
+            "too long"
+        );
+        let mut changed = zip.begin_entry("c", None, 3, crc).await.unwrap();
+        zip.write_data(&mut changed, b"abd").await.unwrap();
+        assert!(zip.finish_entry(changed).is_err(), "different bytes");
+        let long_name = "x".repeat(70_000);
+        assert!(zip.begin_entry(&long_name, None, 0, 0).await.is_err());
+
+        let mut zip = writer::ZipWriter::new(Vec::new());
+        let mut ok = zip.begin_entry("ok.txt", None, 3, crc).await.unwrap();
+        zip.write_data(&mut ok, b"abc").await.unwrap();
+        zip.finish_entry(ok).unwrap();
+        let bytes = zip.finish().await.unwrap();
         let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        for (name, data) in [("big.bin", &b"hello"[..]), ("small.txt", b"abc")] {
-            let mut f = archive.by_name(name).unwrap();
-            let mut got = Vec::new();
-            std::io::Read::read_to_end(&mut f, &mut got).unwrap();
-            assert_eq!(got, data);
-        }
+        let mut got = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name("ok.txt").unwrap(), &mut got).unwrap();
+        assert_eq!(got, b"abc");
     }
 
     async fn collect(body: Body) -> Result<Vec<u8>, String> {

@@ -1484,19 +1484,28 @@ async fn zip64_over_4gb() {
 async fn zip64_entry_over_4gb() {
     const SIZE: u64 = 4_400_000_000;
     let (count, head, tail) = huge_zip(&[SIZE]).await;
-    // Local header: version 4.5, zip64 extra, sizes deferred to the descriptor.
+    // Local header: version 4.5, no data descriptor, sizes 0xFFFFFFFF and a zip64 extra field
+    // holding the real sizes.
     assert_eq!(u32_at(&head, 0), 0x0403_4b50);
     assert_eq!((u16_at(&head, 4), u16_at(&head, 28)), (45, 20));
-    let entries = zip64_central_directory(&tail, count);
-    assert_eq!(entries, vec![("f0.png".to_string(), SIZE, 0, true)]);
-    // The 8-byte-size data descriptor sits right before the central directory.
-    let cd_start = tail.len() - 22 - 20 - 56 - (46 + "f0.png".len() + 20);
-    let desc = cd_start - 24;
-    assert_eq!(u32_at(&tail, desc), 0x0807_4b50);
+    assert_eq!(u16_at(&head, 6) & 0x0008, 0);
+    assert_eq!((u32_at(&head, 18), u32_at(&head, 22)), (u32::MAX, u32::MAX));
+    let extra = 30 + "f0.png".len();
+    assert_eq!((u16_at(&head, extra), u16_at(&head, extra + 2)), (1, 16));
     assert_eq!(
-        (u64_at(&tail, desc + 8), u64_at(&tail, desc + 16)),
+        (u64_at(&head, extra + 4), u64_at(&head, extra + 12)),
         (SIZE, SIZE)
     );
+    let entries = zip64_central_directory(&tail, count);
+    assert_eq!(entries, vec![("f0.png".to_string(), SIZE, 0, true)]);
+    // The data ends where the central directory starts, and both headers carry the same CRC.
+    let cd_len = 46 + "f0.png".len() + 20;
+    let cd_start = tail.len() - 22 - 20 - 56 - cd_len;
+    assert_eq!(
+        count - (tail.len() - cd_start) as u64,
+        (extra + 20) as u64 + SIZE
+    );
+    assert_eq!(u32_at(&tail, cd_start + 16), u32_at(&head, 14));
 }
 
 // ------------------------------------------------------------------ heartbeat, log
@@ -1625,8 +1634,9 @@ fn u64_at(b: &[u8], i: usize) -> u64 {
     u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
 }
 
-/// Reads a small (non-zip64) archive strictly: every local header, data block and data
-/// descriptor back to back as a streaming reader sees them, and a central directory and end
+/// Reads a small (non-zip64) archive strictly: every local header and data block back to back
+/// as a streaming reader (e.g. Java's `ZipInputStream`) sees them, with no data descriptors,
+/// and a central directory and end
 /// record that agree with them byte for byte. Returns `(name, data)` per entry.
 fn strict_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     use super::zip::writer::crc32_update;
@@ -1653,7 +1663,11 @@ fn strict_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         // Central directory entry.
         assert_eq!(u32_at(bytes, cd), 0x0201_4b50);
         assert_eq!((u16_at(bytes, cd + 4), u16_at(bytes, cd + 6)), (20, 20));
-        assert_eq!(u16_at(bytes, cd + 8), 0x0808, "descriptor + UTF-8 flags");
+        assert_eq!(
+            u16_at(bytes, cd + 8),
+            0x0800,
+            "UTF-8 names, no data descriptor (bit 3)"
+        );
         assert_eq!(u16_at(bytes, cd + 10), 0, "stored");
         let crc = u32_at(bytes, cd + 16);
         let size = u32_at(bytes, cd + 20) as usize;
@@ -1667,10 +1681,10 @@ fn strict_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         );
         let name = &bytes[cd + 46..cd + 46 + nlen];
 
-        // Local header: same version, flags, method, time and name; CRC and sizes zero.
+        // Local header: same version, flags, method, time, CRC, sizes and name as the central
+        // directory, so a streaming reader knows the entry length before the data.
         assert_eq!(u32_at(bytes, local), 0x0403_4b50);
-        assert_eq!(&bytes[local + 4..local + 14], &bytes[cd + 6..cd + 16]);
-        assert_eq!(&bytes[local + 14..local + 26], &[0u8; 12]);
+        assert_eq!(&bytes[local + 4..local + 26], &bytes[cd + 6..cd + 28]);
         assert_eq!(usize::from(u16_at(bytes, local + 26)), nlen);
         assert_eq!(u16_at(bytes, local + 28), 0, "no extra field");
         assert_eq!(&bytes[local + 30..local + 30 + nlen], name);
@@ -1678,15 +1692,8 @@ fn strict_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         let data = &bytes[data_start..data_start + size];
         assert_eq!(crc32_update(0, data), crc);
 
-        // Data descriptor with its signature and 4-byte sizes.
-        let desc = data_start + size;
-        assert_eq!(u32_at(bytes, desc), 0x0807_4b50);
-        assert_eq!(u32_at(bytes, desc + 4), crc);
-        assert_eq!(u32_at(bytes, desc + 8) as usize, size);
-        assert_eq!(u32_at(bytes, desc + 12) as usize, size);
-
         out.push((String::from_utf8(name.to_vec()).unwrap(), data.to_vec()));
-        local = desc + 16;
+        local = data_start + size; // the next header follows the data directly
         cd += 46 + nlen;
     }
     assert_eq!(local, cd_offset, "central directory follows the last entry");
@@ -1901,4 +1908,55 @@ async fn download_errors_are_html_for_browsers() {
     // API clients still get the JSON body.
     let resp = get(&fx.app.local, &uri(r1), Some(&other)).await;
     assert_eq!(error_code(resp).await, "event_closed");
+}
+
+// ------------------------------------------------------------------ fix round 2
+
+/// The checksum pass reads a whole file before anything is sent; a client that leaves during
+/// it must stop it too.
+#[tokio::test]
+async fn zip_stops_during_checksum_pass_when_client_disconnects() {
+    const SIZE: u64 = 1 << 30;
+    let app = test_app().await;
+    let ev = app
+        .seed_event(
+            "Slow",
+            "slow",
+            &[SeedPhoto {
+                rel_path: "big.png",
+                left: RED,
+                right: RED,
+            }],
+        )
+        .await;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(app.photo_dir("slow").join("big.png"))
+        .unwrap()
+        .set_len(SIZE)
+        .unwrap();
+    let ids = app.state.store.list_photo_ids(ev.id).unwrap();
+    let cookie = app.guest_cookie("slow", "Asha").await;
+
+    let read_before = super::zip::FILE_BYTES_READ.load(Ordering::SeqCst);
+    let resp = post_zip(&app.local, "slow", Some(&cookie), &ids_csv(&ids)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        super::zip::FILE_BYTES_READ.load(Ordering::SeqCst) > read_before,
+        "the checksum pass has started"
+    );
+    drop(body);
+
+    let start = Instant::now();
+    while super::zip::ACTIVE_PRODUCERS.load(Ordering::SeqCst) != 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "zip producer still running"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let read = super::zip::FILE_BYTES_READ.load(Ordering::SeqCst) - read_before;
+    assert!(read < SIZE / 2, "read {read} bytes");
 }
