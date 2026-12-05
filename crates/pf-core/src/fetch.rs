@@ -15,11 +15,28 @@ use crate::{Error, Result};
 /// Returns at once if the final file already exists and, when `file.size` is given, has that size.
 /// Otherwise streams into `<dest_dir>/<name>.part` (resuming with a `Range` header if a `.part`
 /// exists), checks the size and SHA-256 when given, then renames the `.part` into place.
-/// A size or hash mismatch deletes the `.part` and returns `Error::Net`.
-/// `progress` receives `(bytes_done, total_if_known)`; the last call has `total == Some(done)`.
+/// A size or hash mismatch deletes the `.part` and returns `Error::Net`. A network failure,
+/// including a read that stalls for [`READ_TIMEOUT`], returns `Error::Net` and keeps the `.part`
+/// so the next call resumes.
+/// `progress` receives `(bytes_done, total_if_known)`, never the same pair twice in a row;
+/// the last call has `total == Some(done)`.
 pub fn download_verified(
     file: &RemoteFile,
     dest_dir: &Path,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<PathBuf> {
+    download_verified_with_read_timeout(file, dest_dir, READ_TIMEOUT, progress)
+}
+
+/// How long one network read (response headers or a body chunk) may stall before
+/// [`download_verified`] gives up.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// [`download_verified`] with a custom per-read stall timeout (tests use a short one).
+pub fn download_verified_with_read_timeout(
+    file: &RemoteFile,
+    dest_dir: &Path,
+    read_timeout: Duration,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<PathBuf> {
     let final_path = dest_dir.join(file.name);
@@ -38,8 +55,15 @@ pub fn download_verified(
         have = 0;
     }
 
-    let done = fetch_into_part(file, &part_path, have, progress)?;
-    progress(done, Some(done));
+    let mut last = None;
+    let mut report = |done: u64, total: Option<u64>| {
+        if last != Some((done, total)) {
+            last = Some((done, total));
+            progress(done, total);
+        }
+    };
+    let done = fetch_into_part(file, &part_path, have, read_timeout, &mut report)?;
+    report(done, Some(done));
 
     if let Some(size) = file.size
         && done != size
@@ -70,6 +94,7 @@ fn fetch_into_part(
     file: &RemoteFile,
     part_path: &Path,
     mut have: u64,
+    read_timeout: Duration,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<u64> {
     let net = |e: ureq::Error| Error::Net(format!("{}: {e}", file.url));
@@ -78,7 +103,8 @@ fn fetch_into_part(
         // Byte ranges must refer to the stored bytes, so ask for no transfer compression.
         .accept_encoding("identity")
         .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_recv_response(Some(Duration::from_secs(60)))
+        // Covers response headers and every body read; no total body limit (files are large).
+        .timeout_per_read(Some(read_timeout))
         .build()
         .new_agent();
 
