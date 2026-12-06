@@ -201,7 +201,7 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     println!("Admin:  {admin_url}");
     println!("Guests: http://localhost:{}/e/<event>/", cfg.public_port);
     println!("Data:   {}", cfg.data_dir.display());
-    println!("Press Ctrl+C to stop.");
+    println!("Close this window or press Ctrl+C to stop.");
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let serve_on = |listener: TcpListener, surface: Surface| {
@@ -225,14 +225,8 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
         open_in_browser(&admin_url);
     }
 
-    let ctrl_c = async {
-        if let Err(e) = tokio::signal::ctrl_c().await {
-            tracing::warn!("cannot listen for Ctrl+C: {e}");
-            std::future::pending::<()>().await;
-        }
-    };
     tokio::select! {
-        () = ctrl_c => {}
+        () = shutdown_signal() => {}
         r = &mut local_task => return listener_stopped(r),
         r = &mut public_task => return listener_stopped(r),
     }
@@ -246,6 +240,58 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     })
     .await;
     Ok(())
+}
+
+/// Waits for Ctrl+C or, on Windows, for the console window being closed (the README's way to
+/// stop the app), the user logging off or the PC shutting down; on Unix also for SIGTERM
+/// (`docker stop`). Windows ends the process about 5 s after a close event, which is enough to
+/// stop the tunnel. cloudflared also dies with the process if this never runs
+/// (`pf_tunnel` puts it in a kill-on-close job).
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::warn!("cannot listen for Ctrl+C: {e}");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(windows)]
+    let other = async {
+        use tokio::signal::windows;
+        let (Ok(mut close), Ok(mut logoff), Ok(mut shutdown), Ok(mut brk)) = (
+            windows::ctrl_close(),
+            windows::ctrl_logoff(),
+            windows::ctrl_shutdown(),
+            windows::ctrl_break(),
+        ) else {
+            tracing::warn!("cannot listen for the console window closing");
+            return std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            _ = close.recv() => {}
+            _ = logoff.recv() => {}
+            _ = shutdown.recv() => {}
+            _ = brk.recv() => {}
+        }
+    };
+    #[cfg(unix)]
+    let other = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                term.recv().await;
+            }
+            Err(e) => {
+                tracing::warn!("cannot listen for SIGTERM: {e}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(any(windows, unix)))]
+    let other = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {}
+        () = other => {}
+    }
 }
 
 /// A listener stopped without Ctrl+C.

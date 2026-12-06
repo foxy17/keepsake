@@ -5,6 +5,7 @@
 
 mod locate;
 mod manager;
+mod parent_death;
 
 pub use locate::{cloudflared_download, locate_cloudflared};
 pub use manager::{TunnelManager, TunnelState, parse_quick_tunnel_url};

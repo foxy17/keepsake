@@ -245,3 +245,66 @@ async fn real_tunnel_serves_local_port() {
     tunnel.stop().await;
     assert_eq!(tunnel.state(), TunnelState::Stopped);
 }
+
+/// Set for the copy of this test binary that `killing_the_parent_kills_the_child` starts.
+const HELPER_ENV: &str = "PF_TUNNEL_PARENT_HELPER";
+
+/// Runs only inside the helper process: starts a tunnel, prints the child's id, then waits to
+/// be killed.
+#[tokio::test]
+#[ignore = "helper process for killing_the_parent_kills_the_child"]
+async fn parent_helper() {
+    use std::io::Write;
+    if std::env::var_os(HELPER_ENV).is_none() {
+        return;
+    }
+    let tunnel = fake("ok");
+    tunnel.start(8471).await.expect("start");
+    println!("CHILD_PID={}", tunnel.child_pid().expect("child pid"));
+    std::io::stdout().flush().unwrap();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+}
+
+/// Closing the console window or killing photofinder runs no destructors, so `kill_on_drop`
+/// never fires. cloudflared must die with the process anyway, or the old public link stays up.
+#[test]
+fn killing_the_parent_kills_the_child() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let mut parent = Command::new(std::env::current_exe().unwrap())
+        .args(["parent_helper", "--exact", "--ignored", "--nocapture"])
+        .env(HELPER_ENV, "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start helper");
+    let pid = BufReader::new(parent.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| {
+            l.strip_prefix("CHILD_PID=")
+                .map(|p| p.trim().parse::<u32>().unwrap())
+        })
+        .expect("helper printed the child pid");
+    assert!(process_alive(pid), "child {pid} is running");
+
+    parent.kill().expect("kill helper"); // TerminateProcess / SIGKILL: no cleanup runs
+    parent.wait().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while process_alive(pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let survived = process_alive(pid);
+    if survived {
+        // Do not leave the orphan behind for the next run.
+        #[cfg(windows)]
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .status();
+        #[cfg(not(windows))]
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert!(!survived, "child {pid} outlived its killed parent");
+}

@@ -187,12 +187,14 @@ impl TunnelManager {
             .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
+        crate::parent_death::prepare(&mut cmd);
         let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(e) => {
                 return Err(self.fail(format!("could not run {}: {e}", program.display())));
             }
         };
+        crate::parent_death::adopt(&child);
         let stderr = child.stderr.take().expect("stderr is piped");
         *self.shared.pid() = child.id();
         let (stop_tx, stop_rx) = oneshot::channel();
