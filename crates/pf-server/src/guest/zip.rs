@@ -8,10 +8,15 @@
 //! error, so the transfer aborts visibly instead of looking complete. Originals that cannot be
 //! opened are skipped and listed in a final `MISSING.txt`.
 //!
+//! Only photos shared with guests are included: the request is resolved with the shared-only
+//! query, and each entry is checked again just before its file is opened, so a photo the owner
+//! stops sharing while a long download is streaming is left out (silently, like an unknown id).
+//!
 //! The guest page submits this route as a plain HTML form, so refusals are shown to browsers
 //! (`Accept: text/html`) as a short HTML page instead of JSON.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -49,8 +54,10 @@ pub(super) struct ZipForm {
     ids: String,
 }
 
-/// One archive entry: its name and the file to copy (`None` when the path is unusable).
+/// One archive entry: its photo, its name and the file to copy (`None` when the path is
+/// unusable).
 struct Item {
+    photo_id: PhotoId,
     name: String,
     rel_path: String,
     source: Option<PathBuf>,
@@ -84,15 +91,11 @@ async fn start(
     let Form(form) = form.map_err(|_| invalid("Choose the photos to download."))?;
     let requested = parse_ids(&form.ids);
 
-    // Ids of other events and unknown ids drop out here; the allowed set does the rest.
+    // Ids of other events, unknown ids and photos that are not shared drop out here; the
+    // allowed set does the rest.
     let event_id = session.event.id;
     let photos = db(&state, move |s| {
-        let known: HashSet<PhotoId> = s.list_photo_ids(event_id)?.into_iter().collect();
-        let ids: Vec<PhotoId> = requested
-            .into_iter()
-            .filter(|id| known.contains(id))
-            .collect();
-        s.get_photos_by_ids(event_id, &ids)
+        s.get_shared_photos_by_ids(event_id, &requested)
     })
     .await?;
     let photos: Vec<_> = photos
@@ -133,6 +136,7 @@ async fn start(
                 unique
             };
             Item {
+                photo_id: p.id,
                 name,
                 rel_path: p.rel_path,
                 source,
@@ -152,10 +156,24 @@ async fn start(
 
     let (writer, reader) = tokio::io::duplex(CHUNK);
     let (done_tx, done_rx) = oneshot::channel();
+    let check_state = state.clone();
+    let still_shared = move |id: PhotoId| {
+        let state = check_state.clone();
+        async move {
+            match db(&state, move |s| s.get_shared_photo(event_id, id)).await {
+                Ok(photo) => photo.is_some(),
+                // Fail closed: a photo whose state cannot be read is not sent.
+                Err(e) => {
+                    tracing::warn!("zip share check for photo {id} failed: {}", e.message());
+                    false
+                }
+            }
+        }
+    };
     tokio::spawn(async move {
         #[cfg(test)]
         let _active = Active::new();
-        let result = produce(writer, items, &done_tx).await;
+        let result = produce(writer, items, &done_tx, still_shared).await;
         if let Err(e) = &result {
             tracing::debug!("zip stream ended early: {e}");
         }
@@ -203,15 +221,26 @@ fn parse_ids(raw: &str) -> Vec<PhotoId> {
 /// gone) or when a file changed between its checksum pass and its data pass (the response is
 /// then aborted rather than ending with a corrupt entry). `done` is the channel the body waits
 /// on; it closes when the body is dropped, which stops the checksum pass too.
-async fn produce(
+///
+/// `shared` is asked about each photo just before its file is opened; a "no" (the owner stopped
+/// sharing it after the download started) skips the item without a `MISSING.txt` line.
+async fn produce<F, Fut>(
     pipe: DuplexStream,
     items: Vec<Item>,
     done: &oneshot::Sender<std::io::Result<()>>,
-) -> std::io::Result<()> {
+    shared: F,
+) -> std::io::Result<()>
+where
+    F: Fn(PhotoId) -> Fut,
+    Fut: Future<Output = bool>,
+{
     let mut zip = writer::ZipWriter::new(pipe);
     let mut missing = Vec::new();
     let mut buf = vec![0u8; CHUNK];
     for item in items {
+        if !shared(item.photo_id).await {
+            continue;
+        }
         if item.name.len() > usize::from(u16::MAX) {
             missing.push(item.rel_path);
             continue;
@@ -713,6 +742,50 @@ mod unit {
             .await
             .map(|b| b.to_bytes().to_vec())
             .map_err(|e| e.to_string())
+    }
+
+    /// The share check runs just before each file is opened: a photo excluded while the
+    /// download is already streaming is left out, and is not listed in `MISSING.txt`.
+    #[tokio::test]
+    async fn zip_skips_photos_excluded_mid_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let items: Vec<Item> = (1..=3)
+            .map(|i| {
+                let name = format!("{i}.txt");
+                let path = dir.path().join(&name);
+                std::fs::write(&path, format!("photo {i}")).unwrap();
+                Item {
+                    photo_id: i,
+                    name: name.clone(),
+                    rel_path: name,
+                    source: Some(path),
+                }
+            })
+            .collect();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let shared = move |id: PhotoId| {
+            log.lock().unwrap().push(id);
+            std::future::ready(id != 2)
+        };
+        let (w, mut r) = tokio::io::duplex(CHUNK);
+        let (tx, _rx) = oneshot::channel();
+        let reader = tokio::spawn(async move {
+            let mut out = Vec::new();
+            r.read_to_end(&mut out).await.unwrap();
+            out
+        });
+        produce(w, items, &tx, shared).await.unwrap();
+        let bytes = reader.await.unwrap();
+        let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let names: Vec<String> = (0..archive.len())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
+            .collect();
+        assert_eq!(names, ["1.txt", "3.txt"]);
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut archive.by_name("3.txt").unwrap(), &mut got).unwrap();
+        assert_eq!(got, "photo 3");
+        assert_eq!(*asked.lock().unwrap(), [1, 2, 3]);
     }
 
     #[tokio::test]
