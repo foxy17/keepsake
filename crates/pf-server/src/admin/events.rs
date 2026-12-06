@@ -39,6 +39,7 @@ async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
         photo_count: counts.photos,
         face_count: counts.faces,
         guest_count: counts.guests,
+        excluded_count: 0, // Task 6 fills this in.
     })
 }
 
@@ -266,6 +267,7 @@ pub(crate) async fn photos(
                 id: p.id,
                 rel_path: p.rel_path,
                 face_count: p.face_count,
+                excluded: false, // Task 6 fills this in.
             })
             .collect(),
         total,

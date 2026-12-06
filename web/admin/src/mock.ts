@@ -47,6 +47,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       photo_count: 300,
       face_count: 512,
       guest_count: 4,
+      excluded_count: 0,
     },
     {
       id: 2,
@@ -63,6 +64,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       photo_count: 0,
       face_count: 0,
       guest_count: 0,
+      excluded_count: 0,
     },
   ];
   let nextEventId = 3;
@@ -207,6 +209,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     id: i + 1,
     rel_path: `IMG_${String(1000 + i)}.jpg`,
     face_count: ((i * 7) % 5) + (eventId === 1 ? 1 : 0),
+    excluded: false,
   });
 
   const base: AdminApi = {
@@ -258,6 +261,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         photo_count: 0,
         face_count: 0,
         guest_count: 0,
+        excluded_count: 0,
       };
       events.push(ev);
       index.set(ev.id, blankStatus());

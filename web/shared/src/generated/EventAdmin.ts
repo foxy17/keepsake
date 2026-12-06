@@ -2,4 +2,8 @@
 import type { DownloadMode } from "./DownloadMode";
 import type { EventStatus } from "./EventStatus";
 
-export type EventAdmin = { id: number, slug: string, name: string, photo_dir: string, status: EventStatus, cover_photo_id: number | null, match_threshold: number, allow_all_photos: boolean, download_mode: DownloadMode, require_contact: boolean, created_at: number, photo_count: number, face_count: number, guest_count: number, };
+export type EventAdmin = { id: number, slug: string, name: string, photo_dir: string, status: EventStatus, cover_photo_id: number | null, match_threshold: number, allow_all_photos: boolean, download_mode: DownloadMode, require_contact: boolean, created_at: number, photo_count: number, face_count: number, guest_count: number, 
+/**
+ * Photos not shared with guests (`photo_count` still counts every indexed photo).
+ */
+excluded_count: number, };

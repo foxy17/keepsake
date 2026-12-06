@@ -44,6 +44,46 @@ fn enum_wire_names() {
 }
 
 #[test]
+fn exclusion_contract_json() {
+    assert_eq!(json(&PhotoFilter::Excluded), json!("excluded"));
+    let r: ExclusionRequest =
+        serde_json::from_str(r#"{"excluded":true,"photo_ids":[3,4]}"#).unwrap();
+    assert_eq!(
+        (r.excluded, r.photo_ids, r.folder),
+        (true, vec![3, 4], None)
+    );
+    let r: ExclusionRequest =
+        serde_json::from_str(r#"{"excluded":false,"folder":"family/day 2"}"#).unwrap();
+    assert_eq!(
+        (r.photo_ids.len(), r.folder.as_deref()),
+        (0, Some("family/day 2"))
+    );
+    assert_eq!(
+        json(&ExclusionResult {
+            changed: 2,
+            excluded_count: 5,
+            cover_cleared: true
+        }),
+        json!({"changed":2,"excluded_count":5,"cover_cleared":true})
+    );
+}
+
+#[test]
+fn brand_is_the_same_in_rust_and_web() {
+    assert_eq!(APP_NAME, "Keepsake");
+    assert_eq!(
+        APP_TAGLINE,
+        "Wedding and engagement photos, shared so every guest gets their own."
+    );
+    let web = include_str!("../../../web/shared/src/brand.ts");
+    assert!(web.contains(&format!("APP_NAME = '{APP_NAME}'")), "{web}");
+    assert!(
+        web.contains(&format!("APP_TAGLINE = '{APP_TAGLINE}'")),
+        "{web}"
+    );
+}
+
+#[test]
 fn event_patch_distinguishes_absent_from_null_cover() {
     let p: EventPatch = serde_json::from_str(r#"{"cover_photo_id":null}"#).unwrap();
     assert_eq!(p.cover_photo_id, Some(None));

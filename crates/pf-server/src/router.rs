@@ -214,7 +214,11 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     }));
 
     let admin_url = format!("http://localhost:{}/admin/", cfg.port);
-    println!("photofinder {}", env!("CARGO_PKG_VERSION"));
+    println!(
+        "{} {}",
+        pf_core::config::APP_NAME,
+        env!("CARGO_PKG_VERSION")
+    );
     println!("Admin:  {admin_url}");
     println!("Guests: http://localhost:{}/e/<event>/", cfg.public_port);
     println!("Data:   {}", cfg.data_dir.display());

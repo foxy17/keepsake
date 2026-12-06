@@ -13,7 +13,7 @@ use tracing_subscriber::filter::Targets;
 #[command(
     name = "photofinder",
     version,
-    about = "Self-hosted selfie photo finder"
+    about = pf_core::config::APP_TAGLINE
 )]
 struct Cli {
     /// Data folder (database, models, thumbnails). Default: `data` next to the executable.

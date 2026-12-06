@@ -201,6 +201,8 @@ pub struct EventAdmin {
     pub photo_count: u32,
     pub face_count: u32,
     pub guest_count: u32,
+    /// Photos not shared with guests (`photo_count` still counts every indexed photo).
+    pub excluded_count: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -306,6 +308,8 @@ pub struct AdminPhoto {
     pub id: i64,
     pub rel_path: String,
     pub face_count: u32,
+    /// Not shared with guests.
+    pub excluded: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -314,6 +318,45 @@ pub struct AdminPhotoPage {
     pub items: Vec<AdminPhoto>,
     pub total: u32,
     pub next_offset: Option<u32>,
+}
+
+/// Which photos the owner's photo list shows.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PhotoFilter {
+    All,
+    Shared,
+    Excluded,
+}
+
+/// A subfolder of the event's photo folder; counts include every depth below it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct PhotoFolder {
+    pub path: String,
+    pub photo_count: u32,
+    pub excluded_count: u32,
+}
+
+/// Exactly one of a non-empty `photo_ids` or `folder`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct ExclusionRequest {
+    pub excluded: bool,
+    #[serde(default)]
+    #[ts(type = "Array<number>")]
+    pub photo_ids: Vec<i64>,
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct ExclusionResult {
+    pub changed: u32,
+    pub excluded_count: u32,
+    pub cover_cleared: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
