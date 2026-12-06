@@ -1,0 +1,388 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { type BrowserContext, type Page, devices, expect, test } from '@playwright/test';
+
+// One story, in order: the owner sets up and indexes, a guest finds their photos, the owner
+// sees and controls the guest. Every test builds on the ones before it.
+test.describe.configure({ mode: 'serial' });
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..', '..', '..');
+const assets = process.env.PF_ASSETS_DIR ? resolve(process.env.PF_ASSETS_DIR) : join(root, 'assets');
+const PHOTOS = join(assets, 'sample-event', 'photos');
+const SELFIE = join(assets, 'sample-event', 'selfies', 'George_W_Bush.jpg');
+
+const ADMIN = 'http://127.0.0.1:8480';
+const GUEST = 'http://127.0.0.1:8481';
+const ADMIN_PASSWORD = 'smoke-admin-1';
+const EVENT_NAME = 'Sample Engagement';
+const SLUG = 'sample-engagement';
+const EVENT_PASSWORD = 'rose-garden';
+const GUEST_NAME = 'Smoke Tester';
+const PHOTO_TOTAL = 293;
+
+let adminCtx: BrowserContext;
+let guestCtx: BrowserContext;
+let admin: Page;
+let guest: Page;
+let eventId: number | null = null;
+
+test.beforeAll(async ({ browser }) => {
+  adminCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: ADMIN });
+  // The device profile without its preferred engine: the project runs Chromium.
+  const { defaultBrowserType: _engine, ...iphone } = devices['iPhone 13'];
+  guestCtx = await browser.newContext({ ...iphone, baseURL: GUEST });
+  admin = await adminCtx.newPage();
+  guest = await guestCtx.newPage();
+});
+
+test.afterAll(async () => {
+  await adminCtx?.close();
+  await guestCtx?.close();
+});
+
+const tiles = (page: Page) => page.getByTestId('photo-tile');
+const eventUrl = (id: number, hash = '') => `/admin/#/events/${id}${hash}`;
+
+/** The guest grid has finished (re)loading: no skeleton, no dimmed refresh. */
+async function gridSettled(page: Page) {
+  await expect(page.locator('.grid[aria-busy="true"]')).toHaveCount(0);
+  await expect(page.locator('.is-refreshing')).toHaveCount(0);
+}
+
+/**
+ * Runs a guest action that reloads the grid from the top, waits for that exact request
+ * (scope and adjust) to be answered and for the grid to settle.
+ */
+async function reloadsGrid(page: Page, want: { scope: 'mine' | 'all'; adjust?: number }, action: () => Promise<void>) {
+  const answered = page.waitForResponse((r) => {
+    const u = new URL(r.url());
+    if (!u.pathname.endsWith('/api/photos') || u.searchParams.get('offset') !== '0') return false;
+    if (u.searchParams.get('scope') !== want.scope) return false;
+    return want.adjust === undefined || u.searchParams.get('adjust') === String(want.adjust);
+  });
+  await action();
+  expect((await answered).ok()).toBe(true);
+  await gridSettled(page);
+}
+
+/** The number in the guest's "<n> photos" line. */
+async function photoCount(page: Page): Promise<number> {
+  await expect(page.getByTestId('photo-count')).toHaveText(/^\d+ photos?$/);
+  return Number((await page.getByTestId('photo-count').textContent())!.match(/\d+/)![0]);
+}
+
+/** Opens the event's Settings tab in the dashboard. */
+async function eventSettings() {
+  await admin.goto(eventUrl(eventId!));
+  await admin.getByTestId('tab-settings').click();
+}
+
+/** Runs a settings change and waits until the server has stored it. */
+async function saved(change: () => Promise<void>) {
+  const patch = admin.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/admin/api/events/'));
+  await change();
+  expect((await patch).ok()).toBe(true);
+  await expect(admin.getByTestId('setting-saved')).toHaveText('Saved');
+}
+
+/**
+ * Counts the central-directory records of a zip by walking them from the end-of-central-
+ * directory record (no zip library needed; zip64 is not expected for three small photos).
+ */
+function centralRecords(zip: Buffer): number {
+  const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  expect(eocd, 'end of central directory record').toBeGreaterThan(0);
+  const total = zip.readUInt16LE(eocd + 10);
+  let at = zip.readUInt32LE(eocd + 16);
+  let records = 0;
+  while (zip.readUInt32LE(at) === 0x02014b50) {
+    records++;
+    at += 46 + zip.readUInt16LE(at + 28) + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+  }
+  expect(records, 'central records match the EOCD count').toBe(total);
+  return records;
+}
+
+test('admin: first-run setup and login', async () => {
+  await admin.goto('/admin/');
+  await expect(admin.getByRole('heading', { name: 'Set an admin password', exact: true })).toBeVisible();
+  await admin.getByTestId('auth-password').fill(ADMIN_PASSWORD);
+  await admin.getByTestId('auth-confirm').fill(ADMIN_PASSWORD);
+  await admin.getByTestId('auth-submit').click();
+  await expect(admin.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+  await expect(admin.getByTestId('nav-events')).toBeVisible();
+
+  await admin.reload();
+  await expect(admin.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+  await expect(admin.getByTestId('auth-password')).toHaveCount(0);
+
+  // Log out, then back in with the password just chosen (no confirm field this time).
+  await admin.getByTestId('logout').click();
+  await expect(admin.getByRole('heading', { name: 'Admin password', exact: true })).toBeVisible();
+  await expect(admin.getByTestId('auth-confirm')).toHaveCount(0);
+  await admin.getByTestId('auth-password').fill(ADMIN_PASSWORD);
+  await admin.getByTestId('auth-submit').click();
+  await expect(admin.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+});
+
+test('admin: create event and index the sample folder', async () => {
+  test.setTimeout(11 * 60_000);
+  await admin.goto('/admin/#/events');
+  await admin.getByTestId('event-create-name').fill(EVENT_NAME);
+  await admin.getByTestId('event-create-folder').fill(PHOTOS);
+  await admin.getByTestId('event-create-password').fill(EVENT_PASSWORD);
+  await admin.getByTestId('event-create-submit').click();
+  await expect(admin.getByTestId('event-create-error')).toHaveCount(0);
+
+  const card = admin.getByTestId('event-card').filter({ hasText: EVENT_NAME });
+  await expect(card).toContainText(`/e/${SLUG}/`);
+  eventId = Number(await card.getAttribute('data-event-id'));
+  await card.click();
+  await expect(admin.getByRole('heading', { name: EVENT_NAME, exact: true })).toBeVisible();
+
+  // Enabled once the face models have loaded.
+  await expect(admin.getByTestId('index-start')).toBeEnabled({ timeout: 120_000 });
+  await admin.getByTestId('index-start').click();
+  const status = admin.getByTestId('index-status');
+  await expect(status).toContainText('Done', { timeout: 10 * 60_000 });
+  await expect(status).toContainText(`${PHOTO_TOTAL} photos`);
+  await expect(admin.getByTestId('index-errors-toggle')).toHaveCount(0);
+});
+
+test('guest: wrong password then enter', async () => {
+  await guest.goto(`/e/${SLUG}/`);
+  await expect(guest.getByRole('heading', { name: EVENT_NAME, exact: true })).toBeVisible();
+  await guest.getByTestId('enter-name').fill(GUEST_NAME);
+  await guest.getByTestId('enter-password').fill('not-the-password');
+  await guest.getByTestId('enter-submit').click();
+  await expect(guest.getByTestId('enter-error')).toHaveText("That password isn't right.");
+
+  await guest.getByTestId('enter-password').fill(EVENT_PASSWORD);
+  await guest.getByTestId('enter-submit').click();
+  await expect(guest.getByRole('heading', { name: 'Take a selfie to find your photos', exact: true })).toBeVisible();
+});
+
+test('guest: selfie upload finds photos', async () => {
+  // The search takes a fraction of a second, so record every status text the page shows
+  // rather than hoping a poll lands inside that window.
+  await guest.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __selfieStatus: string[] }).__selfieStatus = seen;
+    new MutationObserver(() => {
+      const text = document.querySelector('[data-testid="selfie-status"]')?.textContent;
+      if (text && seen[seen.length - 1] !== text) seen.push(text);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await guest.getByTestId('selfie-file').setInputFiles(SELFIE);
+
+  await expect(guest.getByTestId('tab-mine')).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+  await gridSettled(guest);
+  expect(await tiles(guest).count()).toBeGreaterThanOrEqual(20);
+  const seen = await guest.evaluate(() => (window as unknown as { __selfieStatus?: string[] }).__selfieStatus ?? []);
+  expect(seen).toContain('Finding your photos…');
+});
+
+test('guest: show more / fewer keep the grid populated', async () => {
+  const base = await photoCount(guest);
+  expect(base).toBeGreaterThanOrEqual(20);
+
+  await reloadsGrid(guest, { scope: 'mine', adjust: 1 }, async () => {
+    await guest.getByTestId('show-more').click();
+    // The current grid stays up (dimmed) while the new result loads.
+    expect(await tiles(guest).count()).toBeGreaterThan(0);
+  });
+  const more = await photoCount(guest);
+  expect(more).toBeGreaterThanOrEqual(base);
+  await expect(tiles(guest)).toHaveCount(Math.min(more, 60));
+
+  await reloadsGrid(guest, { scope: 'mine', adjust: 0 }, () => guest.getByTestId('show-fewer').click());
+  await reloadsGrid(guest, { scope: 'mine', adjust: -1 }, async () => {
+    await guest.getByTestId('show-fewer').click();
+    expect(await tiles(guest).count()).toBeGreaterThan(0);
+  });
+  const fewer = await photoCount(guest);
+  expect(fewer).toBeGreaterThan(0);
+  expect(fewer).toBeLessThanOrEqual(base);
+  await expect(tiles(guest)).toHaveCount(Math.min(fewer, 60));
+
+  // Back to the default, so the rest of the story sees the normal result.
+  await reloadsGrid(guest, { scope: 'mine', adjust: 0 }, () => guest.getByTestId('show-more').click());
+  expect(await photoCount(guest)).toBe(base);
+});
+
+test('guest: all photos tab pages', async () => {
+  await reloadsGrid(guest, { scope: 'all' }, () => guest.getByTestId('tab-all').click());
+  await expect(guest.getByTestId('tab-all')).toHaveAttribute('aria-selected', 'true');
+  await expect(guest.getByTestId('photo-count')).toHaveText(`${PHOTO_TOTAL} photos`);
+  await expect(tiles(guest)).toHaveCount(60);
+
+  await guest.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(tiles(guest)).toHaveCount(120);
+  await expect(guest.getByTestId('photo-count')).toHaveText(`${PHOTO_TOTAL} photos`);
+});
+
+test('guest: viewer and single download', async () => {
+  await reloadsGrid(guest, { scope: 'mine', adjust: 0 }, () => guest.getByTestId('tab-mine').click());
+  await tiles(guest).first().click();
+  const viewer = guest.getByTestId('viewer');
+  await expect(viewer).toBeVisible();
+
+  const image = viewer.locator('img.viewer-img');
+  const first = await image.getAttribute('src');
+  expect(first).toMatch(/\/photos\/\d+\/preview$/);
+  await guest.getByTestId('viewer-next').click();
+  await expect(image).not.toHaveAttribute('src', first!);
+
+  const download = guest.waitForEvent('download');
+  await guest.getByTestId('viewer-download').click();
+  expect((await download).suggestedFilename()).toMatch(/\.jpg$/i);
+
+  await guest.getByTestId('viewer-close').click();
+  await expect(viewer).toHaveCount(0);
+});
+
+test('guest: select three and download zip', async () => {
+  await guest.getByTestId('select-toggle').click();
+  for (let i = 0; i < 3; i++) await tiles(guest).nth(i).click();
+  await expect(guest.getByTestId('selected-count')).toHaveText('3 selected');
+
+  const download = guest.waitForEvent('download');
+  await guest.getByTestId('download-selected').click();
+  const zip = await download;
+  expect(zip.suggestedFilename()).toBe(`${SLUG}-photos.zip`);
+  const bytes = readFileSync(await zip.path());
+  expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK');
+  expect(centralRecords(bytes)).toBe(3);
+});
+
+test('guest: session survives reload', async () => {
+  await guest.reload();
+  await expect(guest.getByTestId('tab-mine')).toHaveAttribute('aria-selected', 'true');
+  await gridSettled(guest);
+  expect(await tiles(guest).count()).toBeGreaterThanOrEqual(20);
+  await expect(guest.getByTestId('enter-password')).toHaveCount(0);
+});
+
+test('admin: live shows the guest and the log has entries', async () => {
+  await admin.goto('/admin/#/live');
+  await expect(admin.getByTestId('live-row').filter({ hasText: GUEST_NAME })).toBeVisible();
+
+  await admin.goto('/admin/#/log');
+  await expect(admin.getByTestId('log-row').first()).toBeVisible();
+  for (const kind of ['enter_failed', 'enter', 'search', 'view', 'download', 'zip']) {
+    await expect(admin.locator(`[data-testid="log-row"][data-kind="${kind}"]`).first(), `a ${kind} entry`).toBeVisible();
+  }
+});
+
+test('admin: turning off All photos hides the tab for the guest', async () => {
+  await eventSettings();
+  const allowAll = admin.getByTestId('setting-allow-all');
+  await expect(allowAll).toBeChecked();
+  await saved(() => allowAll.uncheck());
+  await guest.reload();
+  await expect(guest.getByTestId('tab-mine')).toBeVisible();
+  await expect(guest.getByTestId('tab-all')).toHaveCount(0);
+
+  await saved(() => allowAll.check());
+  await guest.reload();
+  await expect(guest.getByTestId('tab-all')).toBeVisible();
+});
+
+test('admin: downloads set to none hides guest download controls', async () => {
+  await eventSettings();
+  const mode = admin.getByTestId('setting-download-mode');
+  await expect(mode).toHaveValue('originals');
+  await saved(async () => void (await mode.selectOption('none')));
+  await guest.reload();
+  await expect(guest.getByTestId('tab-mine')).toBeVisible();
+  await gridSettled(guest);
+  await expect(guest.getByTestId('select-toggle')).toHaveCount(0);
+  await tiles(guest).first().click();
+  await expect(guest.getByTestId('viewer')).toBeVisible();
+  await expect(guest.getByTestId('viewer-download')).toHaveCount(0);
+  await guest.getByTestId('viewer-close').click();
+
+  await saved(async () => void (await mode.selectOption('originals')));
+  await guest.reload();
+  await expect(guest.getByTestId('select-toggle')).toBeVisible();
+});
+
+test('admin: revoke sends the guest back to the password page', async () => {
+  await guest.reload();
+  await expect(guest.getByTestId('tab-mine')).toBeVisible();
+
+  await admin.goto(eventUrl(eventId!));
+  await admin.getByTestId('tab-guests').click();
+  const row = admin.getByTestId('guest-row').filter({ hasText: GUEST_NAME });
+  await expect(row).toHaveAttribute('data-revoked', 'false');
+  await row.getByTestId('guest-revoke').click();
+  await expect(row).toHaveAttribute('data-revoked', 'true');
+
+  // No reload: the open gallery's next heartbeat (every 15 s) is refused and it returns to
+  // the password form by itself.
+  await expect(guest.getByTestId('enter-password')).toBeVisible({ timeout: 25_000 });
+  await expect(guest.getByTestId('enter-submit')).toBeVisible();
+});
+
+test('public port never serves admin', async () => {
+  const page = await guestCtx.newPage();
+  try {
+    const page404 = await page.goto('http://localhost:8481/admin/');
+    expect(page404?.status()).toBe(404);
+    const api = await page.request.get('http://localhost:8481/admin/api/state');
+    expect(api.status()).toBe(404);
+  } finally {
+    await page.close();
+  }
+});
+
+/** For a tunnel-only run: the admin and the event exist even when the story above did not run. */
+async function ensureAdminAndEvent(): Promise<number> {
+  const req = admin.request;
+  const state = await (await req.get('/admin/api/state')).json();
+  if (state.needs_setup) {
+    expect((await req.post('/admin/api/setup', { data: { password: ADMIN_PASSWORD } })).ok()).toBe(true);
+  } else if (!state.authenticated) {
+    expect((await req.post('/admin/api/login', { data: { password: ADMIN_PASSWORD } })).ok()).toBe(true);
+  }
+  const events: { id: number; slug: string }[] = await (await req.get('/admin/api/events')).json();
+  const found = events.find((e) => e.slug === SLUG);
+  if (found) return found.id;
+  const created = await req.post('/admin/api/events', { data: { name: EVENT_NAME, photo_dir: PHOTOS, password: EVENT_PASSWORD } });
+  expect(created.ok()).toBe(true);
+  return (await created.json()).id;
+}
+
+async function status(url: string): Promise<number> {
+  try {
+    return (await fetch(url, { signal: AbortSignal.timeout(10_000) })).status;
+  } catch {
+    return 0; // DNS for a fresh trycloudflare name can take a while to appear.
+  }
+}
+
+test('@tunnel admin: start public link serves the guest page', async () => {
+  test.setTimeout(5 * 60_000);
+  eventId = await ensureAdminAndEvent();
+  await admin.goto(eventUrl(eventId));
+  await admin.getByTestId('tab-sharing').click();
+  await admin.getByTestId('tunnel-start').click();
+
+  const link = admin.getByTestId('share-link');
+  await expect(link).toBeVisible({ timeout: 120_000 });
+  const text = (await link.textContent())!.trim();
+  expect(text).toMatch(new RegExp(`^https:\\/\\/[a-z0-9-]+\\.trycloudflare\\.com\\/e\\/${SLUG}\\/$`));
+  const origin = new URL(text).origin;
+
+  try {
+    await expect
+      .poll(() => status(`${origin}/e/${SLUG}/api/event`), { timeout: 90_000, intervals: [2_000] })
+      .toBe(200);
+    expect(await status(`${origin}/admin/`)).toBe(404);
+  } finally {
+    await admin.getByTestId('tunnel-stop').click();
+    await expect(admin.getByTestId('tunnel-start')).toBeVisible({ timeout: 30_000 });
+  }
+});
