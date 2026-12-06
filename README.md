@@ -31,8 +31,8 @@ it and the gallery goes offline.
 
 The program file, Docker image and command names are still `photofinder`.
 
-Supported photos: JPEG and PNG. The indexer skips HEIC (iPhone) and RAW files; see
-[Troubleshooting](#troubleshooting).
+Supported photos: JPEG, PNG and HEIC/HEIF (iPhone). Camera RAW files are skipped. See
+[iPhone (HEIC) photos](#troubleshooting) for what Keepsake does with HEIC files.
 
 **Licence note:** the face models allow non-commercial use only. Fine for your own wedding,
 not for paid photography work. See [Model licence](#model-licence).
@@ -294,8 +294,8 @@ What the Docker setup does:
   another machine must reach it, and read the header warning in
   [Option 2](#option-2-a-reverse-proxy-on-a-server) first: anyone who can reach port 8471
   directly can fake their IP address.
-- Everything Keepsake creates (database, face models, thumbnails, the downloaded Cloudflare
-  connector) is kept in `data/` on the server. `docker compose down` stops and removes the
+- Everything Keepsake creates (database, face models, thumbnails, the JPEG copies of HEIC
+  photos, the downloaded Cloudflare connector) is kept in `data/` on the server. `docker compose down` stops and removes the
   container; `docker compose up -d --wait` starts it again with the same data. Rebuilding
   after an update (`docker compose up -d --build --wait`) keeps it too. To back up or move
   the gallery, stop it and copy `data/`.
@@ -347,7 +347,9 @@ move everything to the server:
    - **the photos**: the contents of the event's photo folder go into `photos/` on the
      server (or into `photos/<subfolder>/`). Keep the folders inside it exactly as they are.
    - **the `data` folder** that sits next to `photofinder.exe` becomes `data/` on the
-     server. It holds the events, the indexed faces, thumbnails and the face models.
+     server. It holds the events, the indexed faces, thumbnails and the face models. It also
+     holds the JPEG copies of any HEIC photos, so the server needs no conversion and serves
+     them as they are.
 
    Use a tool that keeps file dates, such as WinSCP or `rsync -a`. If the dates change, a
    later **Rescan folder** would index every photo again.
@@ -446,6 +448,14 @@ Keepsake's Windows build also includes Microsoft's `DirectML.dll` and the Visual
 runtime files (`MSVCP140*.dll`, `VCRUNTIME140*.dll`), which Microsoft allows applications to
 ship.
 
+**Third-party licences.** HEIC support uses libheif and libde265 (both LGPL-3.0). The Windows
+download ships them as `heif.dll` and `libde265.dll`, with their licence texts in `licenses\`.
+The Docker image uses Debian's packages, which also bring an AV1 decoder plugin (dav1d);
+Keepsake still doesn't read AVIF. HEVC, the codec inside HEIC, is covered by patents that
+these licences don't grant. Versions, sources and how to replace the libraries are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), which also ships in the Windows zip and the
+Docker image.
+
 ---
 
 ## Troubleshooting
@@ -480,12 +490,13 @@ To fix it:
 - If the graphics card causes problems, turn off **Use the graphics card (DirectML)** and
   restart Keepsake to always use the CPU.
 
-**Some photos are missing (HEIC is not supported).**
-Keepsake reads JPEG and PNG. iPhone HEIC/HEIF photos and camera RAW files are skipped.
-Convert them to JPEG into a separate folder first: for example, open them in the Windows
-Photos app and use **Save as** JPEG, or use a batch converter such as IrfanView. To make an
-iPhone shoot JPEG from now on: Settings > Camera > Formats > **Most Compatible**.
-Photos that can't be read (damaged files) are listed under the event's Indexing tab.
+**iPhone (HEIC) photos.**
+Keepsake reads HEIC/HEIF photos and makes a full-size JPEG copy of each one while it indexes,
+in `data\cache\<event>\full\`. Guests see and download the JPEG, named like `IMG_1234.jpg`.
+Keepsake never changes the files in your photo folder. The copies need disk space: plan for
+about twice the size of your HEIC files. Marking a HEIC photo "Not shared" works as for any
+other photo. Camera RAW files and AVIF photos are still skipped. A HEIC that can't be read
+is listed under the event's Indexing tab, like any other damaged file.
 
 **"Face models are still loading" for a long time.**
 The first run downloads about 280 MB. Check the internet connection; the dashboard shows the
@@ -518,6 +529,7 @@ brackets), which is how the Docker image sets them.
 | `--bind IP` (`PHOTOFINDER_BIND`) | Network address to listen on. Default `127.0.0.1` (this computer only). |
 | `--no-open` | Don't open the dashboard in a browser on start. |
 | `--version`, `--help` | Show the version or all options. |
+| `formats` | Show which photo formats this copy can read, for example `HEIC: yes (libheif 1.23.5, decoder libde265)`, then exit. |
 
 ## Building from source
 
@@ -532,3 +544,16 @@ pwsh scripts/package.ps1    # build.ps1, then dist\photofinder-windows-x64\ and 
 The web front ends are compiled into the program, so build the web part first (the scripts
 do). The Docker image builds everything itself: `docker build -f docker/Dockerfile -t
 photofinder:dev .`
+
+HEIC support needs libheif and its HEVC decoder, libde265:
+
+- **Windows:** run `pwsh scripts/setup-libheif.ps1` once. It clones vcpkg (tag `2026.10.16`)
+  into `%LOCALAPPDATA%\keepsake\vcpkg`, installs `libheif[core]:x64-windows` and sets
+  `VCPKG_ROOT` for your user. Open a new shell afterwards. `build.ps1` copies `heif.dll` and
+  `libde265.dll` next to the exe, and `package.ps1` puts them in the zip.
+- **Debian or Ubuntu:** `sudo apt-get install --no-install-recommends libheif-dev libheif-plugin-libde265 pkg-config`.
+- **Without HEIC:** `cargo build --release -p photofinder --no-default-features`, or
+  `pwsh scripts/build.ps1 -NoHeic` and `pwsh scripts/package.ps1 -NoHeic`. That build lists
+  each HEIC photo under the Indexing tab as unreadable.
+
+`photofinder formats` shows what a build can read.

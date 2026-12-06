@@ -21,7 +21,7 @@
 - Passwords are stored only as Argon2 hashes.
 - Grids serve thumbnails (long edge 400 px), the viewer serves previews (long edge 1920 px), originals are served only for downloads.
 - Low recall is worse than a few extra false matches: when tuning, prefer the looser threshold.
-- Formats in v1: JPEG and PNG. HEIC/HEIF and RAW are skipped (see Decisions).
+- Formats in v1: JPEG and PNG. HEIC/HEIF and RAW are skipped (see Decisions). (HEIC part superseded by 2026-12-06-heic-support.md.)
 - Photo paths are stored relative to the event's photo folder, with forward slashes, so the data folder is portable between PC and VPS.
 - Machine: Windows 11, Ryzen 9 9900X (12 cores), 31 GB RAM, AMD RX 9070 XT (no CUDA), Docker 29.5, Node 20.19 / npm 10.8, cloudflared on PATH. Rust 1.100.1 (stable, `x86_64-pc-windows-msvc`) is installed. Shells: PowerShell 7 and Git Bash. If `cargo` is not found in a shell, prepend `$env:USERPROFILE\.cargo\bin` to `PATH`.
 - Dependency manifests (`Cargo.toml` files, `Cargo.lock`, `web/**/package.json`, `web/package-lock.json`) are frozen after Task 2. A parallel task that needs a new dependency asks the orchestrator, who adds it on `main` between waves.
@@ -44,7 +44,7 @@ Failure modes the spec implies but does not spell out. Each has a test in the ta
 |---|---|
 | Front end | Preact + Vite + TypeScript, hand-written CSS, no UI library. Admin uses `qrcode-generator` for QR. Hash routing in admin; guest is a single page at `/e/<slug>/`. |
 | Admin stays on localhost | Two listeners. Local `127.0.0.1:8470` serves admin + guest. Public `127.0.0.1:8471` serves guest only and is the tunnel target. Admin routes on the public listener return 404 unless the `expose_admin` setting is on (then they still need the admin password). First-run setup is refused on the public listener always. |
-| HEIC | Not in v1. No practical pure-Rust decoder; bundling libheif breaks "single lightweight binary". The guest page re-encodes any selfie to JPEG in the browser, so iPhone selfies still work. |
+| HEIC | Not in v1. No practical pure-Rust decoder; bundling libheif breaks "single lightweight binary". The guest page re-encodes any selfie to JPEG in the browser, so iPhone selfies still work. Superseded by 2026-12-06-heic-support.md. |
 | Country column | Read Cloudflare's `Cf-Ipcountry` header on the public listener. No GeoLite database. Empty when absent. |
 | QR "with password" | The server only has the Argon2 hash, so the Sharing panel has an "include password" field the owner types into. The QR/invite link becomes `<url>/e/<slug>/#pw=<password>`; the guest page prefills from the fragment (fragments are not sent to servers). |
 | Selfie embedding | Held in process memory only. A server restart means guests retake the selfie. |
