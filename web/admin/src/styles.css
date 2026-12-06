@@ -724,6 +724,10 @@ small.error {
 .photos-toolbar .pager {
   margin-left: auto;
 }
+.pager-bottom {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
 .folder-actions {
   display: flex;
   align-items: center;
@@ -744,9 +748,6 @@ small.error {
   flex-wrap: wrap;
   margin-top: 14px;
   min-height: 32px;
-}
-.selection-bar > .btn:first-child {
-  margin-left: -12px;
 }
 .selection-count {
   font-size: 14px;

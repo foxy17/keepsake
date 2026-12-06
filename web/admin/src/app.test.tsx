@@ -394,12 +394,63 @@ describe('photos', () => {
     const all = await openPhotos(api);
     expect(all).toHaveLength(60);
     fireEvent.click(all[0]);
-    fireEvent.click(screen.getByTestId('photos-next'));
+    fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-next'));
     await waitFor(() => expect(photos).toHaveBeenLastCalledWith(1, expect.objectContaining({ offset: 60, limit: 60 })));
     await waitFor(() => expect(idOf(tiles()[0])).toBe(61));
     expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
-    fireEvent.click(screen.getByTestId('photos-prev'));
+    fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-prev'));
     await waitFor(() => expect(idOf(tiles()[0])).toBe(1));
+  });
+
+  it('repeats the pager below the grid and scrolls back to the top of the grid from it', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await openPhotos(mockAdminApi());
+      const bottom = screen.getByTestId('photos-pager-bottom');
+      expect(bottom.textContent).toContain('1–60 of 300');
+      fireEvent.click(within(bottom).getByTestId('photos-next'));
+      await waitFor(() => expect(idOf(tiles()[0])).toBe(61));
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.instances[0]).toBe(document.querySelector('.photo-grid'));
+      expect(screen.getByTestId('photos-pager-top').textContent).toContain('61–120 of 300');
+
+      fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-prev'));
+      await waitFor(() => expect(idOf(tiles()[0])).toBe(1));
+      // The top pager is already in view.
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it('clears the status line when the filter, folder or page changes', async () => {
+    const all = await openPhotos(mockAdminApi());
+    const toggle = async () => {
+      fireEvent.click(within(tiles()[0]).getByTestId('photo-toggle'));
+      await waitFor(() => expect(statusText()).not.toBe(''));
+    };
+    await toggle();
+    fireEvent.change(screen.getByTestId('photos-filter'), { target: { value: 'shared' } });
+    expect(statusText()).toBe('');
+
+    await waitFor(() => expect(tiles().length).toBeGreaterThan(0));
+    await toggle();
+    fireEvent.change(await screen.findByTestId('photos-folder'), { target: { value: 'family' } });
+    expect(statusText()).toBe('');
+
+    fireEvent.change(screen.getByTestId('photos-folder'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('photos-filter'), { target: { value: 'all' } });
+    await waitFor(() => expect(tiles()).toHaveLength(all.length));
+    await toggle();
+    fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-next'));
+    expect(statusText()).toBe('');
+  });
+
+  it('shows "Select all on this page" as a secondary button', async () => {
+    await openPhotos(mockAdminApi());
+    const button = screen.getByTestId('photos-select-page');
+    expect(button.className.split(' ')).toEqual(['btn', 'small']);
   });
 
   it('filters by folder and excludes the folder', async () => {
@@ -437,8 +488,8 @@ describe('photos', () => {
 
     fireEvent.click(screen.getByTestId('photos-folder-include'));
     const dialog = screen.getByRole('dialog');
-    expect(dialog.getAttribute('aria-label')).toBe('Share all 20 photos in "family" with guests again?');
-    expect(dialog.textContent).toContain('2 of them are not shared now');
+    expect(dialog.getAttribute('aria-label')).toBe('Share this folder again?');
+    expect(dialog.textContent).toContain('This shares all 20 photos in "family" with guests. 2 of them are not shared now');
     fireEvent.click(within(dialog).getByTestId('dialog-cancel'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(set).not.toHaveBeenCalled();

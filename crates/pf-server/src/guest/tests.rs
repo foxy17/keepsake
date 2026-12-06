@@ -341,8 +341,11 @@ async fn cover_is_public_only_when_set() {
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/jpeg");
     assert_eq!(resp.headers()[header::CACHE_CONTROL], "public, max-age=300");
-    let (_, preview) = pf_indexer::cache_paths(&fx.app.state.cache_dir(), fx.a.id, r1);
-    assert_eq!(body_bytes(resp).await, std::fs::read(preview).unwrap());
+    // The full-width landing cover is the 1920 px preview, never the grid thumbnail.
+    let (thumb, preview) = pf_indexer::cache_paths(&fx.app.state.cache_dir(), fx.a.id, r1);
+    let body = body_bytes(resp).await;
+    assert_eq!(body, std::fs::read(preview).unwrap());
+    assert_ne!(body, std::fs::read(thumb).unwrap());
     let ev = body_json(get(&fx.app.public, "/e/alpha/api/event", None).await).await;
     assert_eq!(ev["has_cover"], true);
 

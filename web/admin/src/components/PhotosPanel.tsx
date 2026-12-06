@@ -1,5 +1,5 @@
 import type { AdminPhoto, EventAdmin, ExclusionRequest, PhotoFilter } from '@photofinder/shared';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import { Dialog } from './Dialog';
@@ -44,6 +44,9 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmShare, setConfirmShare] = useState(false);
+  const gridRef = useRef<HTMLDivElement>(null);
+  /** Set by the pager below the grid: bring the top of the next page into view once it is shown. */
+  const scrollToGrid = useRef(false);
   useEffect(() => setExcludedCount(event.excluded_count), [event.excluded_count]);
 
   const page = usePoll(
@@ -60,12 +63,21 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
     if (d && d.items.length === 0 && offset > 0) setOffset(Math.max(0, Math.floor((d.total - 1) / PAGE) * PAGE));
   }, [page.data]);
 
+  // A layout effect: a deferred one left over from the page before could fire first, on the old grid.
+  useLayoutEffect(() => {
+    if (page.data && scrollToGrid.current) {
+      scrollToGrid.current = false;
+      gridRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+  }, [page.data]);
+
   function view(next: { filter?: PhotoFilter; folder?: string; offset?: number }) {
     if (next.filter !== undefined) setFilter(next.filter);
     if (next.folder !== undefined) setFolder(next.folder);
     setConfirmShare(false);
     setOffset(next.offset ?? 0);
     setSel(NO_SELECTION);
+    setStatus('');
   }
 
   function clickTile(index: number, shift: boolean) {
@@ -110,6 +122,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const summary = plural(event.photo_count, 'photo') + (excludedCount > 0 ? ` · ${excludedCount.toLocaleString('en')} not shared` : '');
   const total = page.data?.total ?? 0;
   const folderInfo = folder ? folders.data?.find((f) => f.path === folder) : undefined;
+  const nextOffset = page.data?.next_offset ?? null;
 
   function shareFolder() {
     // Sharing a folder again also shares photos in it that were marked one by one: say how many first.
@@ -149,29 +162,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
           </label>
         )}
         {total > PAGE && (
-          <div class="row pager">
-            <button
-              type="button"
-              class="btn small ghost"
-              data-testid="photos-prev"
-              disabled={offset === 0}
-              onClick={() => view({ offset: Math.max(0, offset - PAGE) })}
-            >
-              ← Previous
-            </button>
-            <span class="muted small nowrap">
-              {offset + 1}–{Math.min(offset + PAGE, total)} of {total}
-            </span>
-            <button
-              type="button"
-              class="btn small ghost"
-              data-testid="photos-next"
-              disabled={page.data?.next_offset == null}
-              onClick={() => page.data?.next_offset != null && view({ offset: page.data.next_offset })}
-            >
-              Next →
-            </button>
-          </div>
+          <Pager where="top" offset={offset} total={total} nextOffset={nextOffset} onPage={(o) => view({ offset: o })} />
         )}
       </div>
 
@@ -199,17 +190,13 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
         </div>
       )}
       {confirmShare && folderInfo && (
-        <Dialog
-          title={
-            folderInfo.photo_count === 1
-              ? `Share the photo in "${folderInfo.path}" with guests again?`
-              : `Share all ${plural(folderInfo.photo_count, 'photo')} in "${folderInfo.path}" with guests again?`
-          }
-          onClose={() => setConfirmShare(false)}
-        >
+        <Dialog title="Share this folder again?" onClose={() => setConfirmShare(false)}>
           <p>
+            {folderInfo.photo_count === 1
+              ? `This shares the photo in "${folderInfo.path}" with guests. `
+              : `This shares all ${plural(folderInfo.photo_count, 'photo')} in "${folderInfo.path}" with guests. `}
             {folderInfo.excluded_count.toLocaleString('en')} of them {folderInfo.excluded_count === 1 ? 'is' : 'are'} not
-            shared now, including any you marked one by one. Guests will see all of them.
+            shared now, including any you marked one by one.
           </p>
           <div class="dialog-actions">
             <button type="button" class="btn ghost" data-testid="dialog-cancel" onClick={() => setConfirmShare(false)}>
@@ -234,7 +221,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
       <div class="selection-bar" data-testid="photos-selection">
         <button
           type="button"
-          class="btn small ghost"
+          class="btn small"
           data-testid="photos-select-page"
           disabled={items.length === 0}
           onClick={() => setSel({ ids: new Set(items.map((p) => p.id)), anchor: null })}
@@ -293,43 +280,93 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                 : 'Index the photos first.'}
         </p>
       ) : (
-        <div class="photo-grid">
-          {items.map((p, i) => {
-            const selected = sel.ids.has(p.id);
-            return (
-              <div
-                key={p.id}
-                class={'photo-tile' + (selected ? ' selected' : '') + (p.excluded ? ' excluded' : '')}
-                data-testid="admin-photo"
-                data-photo-id={p.id}
-                data-excluded={String(p.excluded)}
-                title={p.rel_path}
-                onClick={(e) => clickTile(i, e.shiftKey)}
-              >
-                <button type="button" class="photo-select" aria-pressed={selected} aria-label={p.rel_path}>
-                  <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt="" loading="lazy" draggable={false} />
-                </button>
-                <span class="photo-check" aria-hidden="true" />
-                {p.excluded && <span class="photo-badge">Not shared</span>}
-                <button
-                  type="button"
-                  class="photo-toggle"
-                  data-testid="photo-toggle"
-                  title={p.excluded ? 'Share again' : "Don't share"}
-                  aria-label={p.excluded ? `Share ${p.rel_path} again` : `Don't share ${p.rel_path}`}
-                  disabled={busy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void apply({ excluded: !p.excluded, photo_ids: [p.id], folder: null }, false);
-                  }}
+        <>
+          <div class="photo-grid" ref={gridRef}>
+            {items.map((p, i) => {
+              const selected = sel.ids.has(p.id);
+              return (
+                <div
+                  key={p.id}
+                  class={'photo-tile' + (selected ? ' selected' : '') + (p.excluded ? ' excluded' : '')}
+                  data-testid="admin-photo"
+                  data-photo-id={p.id}
+                  data-excluded={String(p.excluded)}
+                  title={p.rel_path}
+                  onClick={(e) => clickTile(i, e.shiftKey)}
                 >
-                  <EyeIcon off={p.excluded} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <button type="button" class="photo-select" aria-pressed={selected} aria-label={p.rel_path}>
+                    <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt="" loading="lazy" draggable={false} />
+                  </button>
+                  <span class="photo-check" aria-hidden="true" />
+                  {p.excluded && <span class="photo-badge">Not shared</span>}
+                  <button
+                    type="button"
+                    class="photo-toggle"
+                    data-testid="photo-toggle"
+                    title={p.excluded ? 'Share again' : "Don't share"}
+                    aria-label={p.excluded ? `Share ${p.rel_path} again` : `Don't share ${p.rel_path}`}
+                    disabled={busy}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void apply({ excluded: !p.excluded, photo_ids: [p.id], folder: null }, false);
+                    }}
+                  >
+                    <EyeIcon off={p.excluded} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {total > PAGE && (
+            <Pager
+              where="bottom"
+              offset={offset}
+              total={total}
+              nextOffset={nextOffset}
+              onPage={(o) => {
+                scrollToGrid.current = true;
+                view({ offset: o });
+              }}
+            />
+          )}
+        </>
       )}
+    </div>
+  );
+}
+
+/** Previous / Next with the range shown; the Photos tab puts one above the grid and one below it. */
+function Pager(props: {
+  where: 'top' | 'bottom';
+  offset: number;
+  total: number;
+  nextOffset: number | null;
+  onPage: (offset: number) => void;
+}) {
+  const { offset, total, nextOffset, onPage } = props;
+  return (
+    <div class={`row pager pager-${props.where}`} data-testid={`photos-pager-${props.where}`}>
+      <button
+        type="button"
+        class="btn small ghost"
+        data-testid="photos-prev"
+        disabled={offset === 0}
+        onClick={() => onPage(Math.max(0, offset - PAGE))}
+      >
+        ← Previous
+      </button>
+      <span class="muted small nowrap">
+        {offset + 1}–{Math.min(offset + PAGE, total)} of {total}
+      </span>
+      <button
+        type="button"
+        class="btn small ghost"
+        data-testid="photos-next"
+        disabled={nextOffset === null}
+        onClick={() => nextOffset !== null && onPage(nextOffset)}
+      >
+        Next →
+      </button>
     </div>
   );
 }

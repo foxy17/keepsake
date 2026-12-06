@@ -20,7 +20,7 @@ Report pass/fail per step, with a screenshot for every failure.
 0.1 In PowerShell:
     `Remove-Item -Recurse -Force C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data -ErrorAction SilentlyContinue`
     then `& "C:\Users\arnav\orca\projects\PhotoAI\dist\photofinder-windows-x64\photofinder.exe" --data-dir "C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data"`.
-    Expect: the console prints `Admin:  http://localhost:8470/admin/` (also `Guests:`, `Data:` and "Press Ctrl+C to stop.")
+    Expect: the console prints `Admin:  http://localhost:8470/admin/` (also `Guests:`, `Data:` and "Close this window or press Ctrl+C to stop.")
     and the default browser opens that page. If no browser opens, open http://localhost:8470/admin/ yourself and note it.
     Keep this console open: A13 and A15 press Ctrl+C in it.
 
@@ -126,7 +126,8 @@ A13 Press Ctrl+C in the console. Expect: the console returns to the prompt and h
     Expect also: the Photos tab still reads "293 photos · 100 not shared". Click "Rescan folder" on the Indexing tab and wait
     for it to finish: still "100 not shared", and the guest's "All photos" still reads "193 photos" (after A10 the guest
     window is on the selfie page: upload Selfie 2 first). Then choose `distractors`, click "Share this folder again", and
-    "Share again" in the "Share all 100 photos in "distractors" with guests again?" dialog ("293 photos").
+    "Share again" in the "Share this folder again?" dialog, which reads "This shares all 100 photos in "distractors" with
+    guests." ("293 photos").
     Sharing tab: "Start public link". Expect: a different link and the notice "Your public link changed since you last shared it.
     Re-share the new link." Then click "Stop public link".
 A14 Settings tab: "Delete event", and "Delete event" again in the "Delete "Sample Engagement"?" dialog.
