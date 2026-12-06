@@ -4,7 +4,8 @@ use std::path::Path;
 use image::{ImageBuffer, ImageFormat, Rgb, RgbImage, Rgba};
 use pf_core::Error;
 use pf_imaging::{
-    decode_oriented, encode_jpeg, is_supported, load_oriented, make_derivatives, resize_long_edge,
+    HeicMeta, decode_oriented, encode_full_jpeg, encode_jpeg, heic_compiled, is_supported,
+    load_oriented, make_derivatives, reset_exif_orientation, resize_long_edge, sniff_heic,
 };
 
 const RED: [u8; 3] = [230, 20, 20];
@@ -325,12 +326,199 @@ fn encode_jpeg_round_trips() {
 
 #[test]
 fn is_supported_cases() {
-    for yes in ["a.JPG", "b.jpeg", "c.png", "dir/d.Jpeg", "e.PNG"] {
+    for yes in [
+        "a.JPG",
+        "b.jpeg",
+        "c.png",
+        "dir/d.Jpeg",
+        "e.PNG",
+        "d.heic",
+        "e.HEIF",
+        "f.hif",
+    ] {
         assert!(is_supported(Path::new(yes)), "{yes}");
     }
-    for no in ["d.heic", "e.cr2", "f.txt", "noext", ".jpg", "g.jpg.txt"] {
+    for no in ["e.cr2", "f.txt", "noext", ".jpg", "g.jpg.txt", "h.avif"] {
         assert!(!is_supported(Path::new(no)), "{no}");
     }
+}
+
+/// An `ftyp` box with `major` and `compatible` brands, followed by some padding.
+fn ftyp(major: &[u8; 4], compatible: &[&[u8; 4]]) -> Vec<u8> {
+    let size = 16 + 4 * compatible.len() as u32;
+    let mut out = size.to_be_bytes().to_vec();
+    out.extend_from_slice(b"ftyp");
+    out.extend_from_slice(major);
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    for b in compatible {
+        out.extend_from_slice(*b);
+    }
+    out.extend_from_slice(&[0u8; 32]);
+    out
+}
+
+#[test]
+fn sniff_heic_brands() {
+    for major in [
+        b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs",
+    ] {
+        assert!(sniff_heic(&ftyp(major, &[])), "{major:?}");
+        assert!(sniff_heic(&ftyp(major, &[b"mif1", b"miaf"])), "{major:?}");
+    }
+    assert!(sniff_heic(&ftyp(b"mif1", &[b"heic"])));
+    assert!(sniff_heic(&ftyp(b"msf1", &[b"hevc"])));
+    assert!(sniff_heic(&ftyp(b"mif1", &[b"miaf"])));
+    assert!(sniff_heic(&ftyp(b"mif1", &[])));
+    assert!(sniff_heic(include_bytes!("fixtures/plain.heic")));
+    assert!(sniff_heic(include_bytes!("fixtures/rotated.heic")));
+
+    assert!(!sniff_heic(&ftyp(b"avif", &[b"mif1", b"miaf"])));
+    assert!(!sniff_heic(&ftyp(b"avis", &[b"msf1"])));
+    assert!(!sniff_heic(&ftyp(b"mif1", &[b"avif"])));
+    assert!(!sniff_heic(&ftyp(b"mif1", &[b"miaf", b"avif", b"heic"])));
+    assert!(!sniff_heic(&ftyp(b"isom", &[b"iso2", b"mp41"])));
+    assert!(!sniff_heic(&ftyp(b"qt  ", &[b"qt  "])));
+    assert!(!sniff_heic(&plain_jpeg()));
+    assert!(!sniff_heic(&png_bytes(&source())));
+    assert!(!sniff_heic(&ftyp(b"heic", &[])[..7]));
+    assert!(!sniff_heic(&[]));
+
+    // Box size below the 16-byte minimum, and box size past the end of the buffer.
+    let mut small = ftyp(b"heic", &[]);
+    small[..4].copy_from_slice(&12u32.to_be_bytes());
+    assert!(!sniff_heic(&small));
+    let mut big = ftyp(b"heic", &[]);
+    let len = big.len() as u32;
+    big[..4].copy_from_slice(&(len + 1).to_be_bytes());
+    assert!(!sniff_heic(&big));
+    big[..4].copy_from_slice(&len.to_be_bytes());
+    assert!(sniff_heic(&big));
+}
+
+#[test]
+fn selfie_decoder_rejects_heic() {
+    let plain = include_bytes!("fixtures/plain.heic");
+    assert_image_err(decode_oriented(plain, u64::MAX));
+    assert_image_err(decode_oriented(
+        include_bytes!("fixtures/rotated.heic"),
+        u64::MAX,
+    ));
+    match decode_oriented(plain, u64::MAX) {
+        Err(Error::Image(msg)) => assert!(msg.contains("HEIC"), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A TIFF block (little- or big-endian) whose IFD0 holds ImageWidth and, optionally,
+/// Orientation = `orientation`.
+fn tiff(little: bool, orientation: Option<u16>) -> Vec<u8> {
+    let u16b = |v: u16| {
+        if little {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    };
+    let u32b = |v: u32| {
+        if little {
+            v.to_le_bytes()
+        } else {
+            v.to_be_bytes()
+        }
+    };
+    let mut out = if little {
+        b"II".to_vec()
+    } else {
+        b"MM".to_vec()
+    };
+    out.extend_from_slice(&u16b(42));
+    out.extend_from_slice(&u32b(8));
+    let count = if orientation.is_some() { 2 } else { 1 };
+    out.extend_from_slice(&u16b(count));
+    // ImageWidth (0x0100), SHORT, 1, 64
+    out.extend_from_slice(&u16b(0x0100));
+    out.extend_from_slice(&u16b(3));
+    out.extend_from_slice(&u32b(1));
+    out.extend_from_slice(&u16b(64));
+    out.extend_from_slice(&[0, 0]);
+    if let Some(o) = orientation {
+        out.extend_from_slice(&u16b(0x0112));
+        out.extend_from_slice(&u16b(3));
+        out.extend_from_slice(&u32b(1));
+        out.extend_from_slice(&u16b(o));
+        out.extend_from_slice(&[0, 0]);
+    }
+    out.extend_from_slice(&u32b(0));
+    out
+}
+
+fn exif_orientation(tiff: &[u8]) -> Option<u32> {
+    let exif = exif::Reader::new().read_raw(tiff.to_vec()).ok()?;
+    exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
+        .value
+        .get_uint(0)
+}
+
+#[test]
+fn exif_orientation_patch() {
+    for little in [true, false] {
+        let mut t = tiff(little, Some(6));
+        assert_eq!(exif_orientation(&t), Some(6));
+        assert!(reset_exif_orientation(&mut t));
+        assert_eq!(exif_orientation(&t), Some(1));
+        assert_eq!(t, tiff(little, Some(1)));
+
+        let mut none = tiff(little, None);
+        assert!(!reset_exif_orientation(&mut none));
+        assert_eq!(none, tiff(little, None));
+    }
+    let mut garbage: Vec<u8> = (0..200u32).map(|i| (i * 7919 % 251) as u8).collect();
+    let before = garbage.clone();
+    assert!(!reset_exif_orientation(&mut garbage));
+    assert_eq!(garbage, before);
+    // A header that claims an IFD past the end of the buffer.
+    let mut short = b"MM\0\x2a\0\0\x10\0".to_vec();
+    let before = short.clone();
+    assert!(!reset_exif_orientation(&mut short));
+    assert_eq!(short, before);
+    assert!(!reset_exif_orientation(&mut []));
+}
+
+#[test]
+fn full_jpeg_carries_exif_and_icc() {
+    let icc = b"fake-icc-profile-bytes".to_vec();
+    let meta = HeicMeta {
+        exif: Some(tiff(false, Some(1))),
+        icc: Some(icc.clone()),
+    };
+    let jpeg = encode_full_jpeg(&source(), &meta).unwrap();
+    assert!(jpeg.windows(6).any(|w| w == b"Exif\0\0"));
+    assert!(jpeg.windows(12).any(|w| w == b"ICC_PROFILE\0"));
+    assert!(jpeg.windows(icc.len()).any(|w| w == icc.as_slice()));
+    let exif = exif::Reader::new()
+        .read_from_container(&mut Cursor::new(&jpeg))
+        .unwrap();
+    let o = exif
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .unwrap();
+    assert_eq!(o.value.get_uint(0), Some(1));
+    let back = decode_oriented(&jpeg, 1_000_000).unwrap();
+    assert_eq!(back.dimensions(), (40, 20));
+    assert!(reddish(&back, 2, 10));
+    assert!(bluish(&back, 37, 10));
+
+    // No metadata: a plain JPEG with neither segment.
+    let bare = encode_full_jpeg(&source(), &HeicMeta::default()).unwrap();
+    assert!(!bare.windows(6).any(|w| w == b"Exif\0\0"));
+    assert!(!bare.windows(12).any(|w| w == b"ICC_PROFILE\0"));
+
+    // An EXIF block too big for one APP1 segment is dropped, not an error.
+    let huge = HeicMeta {
+        exif: Some(vec![0u8; 70_000]),
+        icc: None,
+    };
+    let jpeg = encode_full_jpeg(&source(), &huge).unwrap();
+    assert!(!jpeg.windows(6).any(|w| w == b"Exif\0\0"));
 }
 
 #[test]
@@ -344,6 +532,13 @@ fn real_sample_photos_decode() {
     for entry in entries.flatten() {
         let path = entry.path();
         if !is_supported(&path) {
+            continue;
+        }
+        if !heic_compiled() && std::fs::read(&path).is_ok_and(|b| sniff_heic(&b)) {
+            eprintln!(
+                "skipping {}: built without the heic feature",
+                path.display()
+            );
             continue;
         }
         let img = load_oriented(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
