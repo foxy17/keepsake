@@ -20,13 +20,13 @@ describe('guestLink', () => {
 describe('inviteMessage', () => {
   it('without a password', () => {
     expect(inviteMessage('Asha & Rohan', 'https://x/e/a/')).toBe(
-      "Photos from Asha & Rohan are ready. Open https://x/e/a/, take a selfie, and you'll see every photo you're in.",
+      "The photos from Asha & Rohan are ready. Open https://x/e/a/ to see them. A quick selfie picks out the ones you're in.",
     );
   });
 
   it('with a password', () => {
     expect(inviteMessage('Asha & Rohan', 'https://x/e/a/', 'rose')).toBe(
-      "Photos from Asha & Rohan are ready. Open https://x/e/a/ and enter the password rose. Take a selfie, and you'll see every photo you're in.",
+      "The photos from Asha & Rohan are ready. Open https://x/e/a/ and enter the password rose to see them. A quick selfie picks out the ones you're in.",
     );
   });
 });

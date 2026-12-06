@@ -1,6 +1,7 @@
 import type {
   AdminPhoto,
   EventAdmin,
+  ExclusionResult,
   GlobalSettings,
   GuestAdmin,
   GuestPage,
@@ -9,8 +10,10 @@ import type {
   LogEntry,
   LogKind,
   ModelsStatus,
+  PhotoFolder,
   TunnelStatus,
 } from '@photofinder/shared';
+import { APP_NAME } from '@photofinder/shared';
 import { type AdminApi, ApiError, type LogFilter, query } from './api';
 
 /**
@@ -167,7 +170,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
 
   let settings: GlobalSettings = {
     port: 8470,
-    data_dir: 'C:\\Users\\owner\\PhotoFinder\\data',
+    data_dir: `C:\\Users\\owner\\${APP_NAME}\\data`,
     detector_model: 'scrfd_10g',
     index_threads: 4,
     use_directml: true,
@@ -205,12 +208,41 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     return st;
   }
 
+  /** Photo ids the owner marked "Not shared", per event. */
+  const excluded = new Map<number, Set<number>>();
+  const excludedOf = (eventId: number) => {
+    let set = excluded.get(eventId);
+    if (!set) excluded.set(eventId, (set = new Set()));
+    return set;
+  };
+
+  // Photo i of an event has id i + 1. The first 20 of event 1 sit in a `family/` subfolder.
   const photo = (eventId: number, i: number): AdminPhoto => ({
     id: i + 1,
-    rel_path: `IMG_${String(1000 + i)}.jpg`,
+    rel_path: `${eventId === 1 && i < 20 ? 'family/' : ''}IMG_${String(1000 + i)}.jpg`,
     face_count: ((i * 7) % 5) + (eventId === 1 ? 1 : 0),
-    excluded: false,
+    excluded: excludedOf(eventId).has(i + 1),
   });
+  const allPhotos = (eventId: number): AdminPhoto[] =>
+    Array.from({ length: photoTotals.get(eventId) ?? 0 }, (_, i) => photo(eventId, i));
+  const inFolder = (p: AdminPhoto, folder: string) => p.rel_path.startsWith(`${folder}/`);
+
+  /** Apply an exclusion change to `ids`; mirrors the server's result (cover cleared when it is excluded). */
+  function applyExclusion(eventId: number, ids: number[], exclude: boolean): ExclusionResult {
+    const e = eventById(eventId);
+    const set = excludedOf(eventId);
+    let changed = 0;
+    for (const id of ids) {
+      if (set.has(id) === exclude) continue;
+      if (exclude) set.add(id);
+      else set.delete(id);
+      changed++;
+    }
+    const coverCleared = exclude && e.cover_photo_id !== null && set.has(e.cover_photo_id);
+    if (coverCleared) e.cover_photo_id = null;
+    e.excluded_count = set.size;
+    return { changed, excluded_count: set.size, cover_cleared: coverCleared };
+  }
 
   const base: AdminApi = {
     async state() {
@@ -276,6 +308,9 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       const { password, ...rest } = patch;
       void password;
       if (rest.match_threshold !== undefined) rest.match_threshold = Math.min(0.6, Math.max(0.25, rest.match_threshold));
+      if (rest.cover_photo_id != null && excludedOf(id).has(rest.cover_photo_id)) {
+        throw new ApiError(422, 'invalid', 'That photo is not shared with guests. Share it again to use it as the cover.');
+      }
       Object.assign(e, rest);
       return clone(e);
     },
@@ -310,11 +345,39 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     async indexErrors(id) {
       return clone(indexErrors.get(id) ?? []);
     },
-    async eventPhotos(id, offset = 0, limit = 60) {
-      const total = photoTotals.get(id) ?? 0;
-      const items: AdminPhoto[] = [];
-      for (let i = offset; i < Math.min(total, offset + limit); i++) items.push(photo(id, i));
-      return { items, total, next_offset: offset + limit < total ? offset + limit : null };
+    async eventPhotos(id, { offset = 0, limit = 60, filter = 'all', folder } = {}) {
+      const all = allPhotos(id).filter(
+        (p) => (!folder || inFolder(p, folder)) && (filter === 'all' || p.excluded === (filter === 'excluded')),
+      );
+      const total = all.length;
+      return { items: all.slice(offset, offset + limit), total, next_offset: offset + limit < total ? offset + limit : null };
+    },
+    async photoFolders(id) {
+      const byPath = new Map<string, PhotoFolder>();
+      for (const p of allPhotos(id)) {
+        const parts = p.rel_path.split('/').slice(0, -1);
+        for (let d = 1; d <= parts.length; d++) {
+          const path = parts.slice(0, d).join('/');
+          const f = byPath.get(path) ?? { path, photo_count: 0, excluded_count: 0 };
+          f.photo_count++;
+          if (p.excluded) f.excluded_count++;
+          byPath.set(path, f);
+        }
+      }
+      return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    },
+    async setExclusion(id, body) {
+      eventById(id);
+      const byIds = body.photo_ids.length > 0;
+      const byFolder = body.folder !== null && body.folder !== undefined;
+      if (byIds === byFolder || body.photo_ids.length > 1000 || (byFolder && !body.folder)) {
+        throw new ApiError(422, 'invalid', 'Choose some photos or one folder.');
+      }
+      const photos = allPhotos(id);
+      const ids = byIds
+        ? body.photo_ids.filter((pid) => photos.some((p) => p.id === pid))
+        : photos.filter((p) => inFolder(p, body.folder!)).map((p) => p.id);
+      return applyExclusion(id, ids, body.excluded);
     },
     eventPhotoThumbUrl(id, photoId) {
       const hue = (photoId * 47 + id * 90) % 360;

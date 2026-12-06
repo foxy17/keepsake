@@ -1,3 +1,4 @@
+import { APP_NAME, APP_TAGLINE } from '@photofinder/shared';
 import { useState } from 'preact/hooks';
 import { type AdminApi, errorText } from '../api';
 
@@ -33,13 +34,14 @@ export function Auth({ api, needsSetup, onDone }: { api: AdminApi; needsSetup: b
       <form class="card narrow auth" onSubmit={submit} noValidate>
         <div class="brand big">
           <span class="brand-mark" aria-hidden="true" />
-          PhotoFinder
+          {APP_NAME}
         </div>
+        {needsSetup && <p class="tagline">{APP_TAGLINE}</p>}
         <h1>{needsSetup ? 'Set an admin password' : 'Admin password'}</h1>
         <p class="muted">
           {needsSetup
             ? "You'll use this password to open this dashboard. Guests never see it. At least 8 characters."
-            : 'Type the password you chose when you set up PhotoFinder.'}
+            : `Type the password you chose when you set up ${APP_NAME}.`}
         </p>
         <label class="field">
           <span>Password</span>

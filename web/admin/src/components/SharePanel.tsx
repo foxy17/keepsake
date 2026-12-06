@@ -1,4 +1,4 @@
-import type { EventAdmin, TunnelAction, TunnelStatus } from '@photofinder/shared';
+import { APP_NAME, type EventAdmin, type TunnelAction, type TunnelStatus } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { guestLink, inviteMessage } from '../lib/invite';
@@ -86,7 +86,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
             <h2>Public link</h2>
             <p class="muted">
               {running
-                ? 'Guests can open this link on their phones from anywhere. It stays up while PhotoFinder and the link are running.'
+                ? `Guests can open this link on their phones from anywhere. It stays up while ${APP_NAME} and the link are running.`
                 : 'Start a public link so guests can open the photos on their phones from anywhere. It is free and needs no account.'}
             </p>
           </div>
@@ -180,7 +180,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
                 />
               </label>
               <small class="hint">
-                PhotoFinder can't show the event password (it's stored safely scrambled), so type it here if you want guests to get in
+                {APP_NAME} can't show the event password (it's stored safely scrambled), so type it here if you want guests to get in
                 with one tap.
               </small>
             </div>

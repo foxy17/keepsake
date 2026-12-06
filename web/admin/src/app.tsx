@@ -1,4 +1,4 @@
-import type { ModelsStatus } from '@photofinder/shared';
+import { APP_NAME, type ModelsStatus } from '@photofinder/shared';
 import { useMemo, useState } from 'preact/hooks';
 import { type AdminApi, ApiContext, ModelsContext, errorText, guardApi, useApi, usePoll } from './api';
 import { ModelsBanner } from './components/ModelsBanner';
@@ -19,7 +19,7 @@ export function App({ api }: { api: AdminApi }) {
     return (
       <div class="center-screen">
         <div class="card narrow">
-          <h1>PhotoFinder</h1>
+          <h1>{APP_NAME}</h1>
           <p class="error" role="alert">
             {errorText(state.error)}
           </p>
@@ -74,7 +74,7 @@ function Shell({ version, onLogout }: { version: string; onLogout: () => void })
         <div class="topbar-inner">
           <a class="brand" href="#/events">
             <span class="brand-mark" aria-hidden="true" />
-            PhotoFinder
+            {APP_NAME}
           </a>
           <nav class="nav">
             {NAV.map((n) => (

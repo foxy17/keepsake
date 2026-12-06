@@ -1,4 +1,4 @@
-import type { DetectorModel, GlobalSettingsPatch } from '@photofinder/shared';
+import { APP_NAME, type DetectorModel, type GlobalSettingsPatch } from '@photofinder/shared';
 import { useContext, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 
@@ -36,7 +36,7 @@ export function Settings({ version }: { version: string }) {
       </div>
       {restart && (
         <p class="notice" role="status" data-testid="settings-restart-note">
-          Restart PhotoFinder to apply.
+          Restart {APP_NAME} to apply.
         </p>
       )}
       {error && (
@@ -77,7 +77,7 @@ export function Settings({ version }: { version: string }) {
             <span>Data folder</span>
             <input class="mono" data-testid="settings-data-dir" value={s.data_dir} readOnly />
           </label>
-          <small class="hint">Where PhotoFinder keeps its index, thumbnails and logs. Your original photos are never stored here.</small>
+          <small class="hint">Where {APP_NAME} keeps its index, thumbnails and logs. Your original photos are never stored here.</small>
         </div>
       </section>
 
@@ -123,7 +123,9 @@ export function Settings({ version }: { version: string }) {
         <AdminPassword />
       </section>
 
-      <p class="faint small">PhotoFinder {version}</p>
+      <p class="faint small">
+        {APP_NAME} {version}
+      </p>
     </div>
   );
 }
