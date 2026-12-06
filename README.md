@@ -252,7 +252,8 @@ Cloudflare connector, and a fix for that is pending.
 
 1. Copy this project folder to the server (you need `docker-compose.yml` and the source code
    to build the image).
-2. Create the photo and data folders and let the app's user (ID 1000) write to `data`:
+2. In that folder, create the photo and data folders and let the app's user (ID 1000) write
+   to `data`:
 
    ```sh
    mkdir -p photos data
@@ -260,13 +261,16 @@ Cloudflare connector, and a fix for that is pending.
    ```
 
 3. Put your event photos in `photos/` (one subfolder per event if you have several).
-4. Build and start it:
+4. Build and start it with one command:
 
    ```sh
-   docker compose up -d --build
-   docker compose logs -f        # Ctrl+C stops watching the log, not the app
+   docker compose up -d --build --wait
    ```
 
+   The first build takes several minutes. `--wait` returns once the dashboard answers inside
+   the container (`docker compose ps` shows it as `healthy`). On the first start the face
+   models (about 280 MB) still download in the background; the dashboard shows the progress.
+   `docker compose logs -f` follows the log (Ctrl+C stops watching the log, not the app).
 5. Open the dashboard. It is only reachable from the server itself, so connect from your own
    computer with an SSH tunnel:
 
@@ -286,12 +290,39 @@ What the Docker setup does:
 - Photos are mounted read-only. Keepsake can't change them even by mistake.
 - Both ports are published on `127.0.0.1` only, so nothing is open to the internet. The
   public link connects out from inside the container, so it needs no open ports.
-  Only publish port 8471 to the outside (`"8471:8471"` in `docker-compose.yml`) if a proxy
-  on another machine must reach it, and read the header warning in
+  Only remove the `127.0.0.1:` from the guest port in `docker-compose.yml` if a proxy on
+  another machine must reach it, and read the header warning in
   [Option 2](#option-2-a-reverse-proxy-on-a-server) first: anyone who can reach port 8471
   directly can fake their IP address.
-- `docker compose down` stops it; `docker compose up -d` starts it again. Everything is kept
-  in `data/`.
+- Everything Keepsake creates (database, face models, thumbnails, the downloaded Cloudflare
+  connector) is kept in `data/` on the server. `docker compose down` stops and removes the
+  container; `docker compose up -d --wait` starts it again with the same data. Rebuilding
+  after an update (`docker compose up -d --build --wait`) keeps it too. To back up or move
+  the gallery, stop it and copy `data/`.
+
+**Changing the ports.** In Docker, `docker-compose.yml` decides the ports, not the dashboard:
+inside the container Keepsake always listens on 8470 (dashboard) and 8471 (guests), and the
+**Port** setting under **Settings** has no effect. To use other ports on the server, change
+the host side only, for example with a `.env` file next to `docker-compose.yml`:
+
+```sh
+KEEPSAKE_ADMIN_PORT=9000
+KEEPSAKE_GUEST_PORT=9001
+```
+
+or by editing the left-hand number of each port line (`"127.0.0.1:9000:8470"`). Then run
+`docker compose up -d --wait` and point the SSH tunnel and any reverse proxy at the new
+ports. The two ports don't have to be next to each other.
+
+**Other folders.** `KEEPSAKE_PHOTOS_DIR` and `KEEPSAKE_DATA_DIR` (in the same `.env` file)
+use other host folders instead of `./photos` and `./data`. A different data folder must also
+be owned by user 1000.
+
+**Small servers.** By default Keepsake indexes half as many photos at once as the server has
+CPU cores (at least one), and each of them holds a full decoded photo in memory. On a small
+VPS that is also serving guests, lower **Photos indexed at once (CPU threads)** under
+**Settings** and restart (`docker compose restart`). It is a dashboard setting only; there
+is no environment variable for it.
 
 Without Compose:
 
@@ -301,6 +332,9 @@ docker run -d --name photofinder --restart unless-stopped \
   -p 127.0.0.1:8470:8470 -p 127.0.0.1:8471:8471 \
   -v "$PWD/photos:/photos:ro" -v "$PWD/data:/data" photofinder:dev
 ```
+
+To use other ports here, change the first number of each `-p` (`-p 127.0.0.1:9000:8470`).
+The image has the same health check; `docker ps` shows its status.
 
 ## Index on your PC, serve from the VPS
 
@@ -317,7 +351,9 @@ move everything to the server:
 
    Use a tool that keeps file dates, such as WinSCP or `rsync -a`. If the dates change, a
    later **Rescan folder** would index every photo again.
-3. On the server: `sudo chown -R 1000:1000 data`, then `docker compose up -d --build`.
+3. On the server: `sudo chown -R 1000:1000 data`, then `docker compose up -d --build --wait`.
+   The ports come from `docker-compose.yml`, so a different **Port** saved on your PC does
+   not matter.
 4. Open the dashboard through the SSH tunnel and log in with the **same admin password** as
    on your PC.
 5. Open the event, go to its **Settings** tab, change **Photo folder** to `/photos` (or

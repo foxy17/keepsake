@@ -1,14 +1,35 @@
-# Keep the build context small: only Cargo.toml, Cargo.lock, .cargo/, crates/ and web/ are used.
+# Keep the build context small and free of local secrets. The image is built only from
+# Cargo.toml, Cargo.lock, .cargo/, crates/ and web/ (see docker/Dockerfile).
+
+# Version control, editor and agent state
 .git
+.claude
+.superpowers
+.vscode
+.idea
+
+# Build output and dependencies (rebuilt inside the image)
 **/target
 **/node_modules
-/assets
-/data
-/photos
 /dist
-/docs
-.superpowers
 web/*/dist
 web/e2e/test-results
 web/e2e/playwright-report
+
+# Runtime data and photos (mounted at run time, never baked into the image)
+/assets
+/data
+/photos
+
+# Docs, including local image candidates
+/docs
+docs/images/candidates
+
+# Local environment files (may hold secrets). The tracked web/*/.env.mock files (settings for
+# the `dev:mock` front-end mode, no secrets) stay, so web/ matches the checkout.
+**/.env
+**/.env.*
+!**/.env.mock
+**/*.local
+
 *.log
