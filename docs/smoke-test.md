@@ -1,0 +1,109 @@
+# PhotoFinder smoke test
+
+Run on the owner's Windows PC with a desktop browser. No webcam is needed: always use "Upload a photo instead".
+Report pass/fail per step, with a screenshot for every failure.
+
+## Facts
+- App: C:\Users\arnav\orca\projects\PhotoAI\dist\photofinder-windows-x64\photofinder.exe
+- Data folder for this test: C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data (delete it before starting)
+- Sample photos (293): C:\Users\arnav\orca\projects\PhotoAI\assets\sample-event\photos
+  (293 files counting the subfolders `distractors` (100) and `group` (1); File Explorer shows 192 photos and 2 folders at the top level.
+  Count them with `(Get-ChildItem -Recurse -File "<Sample photos>").Count`.)
+- Selfie 1: C:\Users\arnav\orca\projects\PhotoAI\assets\sample-event\selfies\George_W_Bush.jpg (he is in 24 photos)
+- Selfie 2: C:\Users\arnav\orca\projects\PhotoAI\assets\sample-event\selfies\Serena_Williams.jpg (she is in 24 photos)
+- Admin password to set: smoke-admin-1      Event password: rose-garden
+- Ports: dashboard http://localhost:8470/admin/, guests http://localhost:8471/e/sample-engagement/
+- Reference run (2026-12-06, this PC): models ready about 40 s after the first start, indexing 7 s on DirectML,
+  result "Done · 293 photos · 357 faces", public link up in 6 s and loading 4 s later. Both selfies found 24 of 24, nobody else.
+
+## 0. Start
+0.1 In PowerShell:
+    `Remove-Item -Recurse -Force C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data -ErrorAction SilentlyContinue`
+    then `& "C:\Users\arnav\orca\projects\PhotoAI\dist\photofinder-windows-x64\photofinder.exe" --data-dir "C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data"`.
+    Expect: the console prints `Admin:  http://localhost:8470/admin/` (also `Guests:`, `Data:` and "Press Ctrl+C to stop.")
+    and the default browser opens that page. If no browser opens, open http://localhost:8470/admin/ yourself and note it.
+    Keep this console open: A13 and A15 press Ctrl+C in it.
+
+## A. Owner dashboard (part 1)
+A1  The page says "Set an admin password". Type smoke-admin-1 in both fields ("Password" and "Type it again") and click
+    "Save and continue". Expect: the dashboard with an Events screen (top bar: Events, Live now, Access log, Settings, Log out).
+A2  If a "Downloading face models…" banner shows (with a progress bar and an "n / m MB" figure), wait until it disappears
+    (first run only, about 280 MB; it may read "Loading face models…" for a few seconds at the end). Then open Settings (top bar)
+    and read the hint under "Use the graphics card (DirectML)": "Currently running on: <provider>". Record the provider
+    (`directml` or `cpu`; the reference run's console said "face models loaded on DirectML"), then click Events.
+A3  In the "Create an event" form on the right: Event name `Sample Engagement`, "Photo folder on this computer" = the Sample photos
+    path, "Guest password" `rose-garden`, click "Create event".
+    Expect: an event card "Sample Engagement" reading "Not indexed yet" and `/e/sample-engagement/`.
+A4  Click the card. On the Indexing tab click "Start indexing".
+    Expect: "Looking for photos in the folder…", then "n / 293 photos · n faces · … left" with a progress bar, and it ends at
+    "Done · 293 photos · 357 faces" (the face count may differ slightly on another PC) with no "… couldn't be read" link.
+    Record how long it took (reference run: 7 s).
+A5  Sharing tab, click "Start public link". The first time it may say "Getting ready (first time only: downloading the Cloudflare
+    connector)…" and then "Starting the public link…".
+    Expect: within about 30 s (allow 2 min the first time) a link like https://<words>.trycloudflare.com/e/sample-engagement/,
+    a QR code, and an "Invite guests" box. Click "Copy link": the button briefly reads "Copied!".
+    Write the link down: G1 and A11 use it.
+
+## G. Guest (new private/incognito window, Ctrl+Shift+N; keep the admin window open)
+G1  Open the public link from A5. Expect: a page with the heading "Sample Engagement" (tab title too), "Find every photo you're in.",
+    and the fields "Your name", "Phone or email (optional)", "Event password" with a "View photos" button.
+    (If the tunnel link does not load on this network after 60 s, use http://localhost:8471/e/sample-engagement/ and say so in the report.)
+G2  Name `Smoke Tester`, password `wrong`, click "View photos". Expect: "That password isn't right."
+G3  Password `rose-garden`, click "View photos". Expect: "Take a selfie to find your photos".
+G4  Click "Upload a photo instead". In the Windows file dialog, paste the Selfie 1 path into "File name" and press Enter.
+    Expect: "Finding your photos…" (it can be very brief) and then the "Your photos" tab with a grid.
+G5  Expect: the line under the tabs reads "24 photos" (at least 20 passes), nearly all of the same grey-haired man in a suit
+    (at most 2 of anyone else; the reference run had none).
+G6  Click "Show more": the count stays the same or grows. Click "Show fewer" twice: it stays the same or shrinks (compared with
+    before "Show more"). Click "Show more" once more to get back to the default; the count is the G5 number again.
+    (On this sample all four clicks keep 24.)
+G7  Open "All photos". Expect: many different people; the count reads "293 photos"; scrolling down keeps loading more
+    (60 at a time) until all 293 are shown.
+G8  Open "Your photos" and click any photo. Expect: a full-screen view with "n of 24" at the top; the arrows at the left and right
+    edges (or the Left/Right keys) change the photo; the download icon at the top right saves a .jpg (named like
+    George_W_Bush_0015.jpg) to Downloads; the X at the top left (or Esc) returns to the grid.
+G9  On "Your photos" click "Select" (top right), click 3 photos ("3 selected"), click "Download selected (3)".
+    Expect: the notice "Preparing 3 photos. Your download will start shortly." and sample-engagement-photos.zip in Downloads;
+    opening it shows 3 .jpg files.
+G10 Click "Select" again, then "Select all". Expect: "24 selected", equal to the number of your photos. Click "Cancel" (top right).
+G11 Click "Not you? Retake selfie", then "Upload a photo instead" and choose Selfie 2.
+    Expect: the grid now shows a woman tennis player (often in a pink headband), "24 photos" (at least 18 passes).
+G12 Reload the page (F5). Expect: still on "Your photos" with her 24 photos; no password or selfie prompt.
+
+## A. Owner dashboard (part 2; guest window still open)
+A6  Click "Live now". Expect: a row "Smoke Tester" with event "Sample Engagement", a device such as "Windows · Chrome"
+    (or "Windows · Edge", matching the guest browser), a country code or "—" under Where, "Their photos" under Doing,
+    last seen "just now" or a few seconds ago; and the "Upload speed in use" card shows a bandwidth figure (for example 0.3 KB/s).
+A7  Click "Access log". Expect rows for: "Wrong password (typed name: Smoke Tester)", "Entered the event",
+    two "Searched with a selfie · 24 matches", at least one "Viewed photo #n", one "Downloaded photo #n",
+    and "Downloaded 3 photos as a zip".
+    In the "Guest" dropdown pick "Smoke Tester": only their rows remain (the wrong-password row has no guest, so it drops out).
+    Click "Export CSV": photofinder-log.csv downloads; its first line is `time,event,guest,contact,kind,detail,ip,country,device`.
+    Set the Guest dropdown back to "All guests".
+A8  Events → Sample Engagement → Settings tab: untick 'Show the "All photos" tab' (a "Saved" notice shows). Reload the guest window:
+    the "All photos" tab is gone. Tick it again.
+    Set "Downloads" to "No downloads (view only)". Reload the guest window: no "Select" button, and the full-screen view has no
+    download icon. Set "Downloads" back to "Original photos (full quality)".
+A9  Guests tab: click "Revoke" on the "Smoke Tester" row (it then shows "Revoked"). Reload the guest window.
+    Expect: the name and password page.
+A10 Settings tab, "Password and removal" card: click "Change password", type `lily-pond` in "New guest password", click
+    "Change password" (a "Password changed" notice shows). In the guest window, name `Smoke Tester`: `rose-garden` is refused
+    ("That password isn't right.") and `lily-pond` is accepted (the selfie page shows: a revoked guest comes back as a new guest).
+A11 Open http://localhost:8471/admin/ and <public link origin>/admin/ (for example https://<words>.trycloudflare.com/admin/).
+    Expect for both: a 404 page whose text is `{"error":"not_found","message":"Not found.",...}`.
+A12 Sharing tab: "Stop public link". Expect: the button turns back into "Start public link", and reloading the public link shows a
+    Cloudflare error or "can't reach this page" within about 10 s.
+A13 Press Ctrl+C in the console. Expect: the console returns to the prompt and http://localhost:8470/admin/ no longer loads.
+    Start the app again with the same command (without deleting the data folder). If asked, log in with smoke-admin-1
+    (in the reference run the dashboard session survived the restart, so no login was asked).
+    Expect: the event card reads "293 photos · 357 faces · 2 guests"; its Indexing tab shows "293 photos · 357 faces" and a
+    "Rescan folder" button, with no progress bar (no re-indexing).
+    Sharing tab: "Start public link". Expect: a different link and the notice "Your public link changed since you last shared it.
+    Re-share the new link." Then click "Stop public link".
+A14 Settings tab: "Delete event", and "Delete event" again in the "Delete "Sample Engagement"?" dialog.
+    Expect: back on Events with "No events yet"; the Sample photos folder still contains 293 files (count command in Facts).
+
+## Clean up
+A15 Press Ctrl+C in the console. Expect: `Get-Process photofinder,cloudflared -ErrorAction SilentlyContinue` prints nothing and
+    `Get-NetTCPConnection -LocalPort 8470,8471 -ErrorAction SilentlyContinue` prints nothing.
+    Delete the data folder: `Remove-Item -Recurse -Force C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data`.
