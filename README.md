@@ -1,21 +1,38 @@
-# PhotoFinder
+<p align="center">
+  <img src="docs/images/selfie-sift-banner.png" alt="SelfieSift" width="100%">
+</p>
 
-PhotoFinder lets guests find their own photos from an event by taking a selfie.
+# SelfieSift
 
-You run it on your own computer and point it at a folder of event photos. It finds every face
-in those photos, then gives you a link and a password to share. A guest opens the link on
-their phone, takes a selfie, and sees every photo they appear in. They can also browse all
-the photos and download the ones they want.
+Your guests take a selfie and get back the event photos they appear in.
 
-- Free and self-hosted. Your photos stay on your computer. No cloud AI, no subscription.
-- The face recognition runs on your own machine, on the graphics card if it can.
-- The link works from anywhere in the world, with no router or network setup.
-- The link only works while PhotoFinder is running. Close it and the gallery goes offline.
-- A dashboard on your computer shows who signed in, who is looking right now, and what they
-  searched for and downloaded.
+You point SelfieSift at a folder of wedding or party photos on your PC. It indexes every face,
+then gives you a link and a password. A guest opens the link on their phone, snaps a selfie,
+and sees their photos. They can browse the full album too and download what they like.
 
-Supported photos: JPEG and PNG. HEIC (iPhone) and RAW files are skipped; see
+I built it for my own engagement because Kwikpic and similar apps charge per event. With
+SelfieSift you pay nothing and the photos never leave your computer.
+
+| | |
+|---|---|
+| **Guests** | Password page, selfie search, "show more / fewer", full album, pick photos and download one or a zip |
+| **You** | Dashboard with events, passwords, live viewers, access log (CSV export), revoke a guest, view-only mode |
+| **Faces** | SCRFD detector + ArcFace (glintr100), run locally on your graphics card (DirectML) or CPU |
+| **Sharing** | One click starts a Cloudflare quick tunnel. No router setup, no account, HTTPS link |
+| **Size** | One Rust program with the web app built in. Windows exe or Docker |
+
+Rough numbers from my PC: 10,000 photos at 24 MP index in about 10 minutes on the graphics
+card, or about an hour on the CPU alone. The link stays up only while the program runs; close
+it and the gallery goes offline.
+
+The program and its files still use the working name **PhotoFinder** (`photofinder.exe`,
+`photofinder` Docker image). The rest of this README uses that name.
+
+Supported photos: JPEG and PNG. The indexer skips HEIC (iPhone) and RAW files; see
 [Troubleshooting](#troubleshooting).
+
+**Licence note:** the face models allow non-commercial use only. Fine for your own wedding,
+not for paid photography work. See [Model licence](#model-licence).
 
 ---
 
@@ -23,7 +40,8 @@ Supported photos: JPEG and PNG. HEIC (iPhone) and RAW files are skipped; see
 
 You need Windows 10 or 11 (64-bit) and an internet connection the first time.
 
-1. **Download** `photofinder-windows-x64.zip`.
+1. **Download** `photofinder-windows-x64.zip` from the
+   [Releases](../../releases) page, or [build it yourself](#building-from-source).
 2. **Unzip it** into a folder of its own that OneDrive does not sync, such as
    `C:\PhotoFinder`. (Right-click the zip, choose **Extract All**.) PhotoFinder saves its
    data (database, thumbnails, previews: several GB for a big event) in a `data` folder next
@@ -338,6 +356,8 @@ sanity check for developers.
 ---
 
 ## Model licence
+
+The SelfieSift code is MIT licensed (see [LICENSE](LICENSE)). The face models are not.
 
 PhotoFinder uses the InsightFace **SCRFD** face detector and **ArcFace (glintr100)** face
 recogniser from the `antelopev2` model pack. The app downloads them on first run.
