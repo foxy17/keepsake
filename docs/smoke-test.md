@@ -1,4 +1,4 @@
-# PhotoFinder smoke test
+# Keepsake smoke test
 
 Run on the owner's Windows PC with a desktop browser. No webcam is needed: always use "Upload a photo instead".
 Report pass/fail per step, with a screenshot for every failure.
@@ -45,8 +45,9 @@ A5  Sharing tab, click "Start public link". The first time it may say "Getting r
     Write the link down: G1 and A11 use it.
 
 ## G. Guest (new private/incognito window, Ctrl+Shift+N; keep the admin window open)
-G1  Open the public link from A5. Expect: a page with the heading "Sample Engagement" (tab title too), "Find every photo you're in.",
-    and the fields "Your name", "Phone or email (optional)", "Event password" with a "View photos" button.
+G1  Open the public link from A5. Expect: a page with the heading "Sample Engagement" (tab title too),
+    "See the photos from the celebration. Yours are picked out for you.", and the fields "Your name",
+    "Phone or email (optional)", "Event password" with a "View photos" button.
     (If the tunnel link does not load on this network after 60 s, use http://localhost:8471/e/sample-engagement/ and say so in the report.)
 G2  Name `Smoke Tester`, password `wrong`, click "View photos". Expect: "That password isn't right."
 G3  Password `rose-garden`, click "View photos". Expect: "Take a selfie to find your photos".
@@ -84,6 +85,30 @@ A8  Events → Sample Engagement → Settings tab: untick 'Show the "All photos"
     the "All photos" tab is gone. Tick it again.
     Set "Downloads" to "No downloads (view only)". Reload the guest window: no "Select" button, and the full-screen view has no
     download icon. Set "Downloads" back to "Original photos (full quality)".
+
+## X. Choosing what guests see (guest window open on "All photos")
+X1  Guest window: right-click the first photo in "All photos" and choose "Open image in new tab". Keep that tab (its address ends
+    in /api/photos/<n>/thumb). Dashboard: Events → Sample Engagement → Photos tab. Expect: a grid of thumbnails, "293 photos",
+    a filter ("All photos"), a folder list with `distractors (100, 0 not shared)` and `group (1, 0 not shared)`.
+X2  Click the share toggle in the corner of the first thumbnail. Expect: it dims with a "Not shared" badge, the line reads
+    "293 photos · 1 not shared", and "1 photo is no longer shared." Do NOT reload the guest window: within 20 s the first
+    photo disappears from "All photos" and the count reads "292 photos".
+X3  Reload the image tab from X1 with Ctrl+F5. Expect: `{"error":"not_found","message":"Not found.",...}`. Change the number in
+    its address to 99999999: exactly the same text. (A plain F5 may show the copy the browser saved earlier; that is expected.)
+X4  Dashboard: click the 2nd thumbnail, then Shift+click the 5th. Expect: "4 selected". Click "Don't share selected (4)".
+    Expect: "293 photos · 5 not shared". Set the filter to "Not shared": exactly 5 thumbnails. Click "Select all on this page",
+    then "Share selected again (5)". Expect: "Every photo is shared with guests." and "293 photos". Set the filter back to "All photos".
+X5  Choose `distractors` in the folder list, click "Don't share this folder". Expect: "100 photos are no longer shared."
+    Reload the guest window: "All photos" reads "193 photos". Guest: "Select" → "Select all" → "Download selected": the zip
+    holds 193 files and none from `distractors/`.
+X6  Guest: "Your photos" still reads 24 photos (Selfie 2's photos are not in `distractors`). Dashboard: set the folder list to
+    "Every folder", page forward to a file named Serena_Williams_… (hover a thumbnail to read its name), toggle it to not shared.
+    Reload the guest: "Your photos" reads 23. Toggle it back: 24 after a reload.
+X7  Settings tab → Cover photo: the picker shows no photo from `distractors`. Pick any photo ("Cover set"). Photos tab: toggle
+    that same photo to not shared. Expect: the status line ends "The cover photo was one of them, so this event has no cover now."
+    Open the guest link in a second private window: no cover image above the event name. Toggle the photo back to shared.
+X8  Leave `distractors` not shared for A13.
+
 A9  Guests tab: click "Revoke" on the "Smoke Tester" row (it then shows "Revoked"). Reload the guest window.
     Expect: the name and password page.
 A10 Settings tab, "Password and removal" card: click "Change password", type `lily-pond` in "New guest password", click
@@ -98,6 +123,10 @@ A13 Press Ctrl+C in the console. Expect: the console returns to the prompt and h
     (in the reference run the dashboard session survived the restart, so no login was asked).
     Expect: the event card reads "293 photos · 357 faces · 2 guests"; its Indexing tab shows "293 photos · 357 faces" and a
     "Rescan folder" button, with no progress bar (no re-indexing).
+    Expect also: the Photos tab still reads "293 photos · 100 not shared". Click "Rescan folder" on the Indexing tab and wait
+    for it to finish: still "100 not shared", and the guest's "All photos" still reads "193 photos" (after A10 the guest
+    window is on the selfie page: upload Selfie 2 first). Then choose `distractors` and click "Share this folder again"
+    ("293 photos").
     Sharing tab: "Start public link". Expect: a different link and the notice "Your public link changed since you last shared it.
     Re-share the new link." Then click "Stop public link".
 A14 Settings tab: "Delete event", and "Delete event" again in the "Delete "Sample Engagement"?" dialog.

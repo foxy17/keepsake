@@ -316,6 +316,83 @@ test('admin: downloads set to none hides guest download controls', async () => {
   await expect(guest.getByTestId('select-toggle')).toBeVisible();
 });
 
+test('admin: a photo marked not shared leaves the guest gallery and comes back', async () => {
+  test.setTimeout(120_000);
+  // The page's first heartbeat sets the revision it compares later ones against.
+  const firstBeat = guest.waitForResponse((r) => r.url().endsWith('/api/heartbeat'));
+  await guest.reload();
+  await reloadsGrid(guest, { scope: 'all' }, () => guest.getByTestId('tab-all').click());
+  expect((await firstBeat).headers()['x-exclusion-rev']).toMatch(/^\d+$/);
+  const first = Number(await tiles(guest).first().getAttribute('data-photo-id'));
+  const second = Number(await tiles(guest).nth(1).getAttribute('data-photo-id'));
+
+  // Before: every route serves the photo.
+  const api = `/e/${SLUG}/api`;
+  for (const route of ['thumb', 'preview', 'download']) {
+    expect((await guest.request.get(`${api}/photos/${first}/${route}`)).status(), route).toBe(200);
+  }
+
+  await admin.goto(eventUrl(eventId!));
+  await admin.getByTestId('tab-photos').click();
+  const photos = admin.getByTestId('admin-photo');
+  // Both lists are ordered by path, so the first photo is the same one.
+  await expect(photos.first()).toHaveAttribute('data-photo-id', String(first));
+  await photos.first().getByTestId('photo-toggle').click();
+  await expect(photos.first()).toHaveAttribute('data-excluded', 'true');
+  await expect(admin.getByTestId('photos-summary')).toHaveText(`${PHOTO_TOTAL} photos · 1 not shared`);
+
+  // No reload: the open guest page learns of it on its next heartbeat (15 s).
+  await expect(guest.locator(`[data-testid="photo-tile"][data-photo-id="${first}"]`)).toHaveCount(0, { timeout: 25_000 });
+  await expect(guest.getByTestId('photo-count')).toHaveText(`${PHOTO_TOTAL - 1} photos`);
+  await expect(tiles(guest).first()).toHaveAttribute('data-photo-id', String(second));
+
+  // By id, the server answers exactly as for a photo that never existed.
+  for (const route of ['thumb', 'preview', 'download']) {
+    const gone = await guest.request.get(`${api}/photos/${first}/${route}`);
+    const never = await guest.request.get(`${api}/photos/99999999/${route}`);
+    expect(gone.status(), route).toBe(404);
+    expect(await gone.text(), route).toBe(await never.text());
+  }
+  const zip = await guest.request.post(`${api}/zip`, { form: { ids: `${first},${second}` } });
+  expect(centralRecords(await zip.body())).toBe(1);
+
+  await guest.reload();
+  await reloadsGrid(guest, { scope: 'all' }, () => guest.getByTestId('tab-all').click());
+  await expect(guest.getByTestId('photo-count')).toHaveText(`${PHOTO_TOTAL - 1} photos`);
+
+  // Bulk: tiles 2..4 by shift-click range, then the "Not shared" filter and share all again.
+  await photos.nth(1).click();
+  await photos.nth(3).click({ modifiers: ['Shift'] });
+  await admin.getByTestId('photos-exclude-selected').click();
+  await expect(admin.getByTestId('photos-summary')).toHaveText(`${PHOTO_TOTAL} photos · 4 not shared`);
+  await admin.getByTestId('photos-filter').selectOption('excluded');
+  await expect(photos).toHaveCount(4);
+  await admin.getByTestId('photos-select-page').click();
+  await admin.getByTestId('photos-include-selected').click();
+  await expect(admin.getByTestId('photos-summary')).toHaveText(`${PHOTO_TOTAL} photos`);
+  await guest.reload();
+  await reloadsGrid(guest, { scope: 'all' }, () => guest.getByTestId('tab-all').click());
+  await expect(guest.getByTestId('photo-count')).toHaveText(`${PHOTO_TOTAL} photos`);
+  expect((await guest.request.get(`${api}/photos/${first}/thumb`)).status()).toBe(200);
+});
+
+test('admin: a photo marked not shared leaves the guest\'s own photos', async () => {
+  await reloadsGrid(guest, { scope: 'mine', adjust: 0 }, () => guest.getByTestId('tab-mine').click());
+  const before = await photoCount(guest);
+  const mine = Number(await tiles(guest).first().getAttribute('data-photo-id'));
+  const set = (excluded: boolean) =>
+    admin.request.post(`/admin/api/events/${eventId}/photos/exclusion`, { data: { excluded, photo_ids: [mine], folder: null } });
+  expect((await set(true)).ok()).toBe(true);
+  await guest.reload();
+  await gridSettled(guest);
+  expect(await photoCount(guest)).toBe(before - 1);
+  await expect(guest.locator(`[data-photo-id="${mine}"]`)).toHaveCount(0);
+  expect((await set(false)).ok()).toBe(true);
+  await guest.reload();
+  await gridSettled(guest);
+  expect(await photoCount(guest)).toBe(before);
+});
+
 test('admin: revoke sends the guest back to the password page', async () => {
   await guest.reload();
   await expect(guest.getByTestId('tab-mine')).toBeVisible();
