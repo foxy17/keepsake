@@ -15,6 +15,9 @@ Report pass/fail per step, with a screenshot for every failure.
 - Ports: dashboard http://localhost:8470/admin/, guests http://localhost:8471/e/sample-engagement/
 - Reference run (2026-12-06, this PC): models ready about 40 s after the first start, indexing 7 s on DirectML,
   result "Done · 293 photos · 357 faces", public link up in 6 s and loading 4 s later. Both selfies found 24 of 24, nobody else.
+- iPhone photos for section H: C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-heic (not in the repo; make it yourself,
+  see H0). A second folder C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-heic-timing holds the H11 photos.
+- HEIC timing (H11, fill in): JPEG ___ photos/s, HEIC ___ photos/s, measured on ____ (date), provider ____.
 
 ## 0. Start
 0.1 In PowerShell:
@@ -132,6 +135,41 @@ A13 Press Ctrl+C in the console. Expect: the console returns to the prompt and h
     Re-share the new link." Then click "Stop public link".
 A14 Settings tab: "Delete event", and "Delete event" again in the "Delete "Sample Engagement"?" dialog.
     Expect: back on Events with "No events yet"; the Sample photos folder still contains 293 files (count command in Facts).
+
+## H. iPhone photos (HEIC; the app is still running after A14)
+H0  Copy two real iPhone photos (`.HEIC`) from a phone into the smoke-heic folder (Facts): one taken upright (portrait),
+    one landscape. Make a copy of the landscape one in the same folder and rename the copy's extension to `.jpg`, so
+    `IMG_0001.HEIC` gets a twin `IMG_0001.jpg` that is really HEIC. Record the folder before indexing:
+    `Get-ChildItem -Recurse -File "<smoke-heic>" | Select-Object Name,Length,LastWriteTime | Format-Table | Out-File $env:TEMP\heic-before.txt`
+H1  Events: create an event `HEIC Test`, photo folder = the smoke-heic folder, guest password `rose-garden`. Indexing tab:
+    "Start indexing". Expect: "Done · 3 photos · n faces" with no "… couldn't be read" link. Photos tab: all three thumbnails
+    are upright (the portrait one is taller than wide).
+H2  Sharing tab: "Start public link" (or use http://localhost:8471/e/heic-test/). In a private window enter with `rose-garden`,
+    upload Selfie 1 (it matches nobody here), then open "All photos" and click each photo. Expect: every preview is upright and
+    the colours match the photo on the phone (not washed out).
+H3  Click the download icon on the portrait photo. Expect: a file named `IMG_xxxx.jpg` (the HEIC's name with `.jpg`) in
+    Downloads. It opens in Windows Photos, upright. Right-click > Properties > Details: "Date taken" is when the photo was taken.
+H4  "Select" > "Select all" > "Download selected (3)". Expect: the zip holds 3 entries, every name ends in `.jpg`
+    (the twins appear as `IMG_0001.jpg` and `IMG_0001-<n>.jpg`), there is no `MISSING.txt`, and each one opens upright.
+H5  Run the H0 command again with `heic-after.txt`, then
+    `Compare-Object (Get-Content $env:TEMP\heic-before.txt) (Get-Content $env:TEMP\heic-after.txt)`.
+    Expect: no output (same files, sizes and dates; Keepsake wrote nothing into the photo folder).
+H6  Find the event's number: `Get-ChildItem C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data\cache` (the newest folder).
+    Expect: `cache\<n>\full\` holds three `.jpg` files. Indexing tab: "Rescan folder". Expect: it finishes at once with
+    "3 photos" and no progress bar counting through the photos (nothing is indexed again), and `full\` still holds the same three
+    files (same names and dates).
+H7  Delete the `full` folder, then "Rescan folder". Expect: the three photos are indexed again and `full\` holds three new
+    `.jpg` files (new names: the photo numbers change). The guest still downloads JPEGs after a reload.
+H8  Delete the portrait `.HEIC` from the smoke-heic folder, then "Rescan folder". Expect: "2 photos", and `full\` holds two files.
+H9  Photos tab: click the eye on `IMG_0001.HEIC` ("Not shared"). Replace that file in the smoke-heic folder with another
+    iPhone photo under the same name. "Rescan folder". Expect: the Photos tab still shows `IMG_0001.HEIC` as "Not shared"
+    and the guest's "All photos" leaves it out after a reload. Then Settings tab: "Delete event".
+H10 Copy `C:\Users\arnav\orca\projects\PhotoAI\dist\photofinder-windows-x64.zip` to a PC without Visual Studio (or the vcpkg
+    folder), unzip it and run `.\photofinder.exe formats` in that folder.
+    Expect: `JPEG, PNG: yes` and `HEIC: yes (libheif 1.23.5, decoder libde265)`, exit code 0 (`$LASTEXITCODE`).
+H11 Timing. Put 20 iPhone HEICs in `smoke-heic-timing\heic` and the same 20 photos saved as JPEG (similar pixel count and file
+    size) in `smoke-heic-timing\jpeg`. Create one event per folder and time "Start indexing" to "Done" for each.
+    Write both rates (photos per second) into the Facts block. Delete both events.
 
 ## Clean up
 A15 Press Ctrl+C in the console. Expect: `Get-Process photofinder,cloudflared -ErrorAction SilentlyContinue` prints nothing and
