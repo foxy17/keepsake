@@ -18,6 +18,10 @@ pub const DET_THRESHOLD: f32 = 0.5;
 pub const NMS_IOU: f32 = 0.4;
 pub const MAX_DECODE_PIXELS: u64 = 200_000_000;
 pub const MAX_SELFIE_PIXELS: u64 = 50_000_000;
+/// JPEG quality of the full-size copy made for each HEIC photo.
+pub const FULL_JPEG_QUALITY: u8 = 92;
+/// libheif decoding threads per HEIC; index workers already run in parallel.
+pub const HEIC_DECODE_THREADS: u32 = 2;
 /// Chosen in Task 19 (docs/eval-baseline.md) from small tests only: 3000 LFW different-person
 /// pairs (none at 0.26 or above, which bounds the false-accept rate at roughly 0.1%, not zero)
 /// and a 357-face sample event (no wrong photos from 0.24 up). A real event searches each

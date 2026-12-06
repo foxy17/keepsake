@@ -8,17 +8,18 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-# Workspace crates
+# Workspace crates. The ones with a `heic` feature are declared without default features, so
+# `--no-default-features` on the binary really drops libheif; each crate forwards `heic` itself.
 pf-core = { path = "crates/pf-core" }
 pf-store = { path = "crates/pf-store" }
-pf-imaging = { path = "crates/pf-imaging" }
+pf-imaging = { path = "crates/pf-imaging", default-features = false }
 pf-inference = { path = "crates/pf-inference" }
 pf-search = { path = "crates/pf-search" }
 pf-tunnel = { path = "crates/pf-tunnel" }
 pf-services = { path = "crates/pf-services" }
-pf-indexer = { path = "crates/pf-indexer" }
-pf-eval = { path = "crates/pf-eval" }
-pf-server = { path = "crates/pf-server" }
+pf-indexer = { path = "crates/pf-indexer", default-features = false }
+pf-eval = { path = "crates/pf-eval", default-features = false }
+pf-server = { path = "crates/pf-server", default-features = false }
 
 # Third-party crates (each declared once; features are added per crate)
 anyhow = "1.0.105"
@@ -36,6 +37,8 @@ http-body-util = "0.1.5"
 httpmock = "0.9.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 kamadak-exif = "0.6.2"
+# HEIC decoding (feature `heic`). v1_17 = the oldest libheif we build against (Ubuntu noble).
+libheif-rs = { version = "3.0.0", default-features = false, features = ["v1_17"] }
 mime_guess = "2.0.5"
 ndarray = "0.17.2"
 ort = { version = "=2.0.0-rc.15" }

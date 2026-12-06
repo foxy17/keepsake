@@ -4,11 +4,17 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+default = ["heic"]
+# HEIC/HEIF decoding through libheif (LGPL, linked dynamically). Without it a HEIC file is an index error.
+heic = ["dep:libheif-rs"]
+
 [dependencies]
 pf-core.workspace = true
 image.workspace = true
 fast_image_resize.workspace = true
 kamadak-exif.workspace = true
+libheif-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

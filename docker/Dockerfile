@@ -44,6 +44,10 @@ RUN npm run build
 # rustfmt/clippy, which would make rustup download a second toolchain on top of the one the
 # image already has (the current stable, which meets the ort MSRV and edition 2024).
 FROM rust:1-trixie AS build
+# libheif for the default `heic` feature, found through pkg-config.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libheif-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 # Set by BuildKit, e.g. linux/amd64. The cache mounts below are kept per platform: build
 # artefacts and the ONNX Runtime download are platform-specific, and Cargo's registry lock
 # lives outside the mounted folders, so two platforms must not write to one shared cache.
@@ -70,7 +74,7 @@ RUN --mount=type=cache,id=keepsake-cargo-registry-$TARGETPLATFORM,target=/usr/lo
 # ca-certificates: HTTPS for the first-run model download and the cloudflared download.
 FROM debian:trixie-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates libheif1 libheif-plugin-libde265 \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 1000 photofinder \
     && useradd --uid 1000 --gid 1000 --home-dir /data --no-create-home \

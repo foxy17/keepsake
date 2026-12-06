@@ -29,6 +29,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # libheif for the default `heic` feature. --no-install-recommends keeps the x265 (GPL)
+      # encoder plugin out; libde265 is the HEVC decoder plugin.
+      - name: Install libheif
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-libde265 pkg-config
+
       # ort (ONNX Runtime) downloads its prebuilt static library from cdn.pyke.io in its build
       # script and links it from this directory, which lives outside target/. Keep it in a
       # known place and cache it together with target/ so a restored build never points at a
@@ -113,6 +118,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      # libheif and libde265 DLLs from a pinned vcpkg (never with x265/x264). The cache holds
+      # the vcpkg clone and its installed tree; it is rebuilt when the setup script changes.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg
+            !${{ runner.temp }}/vcpkg/buildtrees
+            !${{ runner.temp }}/vcpkg/downloads
+            !${{ runner.temp }}/vcpkg/packages
+          key: vcpkg-libheif-${{ runner.os }}-${{ hashFiles('scripts/setup-libheif.ps1') }}
+
+      - name: Install libheif (vcpkg)
+        shell: pwsh
+        run: ./scripts/setup-libheif.ps1 -Root "$env:RUNNER_TEMP\vcpkg"
 
       - uses: Swatinem/rust-cache@v2
         with:

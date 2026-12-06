@@ -93,6 +93,14 @@ pub fn cache_paths(cache_dir: &Path, event: EventId, photo: PhotoId) -> (PathBuf
     )
 }
 
+/// `<cache>/<event>/full/<photo>.jpg`: the JPEG copy of a converted (HEIC) photo.
+pub fn full_copy_path(cache_dir: &Path, event: EventId, photo: PhotoId) -> PathBuf {
+    cache_dir
+        .join(event.to_string())
+        .join("full")
+        .join(format!("{photo}.jpg"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +146,15 @@ mod tests {
         let (thumb, preview) = cache_paths(cache, 7, 42);
         assert_eq!(thumb, cache.join("7").join("thumb").join("42.jpg"));
         assert_eq!(preview, cache.join("7").join("preview").join("42.jpg"));
+    }
+
+    #[test]
+    fn full_copy_path_layout() {
+        let cache = Path::new("cache");
+        assert_eq!(
+            full_copy_path(cache, 7, 42),
+            cache.join("7").join("full").join("42.jpg")
+        );
     }
 
     #[test]

@@ -3,3 +3,6 @@ xtask = "run -p xtask --"
 
 [env]
 TS_RS_EXPORT_DIR = { value = "web/shared/src/generated", relative = true }
+# libheif-sys (Windows only) links libheif and libde265 as DLLs from VCPKG_ROOT/installed/x64-windows
+# (scripts/setup-libheif.ps1). Other platforms use pkg-config and ignore this.
+VCPKGRS_DYNAMIC = "1"

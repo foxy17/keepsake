@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+default = ["heic"]
+heic = ["pf-imaging/heic"]
+
 [dependencies]
 pf-core.workspace = true
 pf-imaging.workspace = true
