@@ -18,7 +18,8 @@ export interface GuestApi {
   selfieStatus(ticket: string): Promise<SelfieStatus>;
   photos(q: { scope: Scope; offset: number; limit: number; adjust: number }): Promise<PhotoPage>;
   photoIds(scope: Scope, adjust: number): Promise<PhotoIds>;
-  heartbeat(page: GuestPage): Promise<void>;
+  /** Resolves to the event's exclusion revision (`X-Exclusion-Rev`), or null when the server sent none. */
+  heartbeat(page: GuestPage): Promise<number | null>;
   thumbUrl(id: number): string;
   previewUrl(id: number): string;
   downloadUrl(id: number): string;
@@ -130,7 +131,10 @@ export function httpGuestApi(slug: string): GuestApi {
       get(`${base}/photos?${new URLSearchParams({ scope, offset: `${offset}`, limit: `${limit}`, adjust: `${adjust}` })}`),
     photoIds: (scope, adjust) => get(`${base}/photo-ids?${new URLSearchParams({ scope, adjust: `${adjust}` })}`),
     heartbeat: async (page) => {
-      await call(`${base}/heartbeat`, post({ page }));
+      const res = await call(`${base}/heartbeat`, post({ page }));
+      const rev = res.headers.get('X-Exclusion-Rev');
+      const n = rev === null || rev.trim() === '' ? NaN : Number(rev);
+      return Number.isFinite(n) ? n : null;
     },
     thumbUrl: (id) => `${base}/photos/${id}/thumb`,
     previewUrl: (id) => `${base}/photos/${id}/preview`,

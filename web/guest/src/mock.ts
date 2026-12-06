@@ -146,7 +146,9 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
       await delay(200);
       return { ids: scope === 'mine' ? mineIds(adjust) : allIds() };
     },
-    async heartbeat() {},
+    async heartbeat() {
+      return null;
+    },
     thumbUrl: (id) => photoSvg(id, 0.26),
     previewUrl: (id) => photoSvg(id, 1),
     downloadUrl: (id) => photoSvg(id, 1),

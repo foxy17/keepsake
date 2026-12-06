@@ -18,6 +18,8 @@ interface Props {
   onSessionError: SessionErrorHandler;
   onRetake(): void;
   onPage(page: GuestPage): void;
+  /** The event's exclusion revision from the heartbeat; a change means the owner changed which photos are shared. */
+  photosRev: number | null;
 }
 
 interface ListState {
@@ -65,7 +67,7 @@ function postZip(action: string, ids: number[]) {
   form.remove();
 }
 
-export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props) {
+export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRev }: Props) {
   const [tab, setTab] = useState<Scope>('mine');
   const [adjust, setAdjust] = useState(() => readAdjust(event.slug));
   const [list, setList] = useState<ListState>(EMPTY_LIST);
@@ -82,9 +84,16 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
   const [toast, setToast] = useState<string | null>(null);
   const request = useRef(0);
   const busy = useRef(false);
+  // The first revision seen is the baseline; a later, different one marks the list stale.
+  const seenRev = useRef<number | null>(null);
+  const [stale, setStale] = useState(false);
 
   const canDownload = event.download_mode !== 'none';
   const scope: Scope = allOff ? 'mine' : tab;
+
+  // Read after an await, so the answer is applied to what is on screen by then.
+  const latest = useRef({ list, viewer, scope, adjust });
+  latest.current = { list, viewer, scope, adjust };
 
   /** Errors the gallery recovers from by itself. Returns true when handled. */
   function recover(e: unknown): boolean {
@@ -104,8 +113,9 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
   const recoverRef = useRef(recover);
   recoverRef.current = recover;
 
+  /** Loads a page. `followViewer` (offset 0 only) keeps an open viewer on its photo, or closes it if the photo is gone. */
   const fetchPage = useCallback(
-    async (offset: number) => {
+    async (offset: number, followViewer = false) => {
       const id = offset === 0 ? ++request.current : request.current;
       busy.current = true;
       setLoading(true);
@@ -114,6 +124,14 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
       try {
         const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust });
         if (id !== request.current) return;
+        if (followViewer) {
+          const { list: shown, viewer: open } = latest.current;
+          const openId = open !== null ? shown.items[open]?.id : undefined;
+          if (openId !== undefined) {
+            const at = page.items.findIndex((p) => p.id === openId);
+            setViewer(at >= 0 ? at : null);
+          }
+        }
         setList((prev) => ({
           items: offset === 0 ? page.items : [...prev.items, ...page.items],
           total: page.total,
@@ -141,6 +159,56 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage }: Props)
   useEffect(() => {
     onPage(viewer !== null ? 'viewer' : scope);
   }, [viewer, scope, onPage]);
+
+  useEffect(() => {
+    if (photosRev === null || photosRev === seenRev.current) return;
+    const first = seenRev.current === null;
+    seenRev.current = photosRev;
+    if (!first) setStale(true);
+  }, [photosRev]);
+
+  /**
+   * The owner stopped (or started) sharing some photos: drop the withdrawn ones from what is
+   * loaded without a reload, or start the list over when photos were added before its end.
+   */
+  const syncShared = useCallback(async () => {
+    const token = request.current;
+    let ids: number[];
+    try {
+      ids = (await api.photoIds(scope, adjust)).ids;
+    } catch (e) {
+      recoverRef.current(e);
+      return;
+    }
+    const now = latest.current;
+    if (token !== request.current || now.scope !== scope || now.adjust !== adjust) return;
+    const shared = new Set(ids);
+    const kept = now.list.items.filter((p) => shared.has(p.id));
+    const openId = now.viewer !== null ? now.list.items[now.viewer]?.id : undefined;
+    setSelection((s) => s.keepOnly(ids));
+    if (kept.every((p, i) => p.id === ids[i])) {
+      // A next page still on its way (or its Try again) counted offsets in the old list: drop it.
+      request.current += 1;
+      busy.current = false;
+      setLoading(false);
+      setError(null);
+      setList({ items: kept, total: ids.length, next: kept.length < ids.length ? kept.length : null, loaded: true });
+      if (openId !== undefined) {
+        const at = kept.findIndex((p) => p.id === openId);
+        setViewer(at >= 0 ? at : null);
+      }
+    } else {
+      if (openId !== undefined && !shared.has(openId)) setViewer(null);
+      void fetchPage(0, true);
+    }
+  }, [api, scope, adjust, fetchPage]);
+
+  // Sync once the list is loaded and no restart is under way (a restart brings fresh data anyway).
+  useEffect(() => {
+    if (!stale || !list.loaded || refreshing) return;
+    setStale(false);
+    void syncShared();
+  }, [stale, list.loaded, refreshing, syncShared]);
 
   useEffect(() => {
     if (!toast) return;

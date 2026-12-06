@@ -107,7 +107,7 @@ export function Landing({ api, event, initialName, notice, onEntered }: Props) {
           <span />
         </div>
         <h1 class="event-name">{event.name}</h1>
-        <p class="tagline">Find every photo you're in.</p>
+        <p class="tagline">See the photos from the celebration. Yours are picked out for you.</p>
 
         {blocked ? (
           <p class="alert" role="alert">

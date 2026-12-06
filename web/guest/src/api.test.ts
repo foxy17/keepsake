@@ -121,3 +121,21 @@ describe('httpGuestApi retries', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('httpGuestApi heartbeat', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('heartbeat returns X-Exclusion-Rev as a number', async () => {
+    const reply = (headers: Record<string, string>) => vi.fn(async () => new Response(null, { status: 204, headers }));
+    vi.stubGlobal('fetch', reply({ 'X-Exclusion-Rev': '7' }));
+    await expect(httpGuestApi('e').heartbeat('mine')).resolves.toBe(7);
+
+    vi.stubGlobal('fetch', reply({}));
+    await expect(httpGuestApi('e').heartbeat('mine')).resolves.toBeNull();
+
+    vi.stubGlobal('fetch', reply({ 'X-Exclusion-Rev': 'soon' }));
+    await expect(httpGuestApi('e').heartbeat('mine')).resolves.toBeNull();
+  });
+});

@@ -18,4 +18,7 @@ describe('Selection', () => {
     expect(a.count).toBe(0);
     expect(b.count).toBe(1);
   });
+  it('keepOnly drops ids that are gone', () => {
+    expect(new Selection().selectAll([1, 2, 3]).keepOnly([3, 1, 9]).ids).toEqual([1, 3]);
+  });
 });

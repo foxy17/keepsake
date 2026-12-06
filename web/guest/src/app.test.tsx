@@ -1,6 +1,6 @@
 import type { EventPublic, PhotoPage, SelfieStatus } from '@photofinder/shared';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
-import { App } from './app';
+import { App, HEARTBEAT_MS } from './app';
 import { ApiError, type GuestApi } from './api';
 import { mockGuestApi } from './mock';
 
@@ -165,6 +165,14 @@ describe('landing', () => {
     });
     render(<App api={mockGuestApi({ event })} />);
     expect(await screen.findByText("This link doesn't match an event.")).toBeTruthy();
+  });
+
+  it('leads with the celebration, not the selfie', async () => {
+    render(<App api={mockGuestApi(withEvent())} />);
+    await screen.findByRole('heading', { name: 'Asha & Rohan' });
+    expect(document.querySelector('.tagline')?.textContent).toBe(
+      'See the photos from the celebration. Yours are picked out for you.',
+    );
   });
 
   it('shows the closed message for a closed event', async () => {
@@ -650,5 +658,82 @@ describe('busy tunnel (429 from Cloudflare)', () => {
     expect((await screen.findByTestId('enter-error')).textContent).toBe(
       'Lots of guests are here right now. Please try again in a moment.',
     );
+  });
+});
+
+describe('photos withdrawn by the owner', () => {
+  /** A signed-in guest whose "Your photos" holds ids 1-5; the owner changes what is shared after the first beat. */
+  function setup(opts: { ids?: number[]; revs?: 'change' | 'same' } = {}) {
+    const photos = vi.fn(async () => page([1, 2, 3, 4, 5], 5, null));
+    const photoIds = vi.fn(async () => ({ ids: opts.ids ?? [1, 2, 4, 5] }));
+    let beats = 0;
+    const heartbeat = vi.fn(async () => {
+      beats += 1;
+      return opts.revs === 'same' || beats === 1 ? 1 : 2;
+    });
+    useFakeClock();
+    const view = render(<App api={mockGuestApi({ ...withEvent(signedIn), photos, photoIds, heartbeat })} />);
+    return { photos, photoIds, heartbeat, view };
+  }
+
+  async function ownerChangesSharing() {
+    await advance(HEARTBEAT_MS);
+    await advance(0);
+  }
+
+  const tile = (id: number) => document.querySelector(`[data-photo-id="${id}"]`) as HTMLElement | null;
+  const viewerCount = () => document.querySelector('.viewer-count')?.textContent?.replace(/\s+/g, ' ').trim();
+
+  it('removes a photo the owner stopped sharing, without a reload', async () => {
+    const { photos, photoIds } = setup();
+    await advance(0);
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(5);
+
+    await ownerChangesSharing();
+    expect(photoIds).toHaveBeenCalledWith('mine', 0);
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(4);
+    expect(tile(3)).toBeNull();
+    expect(screen.getByTestId('photo-count').textContent).toBe('4 photos');
+    expect(photos).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows or closes the viewer', async () => {
+    const first = setup();
+    await advance(0);
+    fireEvent.click(tile(4)!);
+    await advance(0);
+    expect(viewerCount()).toBe('4 of 5');
+    await ownerChangesSharing();
+    expect(screen.getByTestId('viewer')).toBeTruthy();
+    expect(viewerCount()).toBe('3 of 4');
+    first.view.unmount();
+    vi.useRealTimers();
+
+    setup();
+    await advance(0);
+    fireEvent.click(tile(3)!);
+    await advance(0);
+    expect(screen.getByTestId('viewer')).toBeTruthy();
+    await ownerChangesSharing();
+    expect(screen.queryByTestId('viewer')).toBeNull();
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(4);
+  });
+
+  it('starts over when photos come back', async () => {
+    const { photos } = setup({ ids: [1, 9, 2, 3, 4, 5] });
+    await advance(0);
+    expect(photos).toHaveBeenCalledTimes(1);
+    await ownerChangesSharing();
+    expect(photos).toHaveBeenCalledTimes(2);
+    expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine', offset: 0 }));
+  });
+
+  it('ignores the first revision it sees', async () => {
+    const { photoIds, heartbeat } = setup({ revs: 'same' });
+    await advance(0);
+    await ownerChangesSharing();
+    await ownerChangesSharing();
+    expect(heartbeat.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(photoIds).not.toHaveBeenCalled();
   });
 });

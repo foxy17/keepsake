@@ -29,6 +29,12 @@ export class Selection {
     return new Selection(ids);
   }
 
+  /** Keeps only the selected ids that are still in `ids` (e.g. after the owner stopped sharing some). */
+  keepOnly(ids: Iterable<number>): Selection {
+    const still = new Set(ids);
+    return new Selection([...this.set].filter((id) => still.has(id)));
+  }
+
   clear(): Selection {
     return new Selection();
   }

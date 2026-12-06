@@ -29,6 +29,8 @@ export function App({ api }: { api: GuestApi | null }) {
   // Set when a session ends mid-visit (revoked, or the event password changed).
   const [signedOut, setSignedOut] = useState(false);
   const page = useRef<GuestPage>('landing');
+  // The event's exclusion revision from the last heartbeat; a change means the owner changed what is shared.
+  const [photosRev, setPhotosRev] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     if (!api) {
@@ -80,7 +82,12 @@ export function App({ api }: { api: GuestApi | null }) {
     // Gallery always mounts on "Your photos"; it reports tab and viewer changes itself.
     page.current = view.kind === 'selfie' ? 'selfie' : 'mine';
     const beat = () => {
-      api.heartbeat(page.current).catch(onSessionError);
+      api
+        .heartbeat(page.current)
+        .then((rev) => {
+          if (rev !== null) setPhotosRev(rev);
+        })
+        .catch(onSessionError);
     };
     beat();
     const timer = setInterval(beat, HEARTBEAT_MS);
@@ -158,6 +165,7 @@ export function App({ api }: { api: GuestApi | null }) {
       onSessionError={onSessionError}
       onRetake={() => setView({ kind: 'selfie' })}
       onPage={onPage}
+      photosRev={photosRev}
     />
   );
 }
