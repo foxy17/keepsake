@@ -1,4 +1,3 @@
-import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { LoadQueue } from '../lib/loadQueue';
 
@@ -22,10 +21,12 @@ function jitter(ms: number): number {
   return Math.round(ms * (0.75 + Math.random() * 0.5));
 }
 
-type ImgProps = Omit<JSX.HTMLAttributes<HTMLImageElement>, 'src' | 'onLoad' | 'onError' | 'ref'>;
-
-interface Props extends ImgProps {
+interface Props {
   src: string;
+  alt: string;
+  class?: string;
+  decoding?: 'async' | 'auto' | 'sync';
+  'aria-hidden'?: 'true';
   /** Load through this queue, and only once the image is near the screen. */
   queue?: LoadQueue;
   onLoad?: (e: Event) => void;

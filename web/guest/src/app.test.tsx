@@ -360,6 +360,10 @@ describe('gallery', () => {
     render(<App api={mockGuestApi({ ...withEvent(signedIn), photos })} />);
     expect(await screen.findByTestId('enter-name')).toBeTruthy();
     expect(screen.queryByTestId('photo-tile')).toBeNull();
+    // Says why, instead of showing the form as if nothing happened.
+    expect(screen.getByTestId('signed-out').textContent).toBe(
+      'Your session ended (the password may have changed). Please sign in again.',
+    );
   });
 
   it('loads the next page when the sentinel intersects', async () => {

@@ -8,6 +8,8 @@ interface Props {
   api: GuestApi;
   event: EventPublic;
   initialName: string;
+  /** Shown above the form, e.g. why the guest is back here. */
+  notice?: string | null;
   onEntered(session: GuestSessionInfo): void;
 }
 
@@ -22,7 +24,7 @@ const BLOCKED: Partial<Record<EventPublic['status'], string>> = {
   closed: 'This event is closed.',
 };
 
-export function Landing({ api, event, initialName, onEntered }: Props) {
+export function Landing({ api, event, initialName, notice, onEntered }: Props) {
   const [name, setName] = useState(initialName);
   const [contact, setContact] = useState('');
   const [password, setPassword] = useState(() => passwordFromHash(location.hash) ?? '');
@@ -113,6 +115,11 @@ export function Landing({ api, event, initialName, onEntered }: Props) {
           </p>
         ) : (
           <form class="enter-form" onSubmit={submit} noValidate>
+            {notice && (
+              <p class="alert" role="status" data-testid="signed-out">
+                {notice}
+              </p>
+            )}
             <div class="field">
               <label for="f-name">Your name</label>
               <input

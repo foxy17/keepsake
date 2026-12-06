@@ -33,7 +33,11 @@ export function ModelsBanner() {
     <div class={m.state === 'error' ? 'banner error' : 'banner'} data-testid="models-banner" role="status">
       <div class="banner-inner">
         <strong>{text}</strong>
-        {m.state !== 'error' && <span class="muted small">This happens once. You can set up events meanwhile.</span>}
+        {m.state === 'error' ? (
+          <span class="muted small">Check the internet connection, then close PhotoFinder and start it again to try again.</span>
+        ) : (
+          <span class="muted small">This happens once. You can set up events meanwhile.</span>
+        )}
         {downloading && (
           <div class="progress slim" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((done / total) * 100)}>
             <div style={{ width: `${(done / total) * 100}%` }} />

@@ -123,6 +123,16 @@ describe('indexing', () => {
     await waitFor(() => expect(command).toHaveBeenCalledWith(1, 'pause'));
   });
 
+  it('tells the owner to restart after a failed model download', async () => {
+    const failed: ModelsStatus = { state: 'error', files: [], provider: null, error: 'Download failed: timed out' };
+    show(mockAdminApi({ models: async () => failed }), '#/events');
+    await waitFor(() =>
+      expect(screen.getByTestId('models-banner').textContent).toContain(
+        'Download failed: timed outCheck the internet connection, then close PhotoFinder and start it again to try again.',
+      ),
+    );
+  });
+
   it('disables indexing until models are ready and shows download progress', async () => {
     const downloading: ModelsStatus = {
       state: 'downloading',

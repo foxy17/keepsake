@@ -9,6 +9,7 @@ export const HEARTBEAT_MS = 15_000;
 
 const UNKNOWN_LINK = "This link doesn't match an event.";
 const CLOSED = 'This event is closed.';
+const SIGNED_OUT = 'Your session ended (the password may have changed). Please sign in again.';
 
 type View =
   | { kind: 'loading' }
@@ -25,6 +26,8 @@ export function App({ api }: { api: GuestApi | null }) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [hasSelfie, setHasSelfie] = useState(false);
   const [guestName, setGuestName] = useState('');
+  // Set when a session ends mid-visit (revoked, or the event password changed).
+  const [signedOut, setSignedOut] = useState(false);
   const page = useRef<GuestPage>('landing');
 
   const load = useCallback(async () => {
@@ -55,6 +58,7 @@ export function App({ api }: { api: GuestApi | null }) {
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
     if (e.status === 401) {
+      setSignedOut(true);
       setView({ kind: 'landing' });
       return true;
     }
@@ -121,7 +125,10 @@ export function App({ api }: { api: GuestApi | null }) {
         api={guestApi}
         event={ev}
         initialName={guestName}
+        notice={signedOut ? SIGNED_OUT : null}
         onEntered={(s) => {
+          setSignedOut(false);
+          setSignedOut(false);
           setGuestName(s.name);
           setHasSelfie(s.has_selfie);
           setView({ kind: s.has_selfie ? 'gallery' : 'selfie' });
