@@ -9,6 +9,7 @@
 
 mod auth;
 mod events;
+mod exclusion;
 mod guests;
 mod indexing;
 mod live;
@@ -57,6 +58,8 @@ pub fn router() -> Router<AppState> {
         .route("/events/{id}/index/errors", get(indexing::errors))
         .route("/events/{id}/photos", get(events::photos))
         .route("/events/{id}/photos/{pid}/thumb", get(events::thumb))
+        .route("/events/{id}/photos/exclusion", post(exclusion::set))
+        .route("/events/{id}/photo-folders", get(exclusion::folders))
         .route("/tunnel", get(tunnel::status).post(tunnel::command))
         .route("/tunnel/ack", post(tunnel::ack))
         .route("/live", get(live::live))
