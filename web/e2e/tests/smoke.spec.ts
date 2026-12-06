@@ -182,6 +182,13 @@ test('guest: selfie upload finds photos', async () => {
   expect(await tiles(guest).count()).toBeGreaterThanOrEqual(20);
   const seen = await guest.evaluate(() => (window as unknown as { __selfieStatus?: string[] }).__selfieStatus ?? []);
   expect(seen).toContain('Finding your photos…');
+
+  // Thumbnails load through the guest page's small request queue, only near the screen.
+  await expect(tiles(guest).first().locator('img')).toHaveClass(/is-loaded/);
+  await expect(tiles(guest).first().locator('img')).toHaveAttribute('src', /\/photos\/\d+\/thumb$/);
+  await expect
+    .poll(() => guest.locator('[data-testid="photo-tile"] img.is-loaded').count())
+    .toBeGreaterThanOrEqual(12);
 });
 
 test('guest: show more / fewer keep the grid populated', async () => {
