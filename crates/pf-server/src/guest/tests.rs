@@ -1595,8 +1595,10 @@ async fn views_downloads_and_zips_are_logged() {
 #[tokio::test]
 #[ignore = "writes a sample zip to $PF_ZIP_DUMP for manual extractor checks"]
 async fn zip_sample_for_extractors() {
+    // Without the variable this is a no-op, so `cargo test -- --ignored` (the release gate) passes.
     let Some(out) = std::env::var_os("PF_ZIP_DUMP") else {
-        panic!("set PF_ZIP_DUMP to the output path");
+        eprintln!("PF_ZIP_DUMP not set; no sample zip written");
+        return;
     };
     let app = test_app().await;
     let seeds = [

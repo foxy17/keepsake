@@ -100,8 +100,12 @@ pub(crate) async fn csv(
         .into_response())
 }
 
+/// UTF-8 byte order mark: without it Excel on Windows reads the file as the local code page
+/// and garbles non-ASCII guest names.
+const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+
 fn to_csv(rows: Vec<LogRow>) -> Result<Vec<u8>, csv::Error> {
-    let mut w = csv::Writer::from_writer(Vec::new());
+    let mut w = csv::Writer::from_writer(UTF8_BOM.to_vec());
     w.write_record(CSV_HEADER)?;
     for r in rows {
         let e = entry(r);

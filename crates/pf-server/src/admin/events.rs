@@ -195,8 +195,16 @@ pub(crate) async fn patch(
     };
     let ev = db(&state, move |s| s.update_event(id, update)).await?;
     if password_changed {
-        // The version bump already ends old guest sessions; drop them from Live too.
+        // The version bump already ends old guest sessions; drop them from Live too, and
+        // forget their selfie embeddings (as delete and revoke do).
         state.presence.remove_event(id);
+        let version = ev.password_version;
+        let guests = db(&state, move |s| s.list_guests(Some(id))).await?;
+        for g in guests {
+            if g.guest.password_version != version {
+                state.guest_mem.forget(g.guest.id);
+            }
+        }
     }
     Ok(Json(to_admin(&state, ev).await?))
 }

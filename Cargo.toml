@@ -23,7 +23,6 @@ pf-server = { path = "crates/pf-server" }
 # Third-party crates (each declared once; features are added per crate)
 anyhow = "1.0.105"
 argon2 = "0.6.0"
-async_zip = "0.0.19"
 axum = "0.8.9"
 axum-extra = "0.12.6"
 base64 = "0.23.1"

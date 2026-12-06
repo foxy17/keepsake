@@ -75,6 +75,8 @@ impl StoredSettings {
             .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|n| *n >= 1)
             .unwrap_or_else(default_index_threads);
+        // On by default on Windows: Task 19 measured DirectML at 6x the CPU on 24 MP photos with
+        // matching embeddings (cos 0.9998); it falls back to the CPU by itself when unavailable.
         let use_directml = parse_bool(store.get_setting(keys::USE_DIRECTML)?, cfg!(windows));
         let expose_admin = parse_bool(store.get_setting(keys::EXPOSE_ADMIN)?, false);
         Ok(Self {
@@ -95,10 +97,17 @@ fn parse_bool(v: Option<String>, default: bool) -> bool {
     }
 }
 
-/// `clamp(cores - 2, 1, 8)`.
+/// Indexing workers for this machine: [`index_threads_for`] its logical core count.
 pub fn default_index_threads() -> u32 {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    cores.saturating_sub(2).clamp(1, 8) as u32
+    index_threads_for(std::thread::available_parallelism().map_or(1, |n| n.get()))
+}
+
+/// `clamp(cores / 2, 1, 16)`. Measured in Task 19 (docs/eval-baseline.md) on 24 logical cores
+/// with 24 MP photos: 4 / 8 / 12 / 16 workers gave 8.8 / 14.5 / 16.2 / 15.4 photos/s on DirectML
+/// (the default provider on Windows), so half the cores; on the CPU provider 12 and 16 were
+/// within 8% of each other. The cap bounds memory (each worker holds a decoded photo).
+pub fn index_threads_for(cores: usize) -> u32 {
+    (cores / 2).clamp(1, 16) as u32
 }
 
 /// The stored string for a detector model (its serde name).
@@ -120,7 +129,7 @@ mod tests {
         assert_eq!(s.port, DEFAULT_PORT);
         assert_eq!(s.detector_model, DetectorModel::Scrfd10g);
         assert_eq!(s.index_threads, default_index_threads());
-        assert!((1..=8).contains(&s.index_threads));
+        assert!((1..=16).contains(&s.index_threads));
         assert_eq!(s.use_directml, cfg!(windows));
         assert!(!s.expose_admin);
 
@@ -144,6 +153,17 @@ mod tests {
         assert_eq!(s.port, DEFAULT_PORT);
         assert_eq!(s.detector_model, DetectorModel::Scrfd10g);
         assert_eq!(s.index_threads, default_index_threads());
+    }
+
+    #[test]
+    fn default_index_threads_is_half_the_cores() {
+        // Task 19: 12 threads was fastest on a 24-thread CPU with DirectML (docs/eval-baseline.md).
+        assert_eq!(index_threads_for(24), 12);
+        assert_eq!(index_threads_for(8), 4);
+        assert_eq!(index_threads_for(3), 1);
+        assert_eq!(index_threads_for(1), 1);
+        assert_eq!(index_threads_for(0), 1);
+        assert_eq!(index_threads_for(64), 16);
     }
 
     #[test]

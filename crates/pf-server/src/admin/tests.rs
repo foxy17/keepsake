@@ -1,7 +1,7 @@
 //! Admin API tests. Requests go through the real routers (`TestApp::local` / `public`).
 //!
-//! The guest API (Task 16) is built in parallel, so guest-side effects are checked through the
-//! `GuestSession` extractor on a probe route and through the store.
+//! Guest-side effects are checked through the real guest API on the public listener
+//! (`guest_status`, `heartbeat`, `guest_enter`) and through the store.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,7 +12,6 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use axum::routing::get;
 use axum_extra::extract::cookie::{Cookie, Key};
 use pf_core::api::{DetectorModel, GuestPage, LiveGuest, LogKind};
 use pf_core::fake::FakeAnalyzer;
@@ -23,7 +22,7 @@ use pf_store::{NewGuest, NewLogEntry, Store};
 use pf_tunnel::TunnelManager;
 use serde_json::{Value, json};
 
-use crate::auth::{ADMIN_COOKIE, GuestSession, new_token};
+use crate::auth::{ADMIN_COOKIE, new_token};
 use crate::config::{ServerConfig, keys};
 use crate::error::now;
 use crate::models_task::{ModelsJob, load_models};
@@ -138,22 +137,37 @@ async fn app_without_password() -> TestApp {
     app
 }
 
-/// A route behind `GuestSession`, to see whether a guest cookie still opens its event.
-fn guest_probe(app: &TestApp) -> Router {
-    Router::new()
-        .route(
-            "/e/{slug}/api/probe",
-            get(|_: GuestSession| async { StatusCode::NO_CONTENT }),
-        )
-        .with_state(app.state.clone())
-}
-
-async fn probe_status(app: &TestApp, slug: &str, cookie: &str) -> StatusCode {
-    let req = Request::get(format!("/e/{slug}/api/probe"))
+/// Status of a real guest call that needs a session (`GET /photo-ids?scope=all`): 200 while the
+/// cookie still opens its event, 401 once the session is gone, 403 when the event is closed.
+async fn guest_status(app: &TestApp, slug: &str, cookie: &str) -> StatusCode {
+    let req = Request::get(format!("/e/{slug}/api/photo-ids?scope=all"))
         .header(header::COOKIE, cookie)
         .body(Body::empty())
         .unwrap();
-    call(&guest_probe(app), req).await.status()
+    call(&app.public, req).await.status()
+}
+
+/// `POST /e/{slug}/api/heartbeat` on the public listener, from an iPhone in India.
+async fn heartbeat(app: &TestApp, slug: &str, cookie: &str, page: &str) -> StatusCode {
+    let req = Request::post(format!("/e/{slug}/api/heartbeat"))
+        .header(header::COOKIE, cookie)
+        .header(header::USER_AGENT, IPHONE_UA)
+        .header("cf-ipcountry", "IN")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "page": page }).to_string()))
+        .unwrap();
+    call(&app.public, req).await.status()
+}
+
+/// `POST /e/{slug}/api/enter` on the public listener.
+async fn guest_enter(app: &TestApp, slug: &str, name: &str, password: &str) -> Response {
+    let req = Request::post(format!("/e/{slug}/api/enter"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"name": name, "contact": null, "password": password}).to_string(),
+        ))
+        .unwrap();
+    call(&app.public, req).await
 }
 
 fn live_guest(guest_id: i64, event_id: i64, name: &str) -> LiveGuest {
@@ -768,7 +782,8 @@ async fn create_event_slugifies_and_dedupes() {
     assert_eq!(a["name"], "Asha & Rohan");
     assert_eq!(a["status"], "open");
     assert_eq!(a["photo_count"], 0);
-    assert!((a["match_threshold"].as_f64().unwrap() - 0.40).abs() < 1e-6);
+    let want = f64::from(pf_core::config::DEFAULT_MATCH_THRESHOLD);
+    assert!((a["match_threshold"].as_f64().unwrap() - want).abs() < 1e-6);
     let b = create_event(&app, &cookie, "Asha & Rohan", &dir).await;
     assert_eq!(b["slug"], "asha-rohan-2");
     let c = create_event(&app, &cookie, "  asha rohan ", &dir).await;
@@ -1113,16 +1128,20 @@ async fn changing_password_kicks_guests() {
     let other = app.guest_cookie("beta", "Bob").await;
     let gid = guest_id_of(&app, ev.id, "Ann");
     let bob = guest_id_of(&app, beta.id, "Bob");
-    app.state
-        .presence
-        .beat(live_guest(gid, ev.id, "Ann"), Instant::now());
-    app.state
-        .presence
-        .beat(live_guest(bob, beta.id, "Bob"), Instant::now());
     assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
+        heartbeat(&app, "alpha", &guest, "mine").await,
         StatusCode::NO_CONTENT
     );
+    assert_eq!(
+        heartbeat(&app, "beta", &other, "mine").await,
+        StatusCode::NO_CONTENT
+    );
+    app.state.guest_mem.set_selfie(gid, vec![1.0; 4]);
+    app.state
+        .guest_mem
+        .set_allowed(gid, [1].into_iter().collect());
+    app.state.guest_mem.set_selfie(bob, vec![0.5; 4]);
+    assert_eq!(guest_status(&app, "alpha", &guest).await, StatusCode::OK);
 
     let e = expect_json(
         api(
@@ -1138,7 +1157,7 @@ async fn changing_password_kicks_guests() {
     .await;
     assert_eq!(e["slug"], "alpha");
     assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
+        guest_status(&app, "alpha", &guest).await,
         StatusCode::UNAUTHORIZED
     );
     let row = app.state.store.get_event(ev.id).unwrap().unwrap();
@@ -1154,16 +1173,22 @@ async fn changing_password_kicks_guests() {
         .map(|g| g.guest_id)
         .collect();
     assert_eq!(live, vec![bob]);
-    assert_eq!(
-        probe_status(&app, "beta", &other).await,
-        StatusCode::NO_CONTENT
-    );
-    // A guest who enters with the new password works (version matches).
-    let fresh = app.guest_cookie("alpha", "Cat").await;
-    assert_eq!(
-        probe_status(&app, "alpha", &fresh).await,
-        StatusCode::NO_CONTENT
-    );
+    // Kicked guests' selfie embeddings leave memory too; other events keep theirs.
+    assert!(app.state.guest_mem.selfie(gid).is_none());
+    assert!(!app.state.guest_mem.allowed(gid, 1));
+    assert!(app.state.guest_mem.selfie(bob).is_some());
+    assert_eq!(guest_status(&app, "beta", &other).await, StatusCode::OK);
+    // The old password no longer enters; the new one does, and that session works.
+    expect_error(
+        guest_enter(&app, "alpha", "Cat", "old-pw").await,
+        StatusCode::UNAUTHORIZED,
+        "wrong_password",
+    )
+    .await;
+    let resp = guest_enter(&app, "alpha", "Cat", "new-pw").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let fresh = cookie_pair(&set_cookie(&resp, "pf_guest").expect("guest cookie"));
+    assert_eq!(guest_status(&app, "alpha", &fresh).await, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -1193,11 +1218,14 @@ async fn locking_and_closing() {
         app.state.store.get_event(ev.id).unwrap().unwrap().status,
         pf_core::api::EventStatus::Locked
     );
-    // Locked: existing sessions keep working (new entries are refused by the guest API).
-    assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
-        StatusCode::NO_CONTENT
-    );
+    // Locked: existing sessions keep working; new entries are refused.
+    assert_eq!(guest_status(&app, "alpha", &guest).await, StatusCode::OK);
+    expect_error(
+        guest_enter(&app, "alpha", "Zed", "pw").await,
+        StatusCode::FORBIDDEN,
+        "event_locked",
+    )
+    .await;
 
     let e = expect_json(
         api(
@@ -1213,7 +1241,7 @@ async fn locking_and_closing() {
     .await;
     assert_eq!(e["status"], "closed");
     assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
+        guest_status(&app, "alpha", &guest).await,
         StatusCode::FORBIDDEN
     );
 
@@ -1230,9 +1258,10 @@ async fn locking_and_closing() {
     )
     .await;
     assert_eq!(e["status"], "open");
+    assert_eq!(guest_status(&app, "alpha", &guest).await, StatusCode::OK);
     assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
-        StatusCode::NO_CONTENT
+        guest_enter(&app, "alpha", "Zed", "pw").await.status(),
+        StatusCode::OK
     );
     expect_error(
         api(
@@ -1266,9 +1295,18 @@ async fn delete_event_removes_index_keeps_originals() {
     let guest = app.guest_cookie("alpha", "Ann").await;
     let gid = guest_id_of(&app, ev.id, "Ann");
     app.state.guest_mem.set_selfie(gid, vec![1.0; 4]);
-    app.state
-        .presence
-        .beat(live_guest(gid, ev.id, "Ann"), Instant::now());
+    assert_eq!(
+        heartbeat(&app, "alpha", &guest, "mine").await,
+        StatusCode::NO_CONTENT
+    );
+    let event_status = |app: &TestApp| {
+        let req = Request::get("/e/alpha/api/event")
+            .body(Body::empty())
+            .unwrap();
+        let router = app.public.clone();
+        async move { call(&router, req).await.status() }
+    };
+    assert_eq!(event_status(&app).await, StatusCode::OK);
     pf_indexer::ensure_index_loaded(&app.state.store, &app.state.registry, ev.id).unwrap();
     pf_indexer::ensure_index_loaded(&app.state.store, &app.state.registry, keep.id).unwrap();
     log(
@@ -1304,13 +1342,10 @@ async fn delete_event_removes_index_keeps_originals() {
     assert!(!cache.exists(), "cache dir removed");
     assert!(other_cache.is_dir(), "other event's cache kept");
     assert!(app.state.store.get_event(ev.id).unwrap().is_none());
-    assert!(
-        app.state
-            .store
-            .get_event_by_slug("alpha")
-            .unwrap()
-            .is_none(),
-        "guest /event would be 404"
+    assert_eq!(
+        event_status(&app).await,
+        StatusCode::NOT_FOUND,
+        "guest /event"
     );
     assert!(app.state.store.list_guests(Some(ev.id)).unwrap().is_empty());
     assert!(app.state.store.list_photo_ids(ev.id).unwrap().is_empty());
@@ -1319,7 +1354,7 @@ async fn delete_event_removes_index_keeps_originals() {
     assert!(app.state.presence.active(Instant::now()).is_empty());
     assert!(app.state.guest_mem.selfie(gid).is_none());
     assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
+        guest_status(&app, "alpha", &guest).await,
         StatusCode::UNAUTHORIZED
     );
     // Originals untouched, byte for byte.
@@ -2028,8 +2063,13 @@ async fn live_lists_heartbeating_guests_with_bandwidth() {
         json!({"guests": [], "bandwidth_bps": 0, "selfie_queue": 0})
     );
 
+    // Ann is live through the real heartbeat endpoint; "Gone" beat two minutes ago.
+    let ann = app.guest_cookie("alpha", "Ann").await;
+    assert_eq!(
+        heartbeat(&app, "alpha", &ann, "mine").await,
+        StatusCode::NO_CONTENT
+    );
     let t = Instant::now();
-    app.state.presence.beat(live_guest(1, ev.id, "Ann"), t);
     if let Some(old) = t.checked_sub(Duration::from_secs(120)) {
         app.state.presence.beat(live_guest(2, ev.id, "Gone"), old);
     }
@@ -2044,6 +2084,9 @@ async fn live_lists_heartbeating_guests_with_bandwidth() {
     assert_eq!(guests[0]["name"], "Ann");
     assert_eq!(guests[0]["page"], "mine");
     assert_eq!(guests[0]["country"], "IN");
+    assert_eq!(guests[0]["event_name"], "Alpha");
+    assert_eq!(guests[0]["device"], pf_services::device_label(IPHONE_UA));
+    assert_eq!(guests[0]["guest_id"], guest_id_of(&app, ev.id, "Ann"));
     assert_eq!(st["bandwidth_bps"], 10_000);
     assert_eq!(st["selfie_queue"], 0);
 }
@@ -2162,20 +2205,19 @@ async fn revoke_guest_ends_session_and_presence() {
     let other = app.guest_cookie("alpha", "Bob").await;
     let gid = guest_id_of(&app, ev.id, "Ann");
     let bob = guest_id_of(&app, ev.id, "Bob");
-    app.state
-        .presence
-        .beat(live_guest(gid, ev.id, "Ann"), Instant::now());
-    app.state
-        .presence
-        .beat(live_guest(bob, ev.id, "Bob"), Instant::now());
+    assert_eq!(
+        heartbeat(&app, "alpha", &guest, "mine").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        heartbeat(&app, "alpha", &other, "all").await,
+        StatusCode::NO_CONTENT
+    );
     app.state.guest_mem.set_selfie(gid, vec![0.5; 4]);
     app.state
         .guest_mem
         .set_allowed(gid, [1].into_iter().collect());
-    assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(guest_status(&app, "alpha", &guest).await, StatusCode::OK);
 
     assert_eq!(
         api(
@@ -2190,13 +2232,10 @@ async fn revoke_guest_ends_session_and_presence() {
         StatusCode::NO_CONTENT
     );
     assert_eq!(
-        probe_status(&app, "alpha", &guest).await,
+        guest_status(&app, "alpha", &guest).await,
         StatusCode::UNAUTHORIZED
     );
-    assert_eq!(
-        probe_status(&app, "alpha", &other).await,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(guest_status(&app, "alpha", &other).await, StatusCode::OK);
     let live: Vec<i64> = app
         .state
         .presence
@@ -2394,6 +2433,11 @@ async fn log_csv_has_header_and_rows() {
     );
     let body = body_bytes(resp).await;
     let text = String::from_utf8(body.to_vec()).unwrap();
+    // A UTF-8 BOM first, so Excel on Windows reads non-ASCII names correctly.
+    let text = text
+        .strip_prefix('\u{feff}')
+        .expect("CSV starts with a UTF-8 BOM")
+        .to_string();
     assert_eq!(
         text.lines().next().unwrap(),
         "time,event,guest,contact,kind,detail,ip,country,device"
@@ -2424,6 +2468,7 @@ async fn log_csv_has_header_and_rows() {
     // No filter: every row.
     let resp = api(&app, "GET", "/log.csv", Some(&cookie), None).await;
     let text = String::from_utf8(body_bytes(resp).await.to_vec()).unwrap();
+    let text = text.strip_prefix('\u{feff}').expect("BOM").to_string();
     assert_eq!(
         csv::Reader::from_reader(text.as_bytes()).records().count(),
         10

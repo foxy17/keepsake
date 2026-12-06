@@ -1,11 +1,13 @@
-//! `photofinder`: self-hosted selfie photo finder. Starts the server (dashboard + guest pages).
+//! `photofinder`: self-hosted selfie photo finder. Starts the server (dashboard + guest pages);
+//! `photofinder eval folder|lfw` measures matching accuracy and speed instead.
 
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use clap::Parser;
 use clap::builder::BoolishValueParser;
+use clap::{Parser, Subcommand};
 use pf_server::ServerConfig;
+use tracing_subscriber::filter::Targets;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -50,15 +52,36 @@ struct Cli {
           value_parser = BoolishValueParser::new(), default_value_t = false,
           num_args = 0, default_missing_value = "true")]
     fake_analyzer: bool,
+
+    /// Without a subcommand the server starts.
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Measure matching accuracy and speed (your labelled photos, or LFW)
+    #[command(subcommand)]
+    Eval(pf_eval::EvalCmd),
 }
 
 impl Cli {
+    fn data_dir(&self, exe_dir: &Path) -> PathBuf {
+        self.data_dir
+            .clone()
+            .unwrap_or_else(|| exe_dir.join("data"))
+    }
+
+    fn models_dir(&self, exe_dir: &Path) -> PathBuf {
+        self.models_dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir(exe_dir).join("models"))
+    }
+
     fn server_config(self, exe_dir: &Path) -> ServerConfig {
-        let data_dir = self.data_dir.unwrap_or_else(|| exe_dir.join("data"));
-        let models_dir = self.models_dir.unwrap_or_else(|| data_dir.join("models"));
         ServerConfig {
-            data_dir,
-            models_dir,
+            data_dir: self.data_dir(exe_dir),
+            models_dir: self.models_dir(exe_dir),
             bind: self.bind,
             // 0 = not given: the server uses the saved setting or the default.
             port: self.port.unwrap_or(0),
@@ -76,14 +99,36 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing_subscriber::filter::LevelFilter::INFO)
-        .with_target(false)
+/// `info`, except ONNX Runtime (`ort`) only from `error`: its info lines, and on the CPU a
+/// shape warning on every inference, would flood the owner's window. DirectML problems are
+/// still reported, by `pf_inference`.
+const DEFAULT_LOG: &str = "info,ort=error";
+
+/// The log filter: `RUST_LOG` (a `target=level,...` list) when it parses, else [`DEFAULT_LOG`].
+fn log_filter(rust_log: Option<&str>) -> Targets {
+    rust_log
+        .and_then(|s| s.parse::<Targets>().ok())
+        .unwrap_or_else(|| DEFAULT_LOG.parse().expect("valid default filter"))
+}
+
+fn main() -> anyhow::Result<()> {
+    use tracing_subscriber::prelude::*;
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_target(false))
+        .with(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .init();
-    let cfg = Cli::parse().server_config(&exe_dir());
-    pf_server::run(cfg).await?;
+    let mut cli = Cli::parse();
+    let exe = exe_dir();
+    match cli.command.take() {
+        Some(Command::Eval(cmd)) => pf_eval::main(cmd, &cli.models_dir(&exe))?,
+        None => {
+            let cfg = cli.server_config(&exe);
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?
+                .block_on(pf_server::run(cfg))?;
+        }
+    }
     Ok(())
 }
 
@@ -158,5 +203,91 @@ mod tests {
             .unwrap();
         assert!(arg.is_global_set());
         cmd.debug_assert();
+    }
+}
+
+#[cfg(test)]
+mod eval_and_logging_tests {
+    use super::*;
+    use tracing_subscriber::filter::LevelFilter;
+
+    #[test]
+    fn no_subcommand_starts_the_server() {
+        let cli = Cli::try_parse_from(["photofinder", "--no-open"]).unwrap();
+        assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn eval_subcommand_parses_with_global_models_dir() {
+        let cli = Cli::try_parse_from([
+            "photofinder",
+            "eval",
+            "folder",
+            "--models-dir",
+            "M:/models",
+            "--photos",
+            "P:/photos",
+            "--labels",
+            "P:/labels.json",
+            "--provider",
+            "cpu",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.models_dir(Path::new("/opt/pf")),
+            PathBuf::from("M:/models")
+        );
+        match cli.command {
+            Some(Command::Eval(pf_eval::EvalCmd::Folder {
+                photos, provider, ..
+            })) => {
+                assert_eq!(photos, PathBuf::from("P:/photos"));
+                assert_eq!(provider, pf_eval::ProviderArg::Cpu);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "photofinder",
+            "eval",
+            "lfw",
+            "--lfw-dir",
+            "L:/lfw",
+            "--pairs",
+            "L:/pairs.txt",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Eval(pf_eval::EvalCmd::Lfw { .. }))
+        ));
+        // Without --models-dir the eval uses the same folder the server downloads into.
+        assert_eq!(
+            cli.models_dir(Path::new("/opt/pf")),
+            Path::new("/opt/pf").join("data").join("models")
+        );
+    }
+
+    #[test]
+    fn default_log_filter_quiets_onnx_runtime() {
+        let info = LevelFilter::INFO.into_level().unwrap();
+        let warn = LevelFilter::WARN.into_level().unwrap();
+        let f = log_filter(None);
+        assert!(!f.would_enable("ort", &info));
+        assert!(!f.would_enable("ort::session", &info));
+        // ONNX Runtime warns on every CPU inference (declared vs actual output shapes), which
+        // would print a line per photo; only its errors get through.
+        assert!(!f.would_enable("ort", &warn));
+        assert!(f.would_enable("ort", &LevelFilter::ERROR.into_level().unwrap()));
+        assert!(f.would_enable("pf_inference::engine", &warn));
+        assert!(f.would_enable("pf_server::router", &info));
+        assert!(f.would_enable("photofinder", &info));
+        assert!(!f.would_enable("pf_server", &LevelFilter::DEBUG.into_level().unwrap()));
+
+        // RUST_LOG overrides; garbage falls back to the default.
+        let f = log_filter(Some("debug"));
+        assert!(f.would_enable("ort", &LevelFilter::DEBUG.into_level().unwrap()));
+        let f = log_filter(Some("=!=bad"));
+        assert!(!f.would_enable("ort", &info));
     }
 }

@@ -8,3 +8,4 @@ web/*/dist/*
 web/e2e/test-results/
 web/e2e/playwright-report/
 .superpowers/
+/photos/

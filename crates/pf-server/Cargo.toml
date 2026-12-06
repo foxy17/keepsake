@@ -22,7 +22,6 @@ tower-http = { workspace = true, features = ["compression-gzip", "compression-br
 rust-embed.workspace = true
 mime_guess.workspace = true
 argon2.workspace = true
-async_zip = { workspace = true, features = ["tokio"] }
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true

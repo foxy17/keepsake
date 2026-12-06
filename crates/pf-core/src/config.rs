@@ -12,8 +12,10 @@ pub const DET_THRESHOLD: f32 = 0.5;
 pub const NMS_IOU: f32 = 0.4;
 pub const MAX_DECODE_PIXELS: u64 = 200_000_000;
 pub const MAX_SELFIE_PIXELS: u64 = 50_000_000;
-/// Task 19 may change this after measurement.
-pub const DEFAULT_MATCH_THRESHOLD: f32 = 0.40;
+/// Measured in Task 19 (docs/eval-baseline.md): no false matches from 0.24 (sample event) and
+/// 0.26 (LFW) upward, full recall up to 0.58. The looser end is kept because a guest missing
+/// their own photos is worse than a stray extra one; "show more" (-0.06) stays at 0.24.
+pub const DEFAULT_MATCH_THRESHOLD: f32 = 0.30;
 pub const THRESHOLD_MIN: f32 = 0.25;
 pub const THRESHOLD_MAX: f32 = 0.60;
 /// "Show more" = adjust +1 = threshold - 0.03.
