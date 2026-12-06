@@ -171,6 +171,7 @@ impl TestApp {
                         width: img.width(),
                         height: img.height(),
                         indexed_at: now(),
+                        converted: false,
                     },
                     &faces,
                 )

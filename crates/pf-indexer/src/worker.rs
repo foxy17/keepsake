@@ -186,6 +186,7 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
                 width,
                 height,
                 indexed_at: unix_secs(),
+                converted: false,
             },
             &faces,
         )?;

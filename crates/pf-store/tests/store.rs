@@ -30,6 +30,7 @@ fn new_photo(event_id: EventId, rel_path: &str) -> NewPhoto {
         width: 4000,
         height: 3000,
         indexed_at: 1_700_000_100,
+        converted: false,
     }
 }
 
@@ -109,7 +110,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[test]
@@ -304,6 +305,7 @@ fn insert_photo_round_trips_embeddings() {
             rel_path: "a.jpg".into(),
             file_size: 1234,
             mtime_ms: 1_700_000_000_000,
+            converted: false,
         }]
     );
     let counts = s.event_counts(e.id).unwrap();
@@ -950,4 +952,116 @@ fn exclusions_survive_reopen() {
     let s = Store::open(&path).unwrap();
     assert_eq!(s.get_shared_photo(ev, id).unwrap(), None);
     assert_eq!(s.exclusion_rev(ev).unwrap(), 1);
+}
+
+// HEIC photos are served from a JPEG copy; `converted` tells the guest routes so.
+
+fn add_converted(s: &Store, event_id: EventId, rel_path: &str, converted: bool) -> PhotoId {
+    s.insert_photo(
+        NewPhoto {
+            converted,
+            ..new_photo(event_id, rel_path)
+        },
+        &[],
+    )
+    .expect("insert photo")
+    .0
+}
+
+#[test]
+fn converted_flag_round_trips() {
+    let s = store();
+    let ev = s.create_event(new_event("heic", 1)).unwrap().id;
+    let heic = add_converted(&s, ev, "IMG_1.HEIC", true);
+    let jpg = add_converted(&s, ev, "IMG_2.jpg", false);
+
+    for (id, want) in [(heic, true), (jpg, false)] {
+        assert_eq!(s.get_photo(ev, id).unwrap().unwrap().converted, want);
+        assert_eq!(s.get_shared_photo(ev, id).unwrap().unwrap().converted, want);
+    }
+    let flags: Vec<(PhotoId, bool)> = s
+        .get_shared_photos_by_ids(ev, &[heic, jpg])
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.id, p.converted))
+        .collect();
+    assert_eq!(flags, [(heic, true), (jpg, false)]);
+    let files: Vec<(String, bool)> = s
+        .list_photo_files(ev)
+        .unwrap()
+        .into_iter()
+        .map(|f| (f.rel_path, f.converted))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("IMG_1.HEIC".to_string(), true),
+            ("IMG_2.jpg".to_string(), false)
+        ]
+    );
+}
+
+#[test]
+fn replacing_a_photo_takes_the_new_flag() {
+    let s = store();
+    let ev = s.create_event(new_event("heic", 1)).unwrap().id;
+    add_converted(&s, ev, "x.jpg", true);
+    let id = add_converted(&s, ev, "x.jpg", false);
+    assert!(!s.get_photo(ev, id).unwrap().unwrap().converted);
+    let id = add_converted(&s, ev, "x.jpg", true);
+    assert!(s.get_photo(ev, id).unwrap().unwrap().converted);
+    assert_eq!(s.list_photo_files(ev).unwrap().len(), 1);
+}
+
+/// A v3 data folder: its photos are not converted, and every recorded index error is cleared
+/// so files that failed before HEIC support (e.g. a HEIC named `.jpg`) are retried once.
+#[test]
+fn migration_4_adds_converted_and_clears_index_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    {
+        let conn = raw(&path);
+        for sql in [
+            include_str!("../migrations/001_init.sql"),
+            include_str!("../migrations/002_autoincrement_ids.sql"),
+            include_str!("../migrations/003_photo_exclusions.sql"),
+        ] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        conn.execute_batch(
+            "INSERT INTO events (id, slug, name, photo_dir, password_hash, created_at)
+                 VALUES (1, 'old', 'Old', 'C:/o', 'h', 1);
+             INSERT INTO photos (id, event_id, rel_path, file_size, mtime_ms, width, height,
+                                 face_count, indexed_at)
+                 VALUES (5, 1, 'a.jpg', 1, 1, 10, 10, 0, 1);
+             INSERT INTO index_errors (event_id, rel_path, file_size, mtime_ms, message, ts)
+                 VALUES (1, 'IMG_1.jpg', 1, 1, 'cannot decode', 1);",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    let version: i64 = raw(&path)
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
+    assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
+    assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
+    assert!(s.list_index_errors(1).unwrap().is_empty());
+
+    // The clear runs once: errors recorded after the upgrade survive a reopen.
+    s.record_index_error(
+        1,
+        IndexErrorRow {
+            rel_path: "b.jpg".into(),
+            file_size: 1,
+            mtime_ms: 1,
+            message: "bad".into(),
+            ts: 2,
+        },
+    )
+    .unwrap();
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.list_index_errors(1).unwrap().len(), 1);
 }

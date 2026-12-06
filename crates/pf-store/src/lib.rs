@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
     include_str!("../migrations/002_autoincrement_ids.sql"),
     include_str!("../migrations/003_photo_exclusions.sql"),
+    include_str!("../migrations/004_heic.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
@@ -362,7 +363,7 @@ mod tests {
             let v: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(v, 3);
+            assert_eq!(v, MIGRATIONS.len() as i64);
             assert_eq!(count(&conn, "events"), 1);
             assert_eq!(count(&conn, "photos"), 1);
             assert_eq!(count(&conn, "photo_exclusions"), 0);
@@ -379,6 +380,7 @@ mod tests {
                     width: 10,
                     height: 10,
                     indexed_at: 1,
+                    converted: false,
                 },
                 &[],
             )

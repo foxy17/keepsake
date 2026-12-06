@@ -125,6 +125,7 @@ mod tests {
                     width: 100,
                     height: 100,
                     indexed_at: 1,
+                    converted: false,
                 },
                 &[NewFace {
                     bbox: BBox {

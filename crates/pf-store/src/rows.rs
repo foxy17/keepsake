@@ -60,6 +60,8 @@ pub struct PhotoFile {
     pub rel_path: String,
     pub file_size: u64,
     pub mtime_ms: i64,
+    /// Guests are served a JPEG copy in the data folder, not the source file (a HEIC).
+    pub converted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +73,8 @@ pub struct NewPhoto {
     pub width: u32,
     pub height: u32,
     pub indexed_at: i64,
+    /// Guests are served a JPEG copy in the data folder, not the source file (a HEIC).
+    pub converted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +93,8 @@ pub struct PhotoRow {
     pub width: u32,
     pub height: u32,
     pub face_count: u32,
+    /// Guests are served a JPEG copy in the data folder, not the source file (a HEIC).
+    pub converted: bool,
     /// The owner chose not to share this photo (an exclusion row matches its event and path).
     pub excluded: bool,
 }

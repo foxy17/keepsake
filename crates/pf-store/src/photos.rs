@@ -16,9 +16,10 @@ use crate::{
 const IS_EXCLUDED: &str = "EXISTS (SELECT 1 FROM photo_exclusions x \
      WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
-/// The `photos` columns read by [`photo_from_row`]; the last one fills `PhotoRow::excluded`.
+/// The `photos` columns read by [`photo_from_row`], in field order; the last one (the
+/// exclusion subquery) fills `PhotoRow::excluded`.
 const PHOTO_COLS: &str = "id, event_id, rel_path, file_size, width, height, face_count, \
-     EXISTS (SELECT 1 FROM photo_exclusions x \
+     converted, EXISTS (SELECT 1 FROM photo_exclusions x \
      WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
 /// Condition on `rel_path`: it lies under the folder bound to `?2`, at any depth. A prefix
@@ -44,7 +45,8 @@ fn photo_from_row(r: &Row<'_>) -> rusqlite::Result<PhotoRow> {
         width: r.get(4)?,
         height: r.get(5)?,
         face_count: r.get(6)?,
-        excluded: r.get(7)?,
+        converted: r.get(7)?,
+        excluded: r.get(8)?,
     })
 }
 
@@ -97,7 +99,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT id, rel_path, file_size, mtime_ms FROM photos
+                "SELECT id, rel_path, file_size, mtime_ms, converted FROM photos
                  WHERE event_id = ?1 ORDER BY rel_path",
             )
             .db()?;
@@ -108,6 +110,7 @@ impl Store {
                     rel_path: r.get(1)?,
                     file_size: r.get::<_, i64>(2)? as u64,
                     mtime_ms: r.get(3)?,
+                    converted: r.get(4)?,
                 })
             })
             .db()?;
@@ -134,8 +137,9 @@ impl Store {
         }
         tx.execute(
             "INSERT INTO photos
-                 (event_id, rel_path, file_size, mtime_ms, width, height, face_count, indexed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (event_id, rel_path, file_size, mtime_ms, width, height, face_count, indexed_at,
+                  converted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 p.event_id,
                 p.rel_path,
@@ -144,7 +148,8 @@ impl Store {
                 p.width,
                 p.height,
                 faces.len() as i64,
-                p.indexed_at
+                p.indexed_at,
+                p.converted
             ],
         )
         .db()?;

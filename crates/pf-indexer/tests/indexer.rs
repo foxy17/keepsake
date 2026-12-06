@@ -844,6 +844,7 @@ fn scan_diff_classifies() {
         rel_path: f.rel_path.clone(),
         file_size: f.file_size,
         mtime_ms: f.mtime_ms,
+        converted: false,
     };
     let keep = get("keep.png");
     let grow = get("grow.png");

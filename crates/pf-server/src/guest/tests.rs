@@ -1252,6 +1252,7 @@ async fn download_refuses_paths_outside_the_folder() {
                 width: 30,
                 height: 20,
                 indexed_at: 1,
+                converted: false,
             },
             &[],
         )
@@ -1288,6 +1289,7 @@ fn add_photo(fx: &Fx, rel_path: &str) -> i64 {
                 width: 30,
                 height: 20,
                 indexed_at: 1,
+                converted: false,
             },
             &[],
         )
@@ -1922,6 +1924,7 @@ async fn zip_in_previews_mode_refuses_unsafe_names() {
                 width: 30,
                 height: 20,
                 indexed_at: 1,
+                converted: false,
             },
             &[],
         )
