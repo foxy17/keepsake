@@ -110,9 +110,12 @@ fn refresh_matches(
     selfie: &[f32],
     adjust: i8,
 ) -> pf_core::Result<Vec<PhotoMatch>> {
-    let excluded = state.store.list_excluded_photo_ids(event.id)?;
     let index = pf_indexer::ensure_index_loaded(&state.store, &state.registry, event.id)?;
     let index = index.read();
+    // Read the exclusions after taking the index lock: the indexer writes a photo's row before
+    // it takes the write lock to add its faces, so every id in the index we now hold is already
+    // in the database and covered by this snapshot.
+    let excluded = state.store.list_excluded_photo_ids(event.id)?;
     let loosest_threshold = threshold(event, GUEST_ADJUST_MAX);
     let loosest = index.search_expanded_excluding(selfie, loosest_threshold, &excluded);
     let mut allowed: HashSet<PhotoId> = loosest.iter().map(|m| m.photo_id).collect();
