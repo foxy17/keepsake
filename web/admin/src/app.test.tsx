@@ -321,6 +321,44 @@ describe('photos', () => {
     expect(tiles().filter((t) => t.getAttribute('data-excluded') === 'true').map(idOf)).toEqual(ids);
   });
 
+  it('a shift-click range starts at the photo last clicked, after a toggle removed a tile before it', async () => {
+    const api = mockAdminApi();
+    await api.setExclusion(1, { excluded: true, photo_ids: [5, 9, 30, 40], folder: null });
+    const set = vi.spyOn(api, 'setExclusion');
+    await openPhotos(api);
+    fireEvent.change(screen.getByTestId('photos-filter'), { target: { value: 'excluded' } });
+    await waitFor(() => expect(tiles().map(idOf)).toEqual([5, 9, 30, 40]));
+    const tile = (id: number) => tiles().find((t) => idOf(t) === id)!;
+
+    fireEvent.click(tile(30));
+    // Sharing 5 again drops it from "Not shared": every tile after it moves up one place.
+    fireEvent.click(within(tile(5)).getByTestId('photo-toggle'));
+    await waitFor(() => expect(tiles().map(idOf)).toEqual([9, 30, 40]));
+    fireEvent.click(tile(9), { shiftKey: true });
+
+    expect(screen.getByTestId('photos-selection').textContent).toContain('2 selected');
+    fireEvent.click(screen.getByTestId('photos-include-selected'));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith(1, { excluded: false, photo_ids: [9, 30], folder: null }));
+  });
+
+  it('a shift-click is a plain click when the last clicked photo has left the page', async () => {
+    const api = mockAdminApi();
+    await api.setExclusion(1, { excluded: true, photo_ids: [5, 9, 30], folder: null });
+    await openPhotos(api);
+    fireEvent.change(screen.getByTestId('photos-filter'), { target: { value: 'excluded' } });
+    await waitFor(() => expect(tiles().map(idOf)).toEqual([5, 9, 30]));
+    const tile = (id: number) => tiles().find((t) => idOf(t) === id)!;
+
+    fireEvent.click(tile(5));
+    fireEvent.click(within(tile(5)).getByTestId('photo-toggle'));
+    await waitFor(() => expect(tiles().map(idOf)).toEqual([9, 30]));
+    fireEvent.click(tile(30), { shiftKey: true });
+
+    expect(screen.getByTestId('photos-selection').textContent).toContain('1 selected');
+    expect(tile(30).className).toContain('selected');
+    expect(tile(9).className).not.toContain('selected');
+  });
+
   it('clears the selection', async () => {
     const all = await openPhotos(mockAdminApi());
     fireEvent.click(all[0]);
@@ -385,6 +423,44 @@ describe('photos', () => {
     await waitFor(() => expect(statusText()).toBe('20 photos are no longer shared.'));
     await waitFor(() => expect(folder.options[1].textContent).toBe('family (20, 20 not shared)'));
     expect(summary()).toBe('300 photos · 20 not shared');
+  });
+
+  it('asks before sharing a folder again, since that undoes photos marked one by one', async () => {
+    const api = mockAdminApi();
+    await api.setExclusion(1, { excluded: true, photo_ids: [2, 7], folder: null });
+    const set = vi.spyOn(api, 'setExclusion');
+    await openPhotos(api);
+    const folder = (await screen.findByTestId('photos-folder')) as HTMLSelectElement;
+    await waitFor(() => expect(folder.options[1]?.textContent).toBe('family (20, 2 not shared)'));
+    fireEvent.change(folder, { target: { value: 'family' } });
+    await waitFor(() => expect(tiles()).toHaveLength(20));
+
+    fireEvent.click(screen.getByTestId('photos-folder-include'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.getAttribute('aria-label')).toBe('Share all 20 photos in "family" with guests again?');
+    expect(dialog.textContent).toContain('2 of them are not shared now');
+    fireEvent.click(within(dialog).getByTestId('dialog-cancel'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(set).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('photos-folder-include'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByTestId('dialog-confirm'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith(1, { excluded: false, photo_ids: [], folder: 'family' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(statusText()).toBe('2 photos are shared again.'));
+    await waitFor(() => expect(folder.options[1].textContent).toBe('family (20, 0 not shared)'));
+  });
+
+  it('shares a folder with nothing withheld without asking', async () => {
+    const api = mockAdminApi();
+    const set = vi.spyOn(api, 'setExclusion');
+    await openPhotos(api);
+    const folder = (await screen.findByTestId('photos-folder')) as HTMLSelectElement;
+    await waitFor(() => expect(folder.options[1]?.textContent).toBe('family (20, 0 not shared)'));
+    fireEvent.change(folder, { target: { value: 'family' } });
+    fireEvent.click(screen.getByTestId('photos-folder-include'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(set).toHaveBeenCalledWith(1, { excluded: false, photo_ids: [], folder: 'family' }));
   });
 
   it('says when the cover was withdrawn', async () => {

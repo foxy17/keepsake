@@ -2,6 +2,7 @@ import type { AdminPhoto, EventAdmin, ExclusionRequest, PhotoFilter } from '@pho
 import { useEffect, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
+import { Dialog } from './Dialog';
 
 const PAGE = 60;
 
@@ -23,7 +24,10 @@ export function changeLine(changed: number, excluded: boolean, coverCleared: boo
 
 interface Selection {
   ids: Set<number>;
-  /** Index on the page of the last clicked tile, where a shift-click range starts. */
+  /**
+   * Id of the last clicked photo, where a shift-click range starts. An id, not a place on the page:
+   * a toggle under a filter can take tiles off the page and move the rest up.
+   */
   anchor: number | null;
 }
 const NO_SELECTION: Selection = { ids: new Set(), anchor: null };
@@ -39,6 +43,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [confirmShare, setConfirmShare] = useState(false);
   useEffect(() => setExcludedCount(event.excluded_count), [event.excluded_count]);
 
   const page = usePoll(
@@ -58,22 +63,26 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   function view(next: { filter?: PhotoFilter; folder?: string; offset?: number }) {
     if (next.filter !== undefined) setFilter(next.filter);
     if (next.folder !== undefined) setFolder(next.folder);
+    setConfirmShare(false);
     setOffset(next.offset ?? 0);
     setSel(NO_SELECTION);
   }
 
   function clickTile(index: number, shift: boolean) {
+    const id = items[index].id;
     setSel((prev) => {
       const ids = new Set(prev.ids);
-      if (shift && prev.anchor !== null && prev.anchor < items.length) {
-        const [from, to] = prev.anchor < index ? [prev.anchor, index] : [index, prev.anchor];
+      // An anchor no longer on the page makes this a plain click.
+      const anchor = shift && prev.anchor !== null ? items.findIndex((p) => p.id === prev.anchor) : -1;
+      if (anchor >= 0) {
+        const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
         for (let i = from; i <= to; i++) ids.add(items[i].id);
-      } else if (ids.has(items[index].id)) {
-        ids.delete(items[index].id);
+      } else if (ids.has(id)) {
+        ids.delete(id);
       } else {
-        ids.add(items[index].id);
+        ids.add(id);
       }
-      return { ids, anchor: index };
+      return { ids, anchor: id };
     });
   }
 
@@ -100,6 +109,13 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const n = selectedIds.length;
   const summary = plural(event.photo_count, 'photo') + (excludedCount > 0 ? ` · ${excludedCount.toLocaleString('en')} not shared` : '');
   const total = page.data?.total ?? 0;
+  const folderInfo = folder ? folders.data?.find((f) => f.path === folder) : undefined;
+
+  function shareFolder() {
+    // Sharing a folder again also shares photos in it that were marked one by one: say how many first.
+    if (folderInfo && folderInfo.excluded_count > 0) setConfirmShare(true);
+    else void apply({ excluded: false, photo_ids: [], folder }, true);
+  }
 
   return (
     <div class="card photos-panel">
@@ -175,12 +191,44 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
             class="btn small"
             data-testid="photos-folder-include"
             disabled={busy}
-            onClick={() => apply({ excluded: false, photo_ids: [], folder }, true)}
+            onClick={shareFolder}
           >
             Share this folder again
           </button>
           <span class="muted small">Photos added to this folder later are shared until you mark them.</span>
         </div>
+      )}
+      {confirmShare && folderInfo && (
+        <Dialog
+          title={
+            folderInfo.photo_count === 1
+              ? `Share the photo in "${folderInfo.path}" with guests again?`
+              : `Share all ${plural(folderInfo.photo_count, 'photo')} in "${folderInfo.path}" with guests again?`
+          }
+          onClose={() => setConfirmShare(false)}
+        >
+          <p>
+            {folderInfo.excluded_count.toLocaleString('en')} of them {folderInfo.excluded_count === 1 ? 'is' : 'are'} not
+            shared now, including any you marked one by one. Guests will see all of them.
+          </p>
+          <div class="dialog-actions">
+            <button type="button" class="btn ghost" data-testid="dialog-cancel" onClick={() => setConfirmShare(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="btn primary"
+              data-testid="dialog-confirm"
+              disabled={busy}
+              onClick={() => {
+                setConfirmShare(false);
+                void apply({ excluded: false, photo_ids: [], folder }, true);
+              }}
+            >
+              Share again
+            </button>
+          </div>
+        </Dialog>
       )}
 
       <div class="selection-bar" data-testid="photos-selection">

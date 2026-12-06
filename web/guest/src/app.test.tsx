@@ -663,9 +663,11 @@ describe('busy tunnel (429 from Cloudflare)', () => {
 
 describe('photos withdrawn by the owner', () => {
   /** A signed-in guest whose "Your photos" holds ids 1-5; the owner changes what is shared after the first beat. */
-  function setup(opts: { ids?: number[]; revs?: 'change' | 'same' } = {}) {
-    const photos = vi.fn(async () => page([1, 2, 3, 4, 5], 5, null));
-    const photoIds = vi.fn(async () => ({ ids: opts.ids ?? [1, 2, 4, 5] }));
+  function setup(
+    opts: { ids?: number[]; revs?: 'change' | 'same'; photos?: GuestApi['photos']; photoIds?: GuestApi['photoIds'] } = {},
+  ) {
+    const photos = vi.fn(opts.photos ?? (async () => page([1, 2, 3, 4, 5], 5, null)));
+    const photoIds = vi.fn(opts.photoIds ?? (async () => ({ ids: opts.ids ?? [1, 2, 4, 5] })));
     let beats = 0;
     const heartbeat = vi.fn(async () => {
       beats += 1;
@@ -726,6 +728,89 @@ describe('photos withdrawn by the owner', () => {
     await ownerChangesSharing();
     expect(photos).toHaveBeenCalledTimes(2);
     expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine', offset: 0 }));
+  });
+
+  it('retries a failed refresh on a later heartbeat with the same revision', async () => {
+    let calls = 0;
+    const { photoIds } = setup({
+      photoIds: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('network down');
+        return { ids: [1, 2, 4, 5] };
+      },
+    });
+    await advance(0);
+    await ownerChangesSharing();
+    expect(photoIds).toHaveBeenCalledTimes(1);
+    expect(tile(3)).not.toBeNull();
+
+    // The next beat repeats revision 2: the refresh runs again and this time lands.
+    await ownerChangesSharing();
+    expect(photoIds).toHaveBeenCalledTimes(2);
+    expect(tile(3)).toBeNull();
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(4);
+
+    // Once applied, the same revision does not refresh again.
+    await ownerChangesSharing();
+    expect(photoIds).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops withdrawn photos even when the restart after a re-share fails', async () => {
+    let calls = 0;
+    const { photos } = setup({
+      ids: [1, 9, 2, 4, 5],
+      photos: async () => {
+        calls += 1;
+        if (calls === 2) throw new Error('network down');
+        return calls === 1 ? page([1, 2, 3, 4, 5]) : page([1, 9, 2, 4, 5]);
+      },
+    });
+    await advance(0);
+    await ownerChangesSharing();
+    expect(photos).toHaveBeenCalledTimes(2);
+    expect(tile(3)).toBeNull();
+    expect(screen.getAllByTestId('photo-tile').map((t) => Number(t.getAttribute('data-photo-id')))).toEqual([1, 2, 4, 5]);
+
+    // The next beat tries again and brings in the re-shared photo.
+    await ownerChangesSharing();
+    expect(photos).toHaveBeenCalledTimes(3);
+    expect(screen.getAllByTestId('photo-tile').map((t) => Number(t.getAttribute('data-photo-id')))).toEqual([1, 9, 2, 4, 5]);
+  });
+
+  it('a Select all answered before a refresh does not select a withdrawn photo', async () => {
+    let answer!: (r: { ids: number[] }) => void;
+    let calls = 0;
+    setup({
+      photoIds: () => {
+        calls += 1;
+        // The first call is Select all, whose answer (made before the change) arrives late.
+        if (calls === 1) return new Promise((r) => (answer = r));
+        return Promise.resolve({ ids: [1, 2, 4, 5] });
+      },
+    });
+    await advance(0);
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    await ownerChangesSharing();
+    expect(tile(3)).toBeNull();
+
+    await act(async () => answer({ ids: [1, 2, 3, 4, 5] }));
+    await advance(0);
+    expect(screen.getByTestId('selected-count').textContent).toBe('4 selected');
+    expect(screen.getByTestId('download-selected').textContent).toBe('Download selected (4)');
+  });
+
+  it('a Select all answered after a tab change is dropped', async () => {
+    let answer!: (r: { ids: number[] }) => void;
+    const photoIds = vi.fn(() => new Promise<{ ids: number[] }>((r) => (answer = r)));
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2, 3]), photoIds })} />);
+    await screen.findAllByTestId('photo-tile');
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    fireEvent.click(screen.getByTestId('tab-all'));
+    fireEvent.click(await screen.findByTestId('select-toggle'));
+    await act(async () => answer({ ids: [1, 2, 3] }));
+    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toBe('Tap photos to select'));
   });
 
   it('ignores the first revision it sees', async () => {
