@@ -201,7 +201,7 @@ fn sample_set(e: &Env) {
     png(&e.photos, "sub/b.png", RED, GREEN);
     png(&e.photos, "sub/deep/c.png", BLACK, BLACK);
     fs::write(e.photos.join("notes.txt"), "not a photo").unwrap();
-    fs::write(e.photos.join("d.heic"), "not supported").unwrap();
+    fs::write(e.photos.join("d.cr2"), "not supported").unwrap();
 }
 
 #[tokio::test]
