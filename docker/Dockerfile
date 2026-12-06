@@ -44,7 +44,8 @@ RUN npm run build
 # rustfmt/clippy, which would make rustup download a second toolchain on top of the one the
 # image already has (the current stable, which meets the ort MSRV and edition 2024).
 FROM rust:1-trixie AS build
-# libheif for the default `heic` feature, found through pkg-config.
+# libheif for the default `heic` feature, found through pkg-config. libheif-dev pulls in
+# libheif1 and its libde265 decoder plugin, never the x265 encoder (a Recommends).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libheif-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
@@ -73,6 +74,11 @@ RUN --mount=type=cache,id=keepsake-cargo-registry-$TARGETPLATFORM,target=/usr/lo
 # against are present (ONNX Runtime is C++ and needs libstdc++6, which the slim image has).
 # ca-certificates: HTTPS for the first-run model download and the cloudflared download.
 FROM debian:trixie-slim
+# HEIC support: libheif1 is libheif (LGPL-3.0) and libheif-plugin-libde265 its HEVC decoder
+# (libde265, LGPL-3.0). libheif1 already depends on the libde265 plugin, and on an AV1 decoder
+# plugin (Debian picks libheif-plugin-dav1d, BSD-2-Clause; Keepsake does not read AVIF).
+# --no-install-recommends keeps libheif-plugin-x265 (a GPL encoder, only a Recommends) out.
+# The licence texts stay in /usr/share/doc/*/copyright.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libheif1 libheif-plugin-libde265 \
     && rm -rf /var/lib/apt/lists/*
@@ -87,6 +93,9 @@ COPY --from=build /usr/local/bin/photofinder /usr/local/bin/photofinder
 RUN set -e; \
     if command -v ldd >/dev/null; then ldd /usr/local/bin/photofinder; fi; \
     photofinder --version
+# HEIC must work in the image: fails the build if libheif or the libde265 plugin is missing.
+RUN photofinder formats | tee /dev/stderr | grep -q "HEIC: yes"
+COPY THIRD-PARTY-NOTICES.md /usr/share/doc/keepsake/THIRD-PARTY-NOTICES.md
 
 # PHOTOFINDER_PORT pins the listeners to 8470 (dashboard) and 8471 (guests), the ports this
 # image exposes. Without it the app would use the Port saved in the dashboard, and a change

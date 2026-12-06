@@ -6,33 +6,48 @@
 .DESCRIPTION
     Runs scripts\build.ps1, then copies into dist\photofinder-windows-x64\:
       - photofinder.exe (the web front ends are embedded in it)
+      - heif.dll and libde265.dll (HEIC support, LGPL-3.0, shipped as separate DLLs so they
+        can be replaced), from the vcpkg install made by scripts\setup-libheif.ps1. They are
+        copied from vcpkg here as well as by build.ps1, so -SkipBuild works after a plain
+        cargo build.
       - every *.dll the build placed next to it in target\release. Today that is
         DirectML.dll: ONNX Runtime is linked statically, but imports DirectML.dll, so the exe
         does not start without it. In target\release it is a symlink into the ort download
         cache; the real file is copied.
-      - the Microsoft C++ runtime DLLs the exe imports (MSVCP140*.dll, VCRUNTIME140*.dll),
-        app-local from the Visual Studio redist folder, so the exe also starts on a PC that
-        never installed the "Microsoft Visual C++ Redistributable". Windows 10/11 already
-        include the universal CRT (api-ms-win-crt-*).
-      - README.md
-    Finally it checks that every DLL the exe needs is either shipped or part of Windows, and
-    zips the folder.
+      - the Microsoft C++ runtime DLLs imported by any shipped binary (the exe, heif.dll and
+        libde265.dll are all C++): MSVCP140*.dll, VCRUNTIME140*.dll, app-local from the
+        Visual Studio redist folder, so the exe also starts on a PC that never installed the
+        "Microsoft Visual C++ Redistributable". Windows 10/11 already include the universal
+        CRT (api-ms-win-crt-*).
+      - licenses\libheif.txt and licenses\libde265.txt (the vcpkg copyright files),
+        THIRD-PARTY-NOTICES.md and README.md
+    Then it checks that:
+      - every DLL a shipped binary needs is either shipped or part of Windows,
+      - no shipped file is named like x265, x264 or aom (GPL or unneeded codecs),
+      - `photofinder.exe formats`, run from the package folder with PATH set to System32
+        only, exits 0 and prints "HEIC: yes" ("HEIC: no (not included ...)" with -NoHeic),
+    and zips the folder.
 
 .PARAMETER SkipBuild
     Package the existing build instead of running build.ps1 first.
+
+.PARAMETER NoHeic
+    Package a build without HEIC support (build.ps1 -NoHeic): no libheif DLLs or licences.
 
 .EXAMPLE
     pwsh scripts/package.ps1
 #>
 [CmdletBinding()]
 param(
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$NoHeic
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'heic-dlls.ps1')
 $name = 'photofinder-windows-x64'
 $dist = Join-Path $root 'dist'
 $out = Join-Path $dist $name
@@ -41,7 +56,7 @@ $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Pa
 $release = Join-Path $targetDir 'release'
 
 if (-not $SkipBuild) {
-    & (Join-Path $PSScriptRoot 'build.ps1')
+    & (Join-Path $PSScriptRoot 'build.ps1') -NoHeic:$NoHeic
 }
 
 $exe = Join-Path $release 'photofinder.exe'
@@ -93,21 +108,42 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Copy-RealFile $exe $out
+if (-not $NoHeic) {
+    Copy-HeicDlls -Destination $out
+}
 foreach ($dll in Get-ChildItem -Path $release -Filter '*.dll' -File) {
+    # The HEIC DLLs come from vcpkg above; a -NoHeic package must not pick up stale copies.
+    if ($script:HeicDllNames -contains $dll.Name.ToLowerInvariant()) { continue }
     Copy-RealFile $dll.FullName $out
 }
 
+# The C++ runtime DLLs any shipped binary imports.
 $vs = Find-VisualStudio
 $crtNames = Get-ChildItem -Path $vs.Crt -Filter '*.dll' | ForEach-Object { $_.Name.ToLowerInvariant() }
-$imports = Get-ImportedDlls $vs.Dumpbin (Join-Path $out 'photofinder.exe')
-foreach ($dll in $imports) {
-    if ($crtNames -contains $dll.ToLowerInvariant()) {
-        Copy-RealFile (Join-Path $vs.Crt $dll) $out
+$crtNeeded = @()
+foreach ($binary in Get-ChildItem -Path $out -Include '*.exe', '*.dll' -File -Recurse) {
+    foreach ($dll in Get-ImportedDlls $vs.Dumpbin $binary.FullName) {
+        if ($crtNames -contains $dll.ToLowerInvariant()) { $crtNeeded += $dll.ToLowerInvariant() }
     }
+}
+foreach ($dll in $crtNeeded | Sort-Object -Unique) {
+    Copy-RealFile (Join-Path $vs.Crt $dll) $out
 }
 
 Copy-Item (Join-Path $root 'README.md') $out
 Write-Host '  README.md'
+Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $out
+Write-Host '  THIRD-PARTY-NOTICES.md'
+if (-not $NoHeic) {
+    $licenses = Join-Path $out 'licenses'
+    New-Item -ItemType Directory -Force $licenses | Out-Null
+    foreach ($port in 'libheif', 'libde265') {
+        $src = Join-Path (Get-HeicInstalledDir) "share\$port\copyright"
+        if (-not (Test-Path -LiteralPath $src)) { throw "$src not found (licence text for $port)." }
+        Copy-Item -LiteralPath $src (Join-Path $licenses "$port.txt")
+        Write-Host "  licenses\$port.txt"
+    }
+}
 
 # Every imported DLL must be shipped or come with Windows.
 Write-Host '==> Checking imported DLLs' -ForegroundColor Cyan
@@ -129,6 +165,32 @@ if ($missing) {
     throw "These DLLs are needed but not in the package:`n  $($missing -join "`n  ")"
 }
 Write-Host '  OK'
+
+# No GPL HEVC/H.264 encoders (x265, x264) and no AV1 codec (aom) may ship.
+Write-Host '==> Checking for unwanted codecs' -ForegroundColor Cyan
+$codecs = Get-ChildItem -Path $out -File -Recurse | Where-Object { $_.Name -match 'x265|x264|aom' }
+if ($codecs) {
+    throw "The package must not contain these files:`n  $(($codecs | ForEach-Object FullName) -join "`n  ")"
+}
+Write-Host '  OK'
+
+# The package must run on its own: only Windows' own folder on PATH, nothing from vcpkg,
+# Visual Studio or the build folder.
+Write-Host '==> photofinder.exe formats (PATH = System32 only)' -ForegroundColor Cyan
+$expected = if ($NoHeic) { 'HEIC: no (not included in this build)' } else { 'HEIC: yes' }
+$savedPath = $env:Path
+try {
+    $env:Path = Join-Path $env:SystemRoot 'System32'
+    $formats = & (Join-Path $out 'photofinder.exe') formats 2>&1 | Out-String
+    $code = $LASTEXITCODE
+}
+finally {
+    $env:Path = $savedPath
+}
+$formats.TrimEnd() -split "`r?`n" | ForEach-Object { Write-Host "  $_" }
+if ($code -ne 0 -or -not $formats.Contains($expected)) {
+    throw "photofinder.exe formats failed (exit code $code); expected `"$expected`"."
+}
 
 Compress-Archive -Path $out -DestinationPath $zip -CompressionLevel Optimal
 Write-Host "Packaged $out" -ForegroundColor Green

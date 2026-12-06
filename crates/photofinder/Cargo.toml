@@ -12,8 +12,10 @@ heic = ["pf-server/heic", "pf-eval/heic"]
 pf-server.workspace = true
 pf-eval.workspace = true
 pf-core.workspace = true
+pf-imaging.workspace = true
 clap = { workspace = true, features = ["derive", "env"] }
 tokio.workspace = true
+tracing.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true
 
