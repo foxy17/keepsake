@@ -9,6 +9,12 @@
 //! opened (missing, or resolving outside the event folder through a link; see
 //! [`open_original`]) are skipped and listed in a final `MISSING.txt`.
 //!
+//! A converted (HEIC) photo is added as its JPEG copy from the data folder (see
+//! [`open_converted`]), named like its source with a `.jpg` extension
+//! (`ceremony/IMG_1234.jpg`); the HEIC itself is never read. A missing copy is listed in
+//! `MISSING.txt` under the source's path. A name that collides with another entry gets the
+//! photo id added, as for previews.
+//!
 //! Only photos shared with guests are included: the request is resolved with the shared-only
 //! query, and each entry is checked again just before its file is opened, so a photo the owner
 //! stops sharing while a long download is streaming is left out (silently, like an unknown id).
@@ -30,7 +36,7 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
 use futures_util::StreamExt;
 use pf_core::api::{DownloadMode, LogKind};
-use pf_core::types::PhotoId;
+use pf_core::types::{EventId, PhotoId};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, DuplexStream};
@@ -38,7 +44,7 @@ use tokio::sync::oneshot;
 use tokio_util::io::ReaderStream;
 
 use super::images::downloads_disabled;
-use super::original::{Opened, open_original};
+use super::original::{Opened, open_converted, open_original};
 use super::{SlugPath, invalid, is_inside, log, log_entry, may_open, page_or_json, with_jpg_ext};
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
@@ -68,6 +74,12 @@ enum Source {
     Cache(PathBuf),
     /// `rel_path` inside this event folder, opened with [`open_original`].
     Original(Arc<str>),
+    /// The JPEG copy of a converted (HEIC) photo of `event` under the cache folder `cache`,
+    /// opened with [`open_converted`]. Never the HEIC source.
+    Converted {
+        cache: Arc<std::path::Path>,
+        event: EventId,
+    },
 }
 
 pub(super) async fn zip(
@@ -118,6 +130,7 @@ async fn start(
         .collect();
 
     let folder: Arc<str> = session.event.photo_dir.as_str().into();
+    let cache: Arc<std::path::Path> = state.cache_dir().into();
     let mut names = HashSet::new();
     let items: Vec<Item> = photos
         .into_iter()
@@ -128,6 +141,14 @@ async fn start(
                         pf_indexer::cache_paths(&state.cache_dir(), p.event_id, p.id);
                     (with_jpg_ext(&p.rel_path), Source::Cache(preview))
                 }
+                // A converted (HEIC) photo is sent only as its JPEG copy, named `<stem>.jpg`.
+                _ if p.converted => (
+                    with_jpg_ext(&p.rel_path),
+                    Source::Converted {
+                        cache: cache.clone(),
+                        event: p.event_id,
+                    },
+                ),
                 _ => (p.rel_path.clone(), Source::Original(folder.clone())),
             };
             // A path that could leave the folder is never used as an entry name either.
@@ -260,6 +281,9 @@ where
         let opened = match &item.source {
             Some(Source::Cache(path)) => open_regular(path).await,
             Some(Source::Original(folder)) => open_original(folder, &item.rel_path).await.ok(),
+            Some(Source::Converted { cache, event }) => {
+                open_converted(cache, *event, item.photo_id).await.ok()
+            }
             None => None,
         };
         let Some(Opened {
