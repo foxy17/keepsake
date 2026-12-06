@@ -2583,6 +2583,69 @@ async fn settings_get_patch_validate() {
     );
 }
 
+/// (401 count, 429 count) of `statuses`; panics on anything else.
+fn refused_and_limited(statuses: &[StatusCode]) -> (usize, usize) {
+    for s in statuses {
+        assert!(
+            *s == StatusCode::UNAUTHORIZED || *s == StatusCode::TOO_MANY_REQUESTS,
+            "{statuses:?}"
+        );
+    }
+    let refused = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::UNAUTHORIZED)
+        .count();
+    (refused, statuses.len() - refused)
+}
+
+#[tokio::test]
+async fn concurrent_wrong_admin_logins_respect_the_limit() {
+    let app = test_app().await;
+    app.state
+        .store
+        .set_setting(keys::EXPOSE_ADMIN, "true")
+        .unwrap();
+    let attempt = |ip: &'static str, password: &'static str| {
+        let mut req = request("POST", "/login", None, Some(json!({"password": password})));
+        req.headers_mut()
+            .insert("cf-connecting-ip", ip.parse().unwrap());
+        call(&app.public, req)
+    };
+    let statuses: Vec<StatusCode> =
+        futures_util::future::join_all((0..30).map(|_| attempt("198.51.100.40", "guess")))
+            .await
+            .iter()
+            .map(|r| r.status())
+            .collect();
+    assert_eq!(refused_and_limited(&statuses), (10, 20), "{statuses:?}");
+    // The right password from another address still works.
+    assert_eq!(
+        attempt("198.51.100.41", ADMIN_PASSWORD).await.status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn concurrent_wrong_current_passwords_respect_the_limit() {
+    let app = test_app().await;
+    let mine = app.admin_cookie().await;
+    let attempts = (0..25).map(|_| {
+        api(
+            &app,
+            "POST",
+            "/settings/password",
+            Some(&mine),
+            Some(json!({"current": "wrong", "new": "brand-new-pw"})),
+        )
+    });
+    let statuses: Vec<StatusCode> = futures_util::future::join_all(attempts)
+        .await
+        .iter()
+        .map(|r| r.status())
+        .collect();
+    assert_eq!(refused_and_limited(&statuses), (10, 15), "{statuses:?}");
+}
+
 #[tokio::test]
 async fn change_admin_password_invalidates_other_sessions() {
     let app = test_app().await;

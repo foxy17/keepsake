@@ -12,7 +12,7 @@ use pf_core::config::{ADMIN_FAIL_LIMIT, ADMIN_SESSION_DAYS, FAIL_WINDOW_SECS};
 
 use super::invalid;
 use crate::auth::{
-    ADMIN_COOKIE, AdminSession, admin_cookie, hash_password, new_token, verify_password,
+    ADMIN_COOKIE, AdminSession, AttemptLock, admin_cookie, hash_password, new_token, verify_limited,
 };
 use crate::client::ClientInfo;
 use crate::config::{Surface, keys};
@@ -52,6 +52,12 @@ async fn admin_hash(state: &AppState) -> ApiResult<Option<String>> {
 /// `admin:{ip}` failed-login limiter key and window.
 fn limiter_key(client: &ClientInfo) -> String {
     format!("admin:{}", client.ip)
+}
+
+/// Serializes this address's password attempts. Take it before [`check_not_blocked`] and hold
+/// it until after [`record_failure`], so parallel guesses cannot all pass the check first.
+pub(crate) async fn attempt_lock(client: &ClientInfo) -> AttemptLock {
+    AttemptLock::acquire(&limiter_key(client)).await
 }
 
 const FAIL_WINDOW: Duration = Duration::from_secs(FAIL_WINDOW_SECS);
@@ -154,9 +160,10 @@ pub(crate) async fn login(
     jar: SignedCookieJar,
     super::ApiJson(body): super::ApiJson<PasswordBody>,
 ) -> ApiResult<(SignedCookieJar, StatusCode)> {
+    let _attempt = attempt_lock(&client).await;
     check_not_blocked(&state, &client)?;
     let ok = match admin_hash(&state).await? {
-        Some(hash) => verify_password(body.password, hash).await,
+        Some(hash) => verify_limited(body.password, hash).await,
         None => false,
     };
     if !ok {

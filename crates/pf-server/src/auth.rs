@@ -3,6 +3,9 @@
 //! A session token is 32 random bytes, base64url. The cookie carries the token (signed with the
 //! app's cookie key); the database stores only SHA-256 of the token string.
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+
 use axum::extract::FromRequestParts;
 use axum::extract::{OptionalFromRequestParts, RawPathParams};
 use axum::http::StatusCode;
@@ -14,6 +17,7 @@ use pf_core::api::EventStatus;
 use pf_core::config::ADMIN_SESSION_DAYS;
 use pf_store::{EventRow, GuestRow};
 use sha2::{Digest, Sha256};
+use tokio::sync::{OwnedMutexGuard, Semaphore};
 
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
@@ -82,6 +86,62 @@ pub async fn verify_password(pw: String, hash: String) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+/// At most this many Argon2 verifications run at once (each takes ~19 MiB and a core).
+static VERIFY_SLOTS: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(std::thread::available_parallelism().map_or(4, |n| n.get())));
+
+/// `verify_password` behind [`VERIFY_SLOTS`], so a burst of attempts queues instead of
+/// allocating memory for every request at once. Used by every password check that a client
+/// can repeat (guest enter, admin login, admin password change).
+pub(crate) async fn verify_limited(password: String, hash: String) -> bool {
+    let Ok(_slot) = VERIFY_SLOTS.acquire().await else {
+        return false;
+    };
+    verify_password(password, hash).await
+}
+
+type KeyLocks = StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
+
+/// One async lock per rate-limit key; entries are removed when nobody holds or waits on them.
+static ATTEMPT_LOCKS: LazyLock<KeyLocks> = LazyLock::new(KeyLocks::default);
+
+/// Serializes password attempts for one rate-limit key (for example `pw:{ip}:{event}` or
+/// `admin:{ip}`) from the limit check to the failure count, so parallel guesses cannot all
+/// pass the check before any of them is counted. Other keys are not affected.
+pub(crate) struct AttemptLock {
+    key: String,
+    lock: Arc<tokio::sync::Mutex<()>>,
+    guard: Option<OwnedMutexGuard<()>>,
+}
+
+impl AttemptLock {
+    pub(crate) async fn acquire(key: &str) -> Self {
+        let lock = ATTEMPT_LOCKS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.to_owned())
+            .or_default()
+            .clone();
+        let guard = lock.clone().lock_owned().await;
+        AttemptLock {
+            key: key.to_owned(),
+            lock,
+            guard: Some(guard),
+        }
+    }
+}
+
+impl Drop for AttemptLock {
+    fn drop(&mut self) {
+        self.guard.take();
+        let mut locks = ATTEMPT_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        // Clones are only made under the map lock: 2 means the map and us, nobody waiting.
+        if Arc::strong_count(&self.lock) == 2 {
+            locks.remove(&self.key);
+        }
+    }
 }
 
 /// The token in a signed cookie, if the cookie is present and its signature checks out.
@@ -483,6 +543,23 @@ mod tests {
         assert!(verify_password("hunter22".into(), hash.clone()).await);
         assert!(!verify_password("hunter23".into(), hash).await);
         assert!(!verify_password("x".into(), "not a hash".into()).await);
+    }
+
+    fn lock_held(key: &str) -> bool {
+        ATTEMPT_LOCKS.lock().unwrap().contains_key(key)
+    }
+
+    #[tokio::test]
+    async fn attempt_locks_are_removed_when_free() {
+        let key = "unit:attempt-lock";
+        let first = AttemptLock::acquire(key).await;
+        assert!(lock_held(key));
+        let waiter = tokio::spawn(AttemptLock::acquire(key));
+        tokio::task::yield_now().await;
+        drop(first);
+        assert!(lock_held(key), "a waiter still needs the lock");
+        drop(waiter.await.unwrap());
+        assert!(!lock_held(key));
     }
 
     #[test]

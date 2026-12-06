@@ -7,9 +7,11 @@ use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use pf_core::api::{ChangePassword, GlobalSettings, GlobalSettingsPatch};
 
-use super::auth::{check_new_password, check_not_blocked, record_failure, wrong_password};
+use super::auth::{
+    attempt_lock, check_new_password, check_not_blocked, record_failure, wrong_password,
+};
 use super::{ApiJson, invalid};
-use crate::auth::{AdminSession, hash_password, verify_password};
+use crate::auth::{AdminSession, hash_password, verify_limited};
 use crate::client::ClientInfo;
 use crate::config::{StoredSettings, detector_setting, keys};
 use crate::error::{ApiResult, db};
@@ -92,10 +94,11 @@ pub(crate) async fn change_password(
     client: ClientInfo,
     ApiJson(body): ApiJson<ChangePassword>,
 ) -> ApiResult<StatusCode> {
+    let _attempt = attempt_lock(&client).await;
     check_not_blocked(&state, &client)?;
     let hash = db(&state, |s| s.get_setting(keys::ADMIN_PASSWORD_HASH)).await?;
     let ok = match hash {
-        Some(h) => verify_password(body.current, h).await,
+        Some(h) => verify_limited(body.current, h).await,
         None => false,
     };
     if !ok {
