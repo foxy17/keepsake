@@ -107,6 +107,20 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction().db()?;
         let mut ev = get_event(&tx, id)?.ok_or(Error::NotFound)?;
+        if let Some(Some(cover)) = u.cover_photo_id {
+            let excluded: bool = tx
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM photos p JOIN photo_exclusions x
+                         ON x.event_id = p.event_id AND x.rel_path = p.rel_path
+                     WHERE p.id = ?1)",
+                    [cover],
+                    |r| r.get(0),
+                )
+                .db()?;
+            if excluded {
+                return Err(Error::Invalid("cover_excluded".into()));
+            }
+        }
         if let Some(v) = u.name {
             ev.name = v;
         }
@@ -168,21 +182,42 @@ impl Store {
         Ok(())
     }
 
+    /// `photos` counts every indexed photo; `excluded` those of them the owner chose not to
+    /// share (exclusion rows of paths that are not indexed right now do not count).
     pub fn event_counts(&self, id: EventId) -> Result<EventCounts> {
         self.conn()
             .query_row(
                 "SELECT (SELECT COUNT(*) FROM photos WHERE event_id = ?1),
                         (SELECT COUNT(*) FROM faces WHERE event_id = ?1),
-                        (SELECT COUNT(*) FROM guests WHERE event_id = ?1)",
+                        (SELECT COUNT(*) FROM guests WHERE event_id = ?1),
+                        (SELECT COUNT(*) FROM photos p JOIN photo_exclusions x
+                             ON x.event_id = p.event_id AND x.rel_path = p.rel_path
+                         WHERE p.event_id = ?1)",
                 [id],
                 |r| {
                     Ok(EventCounts {
                         photos: r.get(0)?,
                         faces: r.get(1)?,
                         guests: r.get(2)?,
+                        excluded: r.get(3)?,
                     })
                 },
             )
             .db()
+    }
+
+    /// Goes up by one whenever the event's set of excluded photos changes; `0` for an unknown
+    /// event. Guests' open pages poll it to drop photos the owner stopped sharing.
+    pub fn exclusion_rev(&self, id: EventId) -> Result<i64> {
+        let rev: Option<i64> = self
+            .conn()
+            .query_row(
+                "SELECT exclusion_rev FROM events WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?;
+        Ok(rev.unwrap_or(0))
     }
 }
