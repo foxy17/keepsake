@@ -2026,3 +2026,5 @@ async fn zip_stops_during_checksum_pass_when_client_disconnects() {
     let read = super::zip::FILE_BYTES_READ.load(Ordering::SeqCst) - read_before;
     assert!(read < SIZE / 2, "read {read} bytes");
 }
+
+mod exclusion;

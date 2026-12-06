@@ -2,6 +2,7 @@
 //!
 //! `scope=mine`: the guest's matches, best score first; recomputing them also refreshes the
 //! guest's allowed set. `scope=all`: the whole event by `rel_path`, only when the owner allows it.
+//! Both list only photos shared with guests; the totals count only those.
 
 use std::collections::HashMap;
 
@@ -50,8 +51,8 @@ pub(super) async fn photos(
             }
             let (rows, total) = db(&state, move |s| {
                 Ok((
-                    s.list_photos(event, offset, limit)?,
-                    s.event_counts(event)?.photos,
+                    s.list_shared_photos(event, offset, limit)?,
+                    s.count_shared_photos(event)?,
                 ))
             })
             .await?;
@@ -78,7 +79,7 @@ pub(super) async fn photos(
             let end = offset.saturating_add(to_u32(page.len()));
             let scores: HashMap<i64, f32> = page.iter().map(|m| (m.photo_id, m.score)).collect();
             let ids: Vec<i64> = page.iter().map(|m| m.photo_id).collect();
-            let rows = db(&state, move |s| s.get_photos_by_ids(event, &ids)).await?;
+            let rows = db(&state, move |s| s.get_shared_photos_by_ids(event, &ids)).await?;
             let items = rows
                 .into_iter()
                 .map(|p| PhotoItem {
@@ -116,7 +117,7 @@ pub(super) async fn photo_ids(
                 return Err(all_photos_disabled());
             }
             let event = session.event.id;
-            db(&state, move |s| s.list_photo_ids(event)).await?
+            db(&state, move |s| s.list_shared_photo_ids(event)).await?
         }
         Scope::Mine => guest_matches(&state, &session, q.adjust)
             .await?

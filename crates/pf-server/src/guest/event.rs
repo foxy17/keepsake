@@ -39,7 +39,7 @@ pub(super) async fn event_info(
 }
 
 /// The preview of the owner-picked cover photo; 404 when none is set, the event is closed, or
-/// the id is not a photo of this event.
+/// the id is not a shared photo of this event.
 pub(super) async fn cover(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
@@ -52,7 +52,7 @@ pub(super) async fn cover(
         _ => return Err(ApiError::not_found()),
     };
     let event_id = ev.id;
-    db(&state, move |s| s.get_photo(event_id, photo_id))
+    db(&state, move |s| s.get_shared_photo(event_id, photo_id))
         .await?
         .ok_or_else(ApiError::not_found)?;
     let (_, preview) = pf_indexer::cache_paths(&state.cache_dir(), event_id, photo_id);

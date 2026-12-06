@@ -4,7 +4,13 @@
 //! ([`GuestSession`]). With "All photos" off, a guest may open only photos in their matching set
 //! at the loosest threshold they can reach (`adjust = +GUEST_ADJUST_MAX`); see
 //! [`accessible_photo`].
+//!
+//! A photo the owner marked as not shared does not exist for guests: this module reads photos
+//! only through the store's `*_shared_*` queries and searches with
+//! `search_expanded_excluding`, so every route answers an excluded id exactly like an unknown
+//! one, from the moment it is excluded (also for a guest whose allowed set still holds it).
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use axum::Router;
@@ -38,6 +44,11 @@ mod tests;
 
 /// Thumbnails and previews: a changed file gets a new photo id and ids are never reused
 /// (AUTOINCREMENT, migration 002), so an image URL always names the same picture.
+///
+/// Excluding a photo does not change this. The server refuses an excluded photo at once and an
+/// open guest page drops it within one heartbeat (`X-Exclusion-Rev`), but bytes a browser
+/// already holds cannot be recalled; revalidating instead would cost one request per thumbnail
+/// per visit through a tunnel with a request cap.
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
 /// Every row of the Guest HTTP table.
@@ -85,7 +96,13 @@ fn threshold(event: &EventRow, adjust: i8) -> f32 {
 }
 
 /// Blocking: the guest's matches at `adjust`, best score first. Also replaces the guest's
-/// allowed set with the matches at the loosest reachable threshold.
+/// allowed set with the matches at the loosest reachable threshold. Photos that are not shared
+/// neither match nor feed the query expansion, so they are never in the matches or their count.
+///
+/// The allowed set also keeps the not-shared photos the guest would match if they were shared.
+/// That grants nothing while they are excluded (every route reads photos through the shared-only
+/// queries, so they are refused like unknown ids), but sharing one again restores it at once,
+/// without waiting for the guest's next search.
 fn refresh_matches(
     state: &AppState,
     event: &EventRow,
@@ -93,16 +110,27 @@ fn refresh_matches(
     selfie: &[f32],
     adjust: i8,
 ) -> pf_core::Result<Vec<PhotoMatch>> {
+    let excluded = state.store.list_excluded_photo_ids(event.id)?;
     let index = pf_indexer::ensure_index_loaded(&state.store, &state.registry, event.id)?;
     let index = index.read();
-    let loosest = index.search_expanded(selfie, threshold(event, GUEST_ADJUST_MAX));
-    state
-        .guest_mem
-        .set_allowed(guest, loosest.iter().map(|m| m.photo_id).collect());
+    let loosest_threshold = threshold(event, GUEST_ADJUST_MAX);
+    let loosest = index.search_expanded_excluding(selfie, loosest_threshold, &excluded);
+    let mut allowed: HashSet<PhotoId> = loosest.iter().map(|m| m.photo_id).collect();
+    if !excluded.is_empty() {
+        let unfiltered =
+            index.search_expanded_excluding(selfie, loosest_threshold, &HashSet::new());
+        allowed.extend(
+            unfiltered
+                .into_iter()
+                .map(|m| m.photo_id)
+                .filter(|id| excluded.contains(id)),
+        );
+    }
+    state.guest_mem.set_allowed(guest, allowed);
     if adjust >= GUEST_ADJUST_MAX {
         Ok(loosest)
     } else {
-        Ok(index.search_expanded(selfie, threshold(event, adjust)))
+        Ok(index.search_expanded_excluding(selfie, threshold(event, adjust), &excluded))
     }
 }
 
@@ -128,7 +156,8 @@ async fn guest_matches(
     .map_err(ApiError::from)
 }
 
-/// The access rule for one photo: it belongs to the session's event and, when "All photos"
+/// The access rule for one photo: it belongs to the session's event, it is shared with guests
+/// (checked on every request, not only when the allowed set was built) and, when "All photos"
 /// is off, it is in the guest's allowed set. Anything else is 404 `not_found`.
 async fn accessible_photo(
     state: &AppState,
@@ -139,12 +168,13 @@ async fn accessible_photo(
         return Err(ApiError::not_found());
     }
     let event = session.event.id;
-    db(state, move |s| s.get_photo(event, id))
+    db(state, move |s| s.get_shared_photo(event, id))
         .await?
         .ok_or_else(ApiError::not_found)
 }
 
-/// The allowed-set half of the access rule (the event half is checked by the query).
+/// The allowed-set half of the access rule (the event and shared halves are checked by the
+/// query).
 fn may_open(state: &AppState, session: &GuestSession, id: PhotoId) -> bool {
     session.event.allow_all_photos || state.guest_mem.allowed(session.guest.id, id)
 }
