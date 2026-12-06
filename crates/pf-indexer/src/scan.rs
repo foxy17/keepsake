@@ -177,19 +177,20 @@ pub(crate) fn mtime_ms(meta: &Metadata) -> i64 {
 /// Dot-files and dot-folders everywhere; on Windows also entries with the hidden attribute
 /// (which covers `$RECYCLE.BIN` and `System Volume Information`).
 fn is_hidden(entry: &DirEntry) -> bool {
-    if entry.file_name().to_string_lossy().starts_with('.') {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        if let Ok(meta) = entry.metadata()
-            && meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
-        {
-            return true;
-        }
-    }
+    entry.file_name().to_string_lossy().starts_with('.') || has_hidden_attribute(entry)
+}
+
+#[cfg(windows)]
+fn has_hidden_attribute(entry: &DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    entry
+        .metadata()
+        .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+}
+
+#[cfg(not(windows))]
+fn has_hidden_attribute(_entry: &DirEntry) -> bool {
     false
 }
 
