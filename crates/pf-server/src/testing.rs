@@ -16,7 +16,7 @@ use http_body_util::BodyExt;
 use pf_core::config::{ADMIN_SESSION_DAYS, DEFAULT_PORT};
 use pf_core::fake::FakeAnalyzer;
 use pf_core::traits::FaceAnalyzer;
-use pf_core::types::AnalyzeOpts;
+use pf_core::types::{AnalyzeOpts, PhotoId};
 use pf_store::{EventRow, NewEvent, NewFace, NewGuest, NewPhoto, Store};
 use pf_tunnel::TunnelManager;
 use tower::ServiceExt;
@@ -31,6 +31,9 @@ use crate::state::AppState;
 /// The socket address every test request appears to come from.
 pub const TEST_PEER: ([u8; 4], u16) = ([127, 0, 0, 1], 40_000);
 pub const ADMIN_PASSWORD: &str = "admin-pw";
+/// What [`TestApp::seed_photo`] writes at a converted photo's `rel_path`: stands in for the
+/// HEIC source, which no guest route may ever return.
+pub const HEIC_SOURCE: &[u8] = b"HEIC-SOURCE-BYTES";
 
 pub struct TestApp {
     pub state: AppState,
@@ -144,46 +147,66 @@ impl TestApp {
                 created_at: now(),
             })
             .expect("create event");
-        let cache = self.state.cache_dir();
         for p in photos {
-            let path = photo_dir.join(p.rel_path);
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("subdir");
-            pf_core::testing::write_color_png(&path, 300, 200, p.left, p.right);
-            let img = pf_imaging::load_oriented(&path).expect("decode");
-            let faces = FakeAnalyzer
-                .analyze(&img, &AnalyzeOpts::INDEX)
-                .expect("analyze");
-            let faces: Vec<NewFace> = faces
-                .into_iter()
-                .map(|f| NewFace {
-                    bbox: f.bbox,
-                    det_score: f.det_score,
-                    embedding: f.embedding,
-                })
-                .collect();
-            let (photo_id, _) = store
-                .insert_photo(
-                    NewPhoto {
-                        event_id: event.id,
-                        rel_path: p.rel_path.into(),
-                        file_size: std::fs::metadata(&path).expect("meta").len(),
-                        mtime_ms: mtime_ms(&path),
-                        width: img.width(),
-                        height: img.height(),
-                        indexed_at: now(),
-                        converted: false,
-                    },
-                    &faces,
-                )
-                .expect("insert photo");
-            let d = pf_imaging::make_derivatives(&img).expect("derivatives");
-            let (thumb, preview) = pf_indexer::cache_paths(&cache, event.id, photo_id);
-            for (file, bytes) in [(thumb, d.thumb), (preview, d.preview)] {
-                std::fs::create_dir_all(file.parent().expect("parent")).expect("cache dir");
-                std::fs::write(file, bytes).expect("cache file");
-            }
+            self.seed_photo(&event, *p, false);
         }
         event
+    }
+
+    /// Adds one photo to `event` as [`Self::seed_event`] does and returns its id.
+    ///
+    /// With `converted` it is left the way the indexer leaves a HEIC: the file at `rel_path`
+    /// holds [`HEIC_SOURCE`] (not image data), a real JPEG copy sits at
+    /// `pf_indexer::full_copy_path`, and the row has `converted = true`.
+    pub fn seed_photo(&self, event: &EventRow, p: SeedPhoto, converted: bool) -> PhotoId {
+        let store = &self.state.store;
+        let cache = self.state.cache_dir();
+        let path = Path::new(&event.photo_dir).join(p.rel_path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("subdir");
+        pf_core::testing::write_color_png(&path, 300, 200, p.left, p.right);
+        let img = pf_imaging::load_oriented(&path).expect("decode");
+        let d = pf_imaging::make_derivatives(&img).expect("derivatives");
+        let full = converted.then(|| {
+            std::fs::write(&path, HEIC_SOURCE).expect("source");
+            // Any real JPEG stands in for the copy; the preview is one.
+            d.preview.clone()
+        });
+        let faces = FakeAnalyzer
+            .analyze(&img, &AnalyzeOpts::INDEX)
+            .expect("analyze");
+        let faces: Vec<NewFace> = faces
+            .into_iter()
+            .map(|f| NewFace {
+                bbox: f.bbox,
+                det_score: f.det_score,
+                embedding: f.embedding,
+            })
+            .collect();
+        let (photo_id, _) = store
+            .insert_photo(
+                NewPhoto {
+                    event_id: event.id,
+                    rel_path: p.rel_path.into(),
+                    file_size: std::fs::metadata(&path).expect("meta").len(),
+                    mtime_ms: mtime_ms(&path),
+                    width: img.width(),
+                    height: img.height(),
+                    indexed_at: now(),
+                    converted,
+                },
+                &faces,
+            )
+            .expect("insert photo");
+        let (thumb, preview) = pf_indexer::cache_paths(&cache, event.id, photo_id);
+        let mut files = vec![(thumb, d.thumb), (preview, d.preview)];
+        if let Some(full) = full {
+            files.push((pf_indexer::full_copy_path(&cache, event.id, photo_id), full));
+        }
+        for (file, bytes) in files {
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("cache dir");
+            std::fs::write(file, bytes).expect("cache file");
+        }
+        photo_id
     }
 
     /// Signs `cookie` with the app key; returns `name=<signed value>` for a `Cookie` header.
@@ -284,6 +307,25 @@ mod tests {
             .unwrap();
         assert!(crate::auth::verify_password("admin-pw".into(), hash).await);
         assert!(app.state.analyzer.get().is_some());
+
+        // A converted photo: HEIC stand-in at the source, a real JPEG copy in the cache.
+        let rel_path = "sub dir/IMG_1.HEIC";
+        let seed = SeedPhoto {
+            rel_path,
+            left: [0, 0, 255],
+            right: [0, 0, 255],
+        };
+        let id = app.seed_photo(&ev, seed, true);
+        let row = app.state.store.get_photo(ev.id, id).unwrap().unwrap();
+        assert!(row.converted);
+        let source = Path::new(&ev.photo_dir).join(rel_path);
+        assert_eq!(std::fs::read(source).unwrap(), HEIC_SOURCE);
+        let copy = std::fs::read(pf_indexer::full_copy_path(
+            &app.state.cache_dir(),
+            ev.id,
+            id,
+        ));
+        assert!(pf_imaging::decode_oriented(&copy.unwrap(), u64::MAX).is_ok());
         assert_eq!(
             app.state.models.status().state,
             pf_core::api::ModelsState::Ready

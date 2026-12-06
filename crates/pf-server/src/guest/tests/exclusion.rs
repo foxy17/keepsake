@@ -109,6 +109,49 @@ async fn browser_get_page(app: &TestApp, cookie: &str, id: i64) -> (StatusCode, 
     (resp.status(), body_bytes(resp).await.to_vec())
 }
 
+/// An excluded converted photo answers like an unknown id too: its copy is never reached.
+#[tokio::test]
+async fn excluded_converted_photo_answers_like_an_unknown_id() {
+    let fx = fixture().await;
+    let heic = fx.app.seed_photo(
+        &fx.a,
+        SeedPhoto {
+            rel_path: "sub/IMG_0001.HEIC",
+            left: RED,
+            right: RED,
+        },
+        true,
+    );
+    let cookie = fx.cookie(&fx.a, "Ann").await;
+    let download = |id: i64| format!("/e/alpha/api/photos/{id}/download");
+    let resp = get(&fx.app.public, &download(heic), Some(&cookie)).await;
+    assert_eq!(resp.status(), StatusCode::OK, "served before exclusion");
+    exclude(&fx, &["sub/IMG_0001.HEIC"], true);
+
+    for route in ["thumb", "preview", "download"] {
+        let uri = |id: i64| format!("/e/alpha/api/photos/{id}/{route}");
+        let gone = get(&fx.app.public, &uri(heic), Some(&cookie)).await;
+        let never = get(&fx.app.public, &uri(999_999), Some(&cookie)).await;
+        assert_eq!(gone.status(), StatusCode::NOT_FOUND, "{route}");
+        assert_eq!(never.status(), StatusCode::NOT_FOUND, "{route}");
+        assert_eq!(
+            gone.headers().get(header::CACHE_CONTROL),
+            never.headers().get(header::CACHE_CONTROL),
+            "{route}"
+        );
+        assert_eq!(body_json(gone).await, body_json(never).await, "{route}");
+    }
+    assert_eq!(
+        browser_get_page(&fx.app, &cookie, heic).await,
+        browser_get_page(&fx.app, &cookie, 999_999).await
+    );
+    let gone = post_zip(&fx.app.public, "alpha", Some(&cookie), &heic.to_string()).await;
+    let never = post_zip(&fx.app.public, "alpha", Some(&cookie), "999999").await;
+    let (gone, never) = (body_bytes(gone).await, body_bytes(never).await);
+    assert!(unzip(&gone).is_empty());
+    assert_eq!(gone, never);
+}
+
 #[tokio::test]
 async fn excluded_photo_leaves_all_photos() {
     let fx = fixture().await;

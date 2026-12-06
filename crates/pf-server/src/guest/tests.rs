@@ -1379,6 +1379,246 @@ async fn nested_originals_and_links_inside_the_folder_still_download() {
     assert!(entries.iter().all(|(_, b)| b == &bytes));
 }
 
+// ------------------------------------------------------------------ converted (HEIC) photos
+
+/// Seeds a converted photo at `rel` in event alpha; returns its id and its JPEG copy.
+fn converted(fx: &Fx, rel: &'static str) -> (i64, Vec<u8>) {
+    let id = fx.app.seed_photo(&fx.a, red_photo(rel), true);
+    let copy = std::fs::read(pf_indexer::full_copy_path(
+        &fx.app.state.cache_dir(),
+        fx.a.id,
+        id,
+    ))
+    .unwrap();
+    (id, copy)
+}
+
+fn red_photo(rel_path: &'static str) -> SeedPhoto {
+    SeedPhoto {
+        rel_path,
+        left: RED,
+        right: RED,
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[tokio::test]
+async fn converted_photo_downloads_as_jpeg() {
+    let fx = fixture().await;
+    let (id, copy) = converted(&fx, "sub/IMG_0001.HEIC");
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let uri = format!("/e/alpha/api/photos/{id}/download");
+    let resp = get(&fx.app.local, &uri, Some(&cookie)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(
+        resp.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"IMG_0001.jpg\""
+    );
+    assert_eq!(
+        resp.headers()[header::CONTENT_LENGTH],
+        copy.len().to_string().as_str()
+    );
+    assert_eq!(body_bytes(resp).await, copy);
+    let log = fx.log(&fx.a);
+    assert!(
+        log.iter()
+            .any(|l| l.kind == LogKind::Download && l.detail["photo_id"] == id)
+    );
+}
+
+#[tokio::test]
+async fn misnamed_heic_never_serves_heic_bytes() {
+    let fx = fixture().await;
+    let (id, copy) = converted(&fx, "x.jpg");
+    let source = std::fs::read(fx.app.photo_dir("alpha").join("x.jpg")).unwrap();
+    assert_eq!(source, crate::testing::HEIC_SOURCE);
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+
+    let resp = get(
+        &fx.app.local,
+        &format!("/e/alpha/api/photos/{id}/download"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(
+        resp.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"x.jpg\""
+    );
+    let body = body_bytes(resp).await;
+    assert!(!contains(&body, crate::testing::HEIC_SOURCE));
+    assert_eq!(body, copy);
+
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &id.to_string()).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = body_bytes(resp).await;
+    assert!(!contains(&bytes, crate::testing::HEIC_SOURCE));
+    let entries = unzip(&bytes);
+    assert_eq!(names(&entries), ["x.jpg"]);
+    assert_eq!(entries[0].1, copy);
+
+    // Thumbnails and previews come from the cache, never from the source.
+    for route in ["thumb", "preview"] {
+        let resp = get(
+            &fx.app.local,
+            &format!("/e/alpha/api/photos/{id}/{route}"),
+            Some(&cookie),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK, "{route}");
+        assert!(!contains(
+            &body_bytes(resp).await,
+            crate::testing::HEIC_SOURCE
+        ));
+    }
+}
+
+#[tokio::test]
+async fn zip_names_converted_photos_jpg() {
+    let fx = fixture().await;
+    let (heic, copy) = converted(&fx, "sub/IMG_0001.HEIC");
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &heic.to_string()).await;
+    let entries = unzip(&body_bytes(resp).await);
+    assert_eq!(names(&entries), ["sub/IMG_0001.jpg"]);
+    assert_eq!(entries[0].1, copy);
+
+    // A real `sub/IMG_0001.jpg` next to it gets a unique name.
+    let jpg = fx
+        .app
+        .seed_photo(&fx.a, red_photo("sub/IMG_0001.jpg"), false);
+    let resp = post_zip(
+        &fx.app.local,
+        "alpha",
+        Some(&cookie),
+        &ids_csv(&[heic, jpg]),
+    )
+    .await;
+    let entries = unzip(&body_bytes(resp).await);
+    let unique = format!("sub/IMG_0001-{jpg}.jpg");
+    assert_eq!(names(&entries), ["sub/IMG_0001.jpg", unique.as_str()]);
+    assert_eq!(entries[0].1, copy);
+    assert_eq!(
+        entries[1].1,
+        std::fs::read(fx.app.photo_dir("alpha").join("sub/IMG_0001.jpg")).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn missing_copy_is_file_missing() {
+    let fx = fixture().await;
+    let (id, _) = converted(&fx, "sub/IMG_0001.HEIC");
+    std::fs::remove_file(pf_indexer::full_copy_path(
+        &fx.app.state.cache_dir(),
+        fx.a.id,
+        id,
+    ))
+    .unwrap();
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let resp = get(
+        &fx.app.local,
+        &format!("/e/alpha/api/photos/{id}/download"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error_code(resp).await, "file_missing");
+
+    let r1 = fx.id(&fx.a, "r1.png");
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &ids_csv(&[r1, id])).await;
+    let bytes = body_bytes(resp).await;
+    assert!(!contains(&bytes, crate::testing::HEIC_SOURCE));
+    let entries = unzip(&bytes);
+    assert_eq!(names(&entries), ["r1.png", "MISSING.txt"]);
+    let missing = String::from_utf8(entries[1].1.clone()).unwrap();
+    assert!(missing.contains("sub/IMG_0001.HEIC"), "{missing}");
+}
+
+#[tokio::test]
+async fn previews_mode_is_unchanged_for_converted_photos() {
+    let fx = fixture().await;
+    let (id, _) = converted(&fx, "sub/IMG_0001.HEIC");
+    // Make the copy differ from the preview, so the test sees which one is served.
+    let full = pf_indexer::full_copy_path(&fx.app.state.cache_dir(), fx.a.id, id);
+    std::fs::write(&full, b"not the preview").unwrap();
+    fx.update(
+        &fx.a,
+        EventUpdate {
+            download_mode: Some(DownloadMode::Previews),
+            ..Default::default()
+        },
+    );
+    let (_, preview) = pf_indexer::cache_paths(&fx.app.state.cache_dir(), fx.a.id, id);
+    let preview = std::fs::read(preview).unwrap();
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let resp = get(
+        &fx.app.local,
+        &format!("/e/alpha/api/photos/{id}/download"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(
+        resp.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"IMG_0001.jpg\""
+    );
+    assert_eq!(body_bytes(resp).await, preview);
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &id.to_string()).await;
+    let entries = unzip(&body_bytes(resp).await);
+    assert_eq!(names(&entries), ["sub/IMG_0001.jpg"]);
+    assert_eq!(entries[0].1, preview);
+
+    fx.update(
+        &fx.a,
+        EventUpdate {
+            download_mode: Some(DownloadMode::None),
+            ..Default::default()
+        },
+    );
+    let resp = get(
+        &fx.app.local,
+        &format!("/e/alpha/api/photos/{id}/download"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+/// The copy is reached only through its numeric path, checked like an original: a `full`
+/// folder (or, on Unix, a copy) that links out of the cache is refused.
+#[tokio::test]
+async fn converted_copy_reached_through_a_link_is_refused() {
+    let fx = fixture().await;
+    let (id, copy) = converted(&fx, "sub/IMG_0001.HEIC");
+    let full = pf_indexer::full_copy_path(&fx.app.state.cache_dir(), fx.a.id, id);
+    let full_dir = full.parent().unwrap().to_path_buf();
+    let outside = fx.app.dir.path().join("outside-cache");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join(full.file_name().unwrap()), b"secret").unwrap();
+    std::fs::remove_dir_all(&full_dir).unwrap();
+    super::original::tests::link_dir(&outside, &full_dir);
+    assert!(full.is_file());
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let resp = get(
+        &fx.app.local,
+        &format!("/e/alpha/api/photos/{id}/download"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error_code(resp).await, "file_missing");
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &id.to_string()).await;
+    let entries = unzip(&body_bytes(resp).await);
+    assert_eq!(names(&entries), ["MISSING.txt"]);
+    assert!(entries.iter().all(|(_, b)| b != b"secret" && b != &copy));
+}
+
 // ------------------------------------------------------------------ zip
 
 #[tokio::test]

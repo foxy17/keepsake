@@ -10,7 +10,7 @@ use pf_core::types::PhotoId;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::original::open_original;
+use super::original::{open_converted, open_original};
 use super::{
     IMMUTABLE, accessible_photo, attachment, basename, log, log_entry, page_or_json, serve_file,
     serve_open, with_jpg_ext,
@@ -91,8 +91,10 @@ pub(super) struct DownloadPath {
 }
 
 /// The original (`originals`) or the preview JPEG (`previews`) as an attachment; logs
-/// `download`. An original that is moved, deleted or resolves outside the event folder (through
-/// a link) is 404 `file_missing`; see [`open_original`]. The guest page uses a plain
+/// `download`. For a converted (HEIC) photo the original is its JPEG copy, named `<stem>.jpg`
+/// ([`open_converted`]); the HEIC itself is never sent. An original or copy that is moved,
+/// deleted or resolves outside its folder (through a link) is 404 `file_missing`; see
+/// [`open_original`]. The guest page uses a plain
 /// link, so refusals (including session errors) are a small HTML page for browsers.
 pub(super) async fn download(
     State(state): State<AppState>,
@@ -130,25 +132,30 @@ async fn send_download(
                 .map_err(|_| ApiError::not_found())?
         }
         _ => {
+            // A converted (HEIC) photo is served only as its JPEG copy, never its source.
             // Streams from the handle the containment check opened, never from a path.
-            let opened = open_original(&session.event.photo_dir, &photo.rel_path)
-                .await
-                .map_err(|e| match e.kind() {
-                    std::io::ErrorKind::InvalidInput => ApiError::not_found(),
-                    _ => ApiError::new(
-                        StatusCode::NOT_FOUND,
-                        "file_missing",
-                        "This photo's file has been moved or deleted.",
-                    ),
-                })?;
-            let mime = mime_guess::from_path(&photo.rel_path).first_or_octet_stream();
-            let disposition = Some(attachment(name));
+            let (opened, mime, filename) = if photo.converted {
+                let opened = open_converted(&state.cache_dir(), photo.event_id, photo.id).await;
+                (opened, "image/jpeg".to_owned(), with_jpg_ext(name))
+            } else {
+                let opened = open_original(&session.event.photo_dir, &photo.rel_path).await;
+                let mime = mime_guess::from_path(&photo.rel_path).first_or_octet_stream();
+                (opened, mime.as_ref().to_owned(), name.to_owned())
+            };
+            let opened = opened.map_err(|e| match e.kind() {
+                std::io::ErrorKind::InvalidInput if !photo.converted => ApiError::not_found(),
+                _ => ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "file_missing",
+                    "This photo's file has been moved or deleted.",
+                ),
+            })?;
             serve_open(
                 opened.file,
                 opened.len,
-                mime.as_ref(),
+                &mime,
                 DOWNLOAD_CACHE,
-                disposition,
+                Some(attachment(&filename)),
             )
         }
     };
