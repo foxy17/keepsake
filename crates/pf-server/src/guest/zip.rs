@@ -6,7 +6,8 @@
 //! client goes away the body (and the read half) is dropped, the next pipe write fails and the
 //! producer stops reading files. If the producer fails any other way, the body ends with an
 //! error, so the transfer aborts visibly instead of looking complete. Originals that cannot be
-//! opened are skipped and listed in a final `MISSING.txt`.
+//! opened (missing, or resolving outside the event folder through a link; see
+//! [`open_original`]) are skipped and listed in a final `MISSING.txt`.
 //!
 //! Only photos shared with guests are included: the request is resolved with the shared-only
 //! query, and each entry is checked again just before its file is opened, so a photo the owner
@@ -18,6 +19,7 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use axum::Form;
@@ -36,10 +38,8 @@ use tokio::sync::oneshot;
 use tokio_util::io::ReaderStream;
 
 use super::images::downloads_disabled;
-use super::{
-    SlugPath, invalid, is_inside, log, log_entry, may_open, original_path, page_or_json,
-    with_jpg_ext,
-};
+use super::original::{Opened, open_original};
+use super::{SlugPath, invalid, is_inside, log, log_entry, may_open, page_or_json, with_jpg_ext};
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db};
@@ -54,13 +54,20 @@ pub(super) struct ZipForm {
     ids: String,
 }
 
-/// One archive entry: its photo, its name and the file to copy (`None` when the path is
-/// unusable).
+/// One archive entry: its photo, its name and where its bytes come from (`None` when the name
+/// is unusable).
 struct Item {
     photo_id: PhotoId,
     name: String,
     rel_path: String,
-    source: Option<PathBuf>,
+    source: Option<Source>,
+}
+
+enum Source {
+    /// A file the server wrote itself (the preview JPEG in the cache).
+    Cache(PathBuf),
+    /// `rel_path` inside this event folder, opened with [`open_original`].
+    Original(Arc<str>),
 }
 
 pub(super) async fn zip(
@@ -110,6 +117,7 @@ async fn start(
         .filter(|p| may_open(&state, &session, p.id))
         .collect();
 
+    let folder: Arc<str> = session.event.photo_dir.as_str().into();
     let mut names = HashSet::new();
     let items: Vec<Item> = photos
         .into_iter()
@@ -118,15 +126,12 @@ async fn start(
                 DownloadMode::Previews => {
                     let (_, preview) =
                         pf_indexer::cache_paths(&state.cache_dir(), p.event_id, p.id);
-                    (with_jpg_ext(&p.rel_path), Some(preview))
+                    (with_jpg_ext(&p.rel_path), Source::Cache(preview))
                 }
-                _ => (
-                    p.rel_path.clone(),
-                    original_path(&session.event, &p.rel_path),
-                ),
+                _ => (p.rel_path.clone(), Source::Original(folder.clone())),
             };
             // A path that could leave the folder is never used as an entry name either.
-            let source = source.filter(|_| is_inside(&name));
+            let source = is_inside(&name).then_some(source);
             // Two photos can share a preview name (`a.png`, `a.jpg`): keep entries unique.
             let name = if names.insert(name.clone()) {
                 name
@@ -253,10 +258,16 @@ where
             continue;
         }
         let opened = match &item.source {
-            Some(path) => open_regular(path).await,
+            Some(Source::Cache(path)) => open_regular(path).await,
+            Some(Source::Original(folder)) => open_original(folder, &item.rel_path).await.ok(),
             None => None,
         };
-        let Some((mut file, len, modified)) = opened else {
+        let Some(Opened {
+            mut file,
+            len,
+            modified,
+        }) = opened
+        else {
             missing.push(item.rel_path);
             continue;
         };
@@ -343,14 +354,15 @@ async fn checksum(
     Ok(Ok(crc))
 }
 
-/// Opens `path` if it is a regular file; also returns its length and modification time.
-async fn open_regular(
-    path: &std::path::Path,
-) -> Option<(tokio::fs::File, u64, Option<SystemTime>)> {
+/// Opens a cache file if it is a regular file.
+async fn open_regular(path: &std::path::Path) -> Option<Opened> {
     let file = tokio::fs::File::open(path).await.ok()?;
     let meta = file.metadata().await.ok()?;
-    meta.is_file()
-        .then(|| (file, meta.len(), meta.modified().ok()))
+    meta.is_file().then(|| Opened {
+        file,
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
 }
 
 /// The file time as MS-DOS `(time, date)`, in UTC; 1980-01-01 00:00 outside 1980..=2107.
@@ -756,6 +768,7 @@ mod unit {
     #[tokio::test]
     async fn zip_skips_photos_excluded_mid_download() {
         let dir = tempfile::tempdir().unwrap();
+        let folder: Arc<str> = dir.path().to_str().unwrap().into();
         let items: Vec<Item> = (1..=3)
             .map(|i| {
                 let name = format!("{i}.txt");
@@ -765,7 +778,7 @@ mod unit {
                     photo_id: i,
                     name: name.clone(),
                     rel_path: name,
-                    source: Some(path),
+                    source: Some(Source::Original(folder.clone())),
                 }
             })
             .collect();
