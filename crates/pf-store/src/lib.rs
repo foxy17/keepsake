@@ -27,6 +27,7 @@ pub use rows::*;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
     include_str!("../migrations/002_autoincrement_ids.sql"),
+    include_str!("../migrations/003_photo_exclusions.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
@@ -336,6 +337,53 @@ mod tests {
         conn.execute("DELETE FROM events WHERE id = 1", []).unwrap();
         assert_eq!(count(&conn, "faces"), 0);
         assert_eq!(count(&conn, "access_log"), 0);
+    }
+
+    /// A data folder from before migration 3 gains the exclusion table; its rows and id
+    /// sequences are untouched (the v1 reseed does not run again).
+    #[test]
+    fn v2_database_gains_exclusions() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch(MIGRATIONS[1]).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.execute_batch(
+            "INSERT INTO events (id, slug, name, photo_dir, password_hash, created_at)
+                 VALUES (1, 'keep', 'Keep', 'C:/k', 'h', 1);
+             INSERT INTO photos (id, event_id, rel_path, file_size, mtime_ms, width, height,
+                                 face_count, indexed_at)
+                 VALUES (7, 1, 'a.jpg', 1, 1, 10, 10, 0, 1);",
+        )
+        .unwrap();
+
+        let s = Store::init(conn).unwrap();
+        {
+            let conn = s.conn();
+            let v: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(v, 3);
+            assert_eq!(count(&conn, "events"), 1);
+            assert_eq!(count(&conn, "photos"), 1);
+            assert_eq!(count(&conn, "photo_exclusions"), 0);
+        }
+        assert_eq!(s.exclusion_rev(1).unwrap(), 0);
+        assert_eq!(s.get_photo(1, 7).unwrap().map(|p| p.excluded), Some(false));
+        let (next, _) = s
+            .insert_photo(
+                NewPhoto {
+                    event_id: 1,
+                    rel_path: "b.jpg".into(),
+                    file_size: 1,
+                    mtime_ms: 1,
+                    width: 10,
+                    height: 10,
+                    indexed_at: 1,
+                },
+                &[],
+            )
+            .unwrap();
+        assert_eq!(next, 8, "no sequence reseed on the v2 -> v3 path");
     }
 
     #[test]

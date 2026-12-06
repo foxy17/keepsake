@@ -1,14 +1,39 @@
 //! Photos, faces and per-file index errors.
 
+use std::collections::{BTreeMap, HashSet};
+
 use pf_core::Result;
+use pf_core::api::PhotoFilter;
 use pf_core::types::{EventId, FaceId, PhotoId};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::{
-    DbResultExt, FaceRow, IndexErrorRow, NewFace, NewPhoto, PhotoFile, PhotoRow, Store, bad_column,
+    DbResultExt, ExclusionChange, FaceRow, FolderCount, IndexErrorRow, NewFace, NewPhoto,
+    PhotoFile, PhotoRow, Store, bad_column,
 };
 
-const PHOTO_COLS: &str = "id, event_id, rel_path, file_size, width, height, face_count";
+/// True for a row of `photos` that the owner chose not to share.
+const IS_EXCLUDED: &str = "EXISTS (SELECT 1 FROM photo_exclusions x \
+     WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
+
+/// The `photos` columns read by [`photo_from_row`]; the last one fills `PhotoRow::excluded`.
+const PHOTO_COLS: &str = "id, event_id, rel_path, file_size, width, height, face_count, \
+     EXISTS (SELECT 1 FROM photo_exclusions x \
+     WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
+
+/// Condition on `rel_path`: it lies under the folder bound to `?2`, at any depth. A prefix
+/// comparison, never `LIKE`, so `%` and `_` in a folder name are literal and `fam` does not
+/// match `family/`.
+const UNDER_FOLDER: &str = "substr(rel_path, 1, length(?2) + 1) = ?2 || '/'";
+
+/// Condition on a row of `photos` for the filter.
+fn filter_sql(filter: PhotoFilter) -> String {
+    match filter {
+        PhotoFilter::All => "1".into(),
+        PhotoFilter::Shared => format!("NOT {IS_EXCLUDED}"),
+        PhotoFilter::Excluded => IS_EXCLUDED.into(),
+    }
+}
 
 fn photo_from_row(r: &Row<'_>) -> rusqlite::Result<PhotoRow> {
     Ok(PhotoRow {
@@ -19,6 +44,34 @@ fn photo_from_row(r: &Row<'_>) -> rusqlite::Result<PhotoRow> {
         width: r.get(4)?,
         height: r.get(5)?,
         face_count: r.get(6)?,
+        excluded: r.get(7)?,
+    })
+}
+
+/// Ends an exclusion change: clears the event's cover if it is now an excluded photo, bumps
+/// `exclusion_rev` when anything changed, and commits.
+fn finish_exclusion(tx: Transaction<'_>, event: EventId, changed: u32) -> Result<ExclusionChange> {
+    let cleared = tx
+        .execute(
+            &format!(
+                "UPDATE events SET cover_photo_id = NULL
+                 WHERE id = ?1 AND cover_photo_id IN
+                     (SELECT id FROM photos WHERE event_id = ?1 AND {IS_EXCLUDED})"
+            ),
+            [event],
+        )
+        .db()?;
+    if changed > 0 {
+        tx.execute(
+            "UPDATE events SET exclusion_rev = exclusion_rev + 1 WHERE id = ?1",
+            [event],
+        )
+        .db()?;
+    }
+    tx.commit().db()?;
+    Ok(ExclusionChange {
+        changed,
+        cover_cleared: cleared > 0,
     })
 }
 
@@ -167,29 +220,115 @@ impl Store {
             .db()
     }
 
+    /// Like [`Store::get_photo`], but an excluded photo is `None`, as if it did not exist.
+    pub fn get_shared_photo(&self, event: EventId, id: PhotoId) -> Result<Option<PhotoRow>> {
+        self.conn()
+            .query_row(
+                &format!(
+                    "SELECT {PHOTO_COLS} FROM photos
+                     WHERE event_id = ?1 AND id = ?2 AND NOT {IS_EXCLUDED}"
+                ),
+                [event, id],
+                photo_from_row,
+            )
+            .optional()
+            .db()
+    }
+
     /// One page of the event's photos, ordered by `rel_path`.
     ///
     /// `limit` is a plain SQL `LIMIT`: `0` returns no rows. (Unlike `query_log`, where `0` means
     /// "no limit".) Callers clamp a requested limit to `1..=PAGE_MAX` before calling.
     pub fn list_photos(&self, event: EventId, offset: u32, limit: u32) -> Result<Vec<PhotoRow>> {
+        self.list_photos_filtered(event, PhotoFilter::All, None, offset, limit)
+    }
+
+    /// One page of the event's shared photos, ordered by `rel_path`; `limit` as in
+    /// [`Store::list_photos`].
+    pub fn list_shared_photos(
+        &self,
+        event: EventId,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<PhotoRow>> {
+        self.list_photos_filtered(event, PhotoFilter::Shared, None, offset, limit)
+    }
+
+    /// One page of the event's photos that pass `filter` and lie under `folder` at any depth
+    /// (`None`: anywhere), ordered by `rel_path`; `limit` as in [`Store::list_photos`].
+    pub fn list_photos_filtered(
+        &self,
+        event: EventId,
+        filter: PhotoFilter,
+        folder: Option<&str>,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<PhotoRow>> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1
-                 ORDER BY rel_path LIMIT ?2 OFFSET ?3"
+                "SELECT {PHOTO_COLS} FROM photos
+                 WHERE event_id = ?1 AND {} AND (?2 IS NULL OR {UNDER_FOLDER})
+                 ORDER BY rel_path LIMIT ?3 OFFSET ?4",
+                filter_sql(filter)
             ))
             .db()?;
         let rows = stmt
-            .query_map(params![event, limit, offset], photo_from_row)
+            .query_map(params![event, folder, limit, offset], photo_from_row)
             .db()?;
         rows.collect::<rusqlite::Result<_>>().db()
     }
 
+    /// How many of the event's photos pass `filter` and lie under `folder` (`None`: anywhere).
+    pub fn count_photos_filtered(
+        &self,
+        event: EventId,
+        filter: PhotoFilter,
+        folder: Option<&str>,
+    ) -> Result<u32> {
+        self.conn()
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM photos
+                     WHERE event_id = ?1 AND {} AND (?2 IS NULL OR {UNDER_FOLDER})",
+                    filter_sql(filter)
+                ),
+                params![event, folder],
+                |r| r.get(0),
+            )
+            .db()
+    }
+
+    /// How many of the event's photos are shared.
+    pub fn count_shared_photos(&self, event: EventId) -> Result<u32> {
+        self.count_photos_filtered(event, PhotoFilter::Shared, None)
+    }
+
     /// All photo ids of the event, ordered by `rel_path` (same order as `list_photos`).
     pub fn list_photo_ids(&self, event: EventId) -> Result<Vec<PhotoId>> {
+        self.photo_ids(event, PhotoFilter::All)
+    }
+
+    /// The event's shared photo ids, ordered by `rel_path` (same order as `list_shared_photos`).
+    pub fn list_shared_photo_ids(&self, event: EventId) -> Result<Vec<PhotoId>> {
+        self.photo_ids(event, PhotoFilter::Shared)
+    }
+
+    /// Ids of the event's indexed photos that are excluded.
+    pub fn list_excluded_photo_ids(&self, event: EventId) -> Result<HashSet<PhotoId>> {
+        Ok(self
+            .photo_ids(event, PhotoFilter::Excluded)?
+            .into_iter()
+            .collect())
+    }
+
+    fn photo_ids(&self, event: EventId, filter: PhotoFilter) -> Result<Vec<PhotoId>> {
         let conn = self.conn();
         let mut stmt = conn
-            .prepare("SELECT id FROM photos WHERE event_id = ?1 ORDER BY rel_path")
+            .prepare(&format!(
+                "SELECT id FROM photos WHERE event_id = ?1 AND {} ORDER BY rel_path",
+                filter_sql(filter)
+            ))
             .db()?;
         let rows = stmt.query_map([event], |r| r.get(0)).db()?;
         rows.collect::<rusqlite::Result<_>>().db()
@@ -197,10 +336,29 @@ impl Store {
 
     /// Photos in the order of `ids`; ids that are unknown or belong to another event are dropped.
     pub fn get_photos_by_ids(&self, event: EventId, ids: &[PhotoId]) -> Result<Vec<PhotoRow>> {
+        self.photos_by_ids(event, ids, PhotoFilter::All)
+    }
+
+    /// Like [`Store::get_photos_by_ids`], but excluded photos are dropped too.
+    pub fn get_shared_photos_by_ids(
+        &self,
+        event: EventId,
+        ids: &[PhotoId],
+    ) -> Result<Vec<PhotoRow>> {
+        self.photos_by_ids(event, ids, PhotoFilter::Shared)
+    }
+
+    fn photos_by_ids(
+        &self,
+        event: EventId,
+        ids: &[PhotoId],
+        filter: PhotoFilter,
+    ) -> Result<Vec<PhotoRow>> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare_cached(&format!(
-                "SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1 AND id = ?2"
+                "SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1 AND id = ?2 AND {}",
+                filter_sql(filter)
             ))
             .db()?;
         let mut out = Vec::with_capacity(ids.len());
@@ -214,6 +372,111 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// Every folder that holds at least one of the event's photos at any depth, ascending by
+    /// path, with recursive counts. Photos in the root folder add no entry.
+    pub fn list_photo_folders(&self, event: EventId) -> Result<Vec<FolderCount>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT rel_path, {IS_EXCLUDED} FROM photos WHERE event_id = ?1"
+            ))
+            .db()?;
+        let rows = stmt
+            .query_map([event], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+            })
+            .db()?;
+        let mut folders: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+        for row in rows {
+            let (rel_path, excluded) = row.db()?;
+            for (end, _) in rel_path.match_indices('/') {
+                let (photos, excl) = folders.entry(rel_path[..end].to_string()).or_default();
+                *photos += 1;
+                *excl += u32::from(excluded);
+            }
+        }
+        Ok(folders
+            .into_iter()
+            .map(|(path, (photos, excluded))| FolderCount {
+                path,
+                photos,
+                excluded,
+            })
+            .collect())
+    }
+
+    /// Excludes (`excluded = true`) or re-shares the given photos of `event` in one transaction.
+    /// Ids that are not photos of `event` are ignored. Excluding the cover clears it. `changed`
+    /// counts exclusion rows actually added or removed; when it is non-zero the event's
+    /// `exclusion_rev` goes up by one.
+    pub fn set_photos_excluded(
+        &self,
+        event: EventId,
+        ids: &[PhotoId],
+        excluded: bool,
+        now: i64,
+    ) -> Result<ExclusionChange> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        let mut changed = 0;
+        {
+            let mut add = tx
+                .prepare(
+                    "INSERT OR IGNORE INTO photo_exclusions (event_id, rel_path, excluded_at)
+                     SELECT event_id, rel_path, ?3 FROM photos WHERE event_id = ?1 AND id = ?2",
+                )
+                .db()?;
+            let mut remove = tx
+                .prepare(
+                    "DELETE FROM photo_exclusions WHERE event_id = ?1 AND rel_path =
+                         (SELECT rel_path FROM photos WHERE event_id = ?1 AND id = ?2)",
+                )
+                .db()?;
+            for &id in ids {
+                let n = if excluded {
+                    add.execute(params![event, id, now])
+                } else {
+                    remove.execute(params![event, id])
+                };
+                changed += n.db()? as u32;
+            }
+        }
+        finish_exclusion(tx, event, changed)
+    }
+
+    /// Excludes every photo currently under `folder` (at any depth), or re-shares everything
+    /// under it, including exclusion rows of photos that are not indexed right now. A one-time
+    /// action, not a rule: photos added to the folder later are shared. `folder` is a
+    /// forward-slash path without leading or trailing `/`. Otherwise as
+    /// [`Store::set_photos_excluded`].
+    pub fn set_folder_excluded(
+        &self,
+        event: EventId,
+        folder: &str,
+        excluded: bool,
+        now: i64,
+    ) -> Result<ExclusionChange> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        let changed = if excluded {
+            tx.execute(
+                &format!(
+                    "INSERT OR IGNORE INTO photo_exclusions (event_id, rel_path, excluded_at)
+                     SELECT event_id, rel_path, ?3 FROM photos
+                     WHERE event_id = ?1 AND {UNDER_FOLDER}"
+                ),
+                params![event, folder, now],
+            )
+        } else {
+            tx.execute(
+                &format!("DELETE FROM photo_exclusions WHERE event_id = ?1 AND {UNDER_FOLDER}"),
+                params![event, folder],
+            )
+        }
+        .db()? as u32;
+        finish_exclusion(tx, event, changed)
     }
 
     /// Every face embedding of the event, for building the in-memory search index.

@@ -1,7 +1,8 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use pf_core::Error;
-use pf_core::api::{DownloadMode, EventStatus, LogKind};
+use pf_core::api::{DownloadMode, EventStatus, LogKind, PhotoFilter};
 use pf_core::types::{BBox, EventId, GuestId, PhotoId};
 use pf_store::*;
 use serde_json::json;
@@ -108,7 +109,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
 }
 
 #[test]
@@ -458,7 +459,8 @@ fn delete_event_leaves_no_rows() {
     let s = Store::open(&path).unwrap();
     let e = s.create_event(new_event("party", 1)).unwrap();
     let keep = s.create_event(new_event("keep", 2)).unwrap();
-    add_photo(&s, e.id, "a.jpg", 2);
+    let a = add_photo(&s, e.id, "a.jpg", 2);
+    ex(&s, e.id, &[a]);
     s.record_index_error(
         e.id,
         IndexErrorRow {
@@ -478,7 +480,14 @@ fn delete_event_leaves_no_rows() {
     assert!(s.get_event(keep.id).unwrap().is_some());
 
     let conn = raw(&path);
-    for table in ["photos", "faces", "guests", "access_log", "index_errors"] {
+    for table in [
+        "photos",
+        "faces",
+        "guests",
+        "access_log",
+        "index_errors",
+        "photo_exclusions",
+    ] {
         assert_eq!(count(&conn, table), 0, "{table}");
     }
     assert_eq!(count(&conn, "events"), 1);
@@ -712,4 +721,233 @@ fn recreated_event_gets_fresh_event_photo_and_guest_ids() {
     assert!(q1 > p1.max(p2), "photo id {q1} reused");
     let g2 = s.create_guest(new_guest(again.id, "Asha", 2, 20)).unwrap();
     assert!(g2.id > g1.id, "guest id {} reused", g1.id);
+}
+
+fn ex(s: &Store, ev: EventId, ids: &[PhotoId]) -> ExclusionChange {
+    s.set_photos_excluded(ev, ids, true, 1).unwrap()
+}
+
+#[test]
+fn excluded_photo_leaves_every_shared_query() {
+    let s = store();
+    let ev = s.create_event(new_event("a", 1)).unwrap().id;
+    let ids: Vec<_> = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
+        .iter()
+        .map(|p| add_photo(&s, ev, p, 1))
+        .collect();
+    assert_eq!(
+        ex(&s, ev, &[ids[1]]),
+        ExclusionChange {
+            changed: 1,
+            cover_cleared: false
+        }
+    );
+    assert_eq!(s.get_shared_photo(ev, ids[1]).unwrap(), None);
+    assert!(s.get_photo(ev, ids[1]).unwrap().unwrap().excluded); // the owner still sees it
+    let (p1, p2) = (
+        s.list_shared_photos(ev, 0, 2).unwrap(),
+        s.list_shared_photos(ev, 2, 2).unwrap(),
+    );
+    let paged: Vec<_> = p1.iter().chain(&p2).map(|p| p.id).collect();
+    assert_eq!(paged, [ids[0], ids[2], ids[3], ids[4]]); // no gap, no repeat
+    assert_eq!(s.list_shared_photo_ids(ev).unwrap(), paged);
+    assert_eq!(s.count_shared_photos(ev).unwrap(), 4);
+    assert_eq!(
+        s.get_shared_photos_by_ids(ev, &[ids[4], ids[1], ids[0]])
+            .unwrap()
+            .iter()
+            .map(|p| p.id)
+            .collect::<Vec<_>>(),
+        [ids[4], ids[0]]
+    );
+    assert_eq!(
+        s.list_excluded_photo_ids(ev).unwrap(),
+        HashSet::from([ids[1]])
+    );
+    let c = s.event_counts(ev).unwrap();
+    assert_eq!((c.photos, c.excluded), (5, 1));
+    // Re-sharing restores it; repeating a change is a no-op.
+    assert_eq!(
+        s.set_photos_excluded(ev, &[ids[1]], false, 2)
+            .unwrap()
+            .changed,
+        1
+    );
+    assert_eq!(
+        s.set_photos_excluded(ev, &[ids[1]], false, 2)
+            .unwrap()
+            .changed,
+        0
+    );
+    assert_eq!(s.count_shared_photos(ev).unwrap(), 5);
+}
+
+#[test]
+fn exclusion_survives_replace_and_delete_readd() {
+    let s = store();
+    let ev = s.create_event(new_event("a", 1)).unwrap().id;
+    let old = add_photo(&s, ev, "sub/a.jpg", 1);
+    ex(&s, ev, &[old]);
+    let replaced = add_photo(&s, ev, "sub/a.jpg", 2); // changed file: same path, new id
+    assert_ne!(replaced, old);
+    assert_eq!(s.get_shared_photo(ev, replaced).unwrap(), None);
+    s.delete_photos(&[replaced]).unwrap(); // file removed ...
+    let back = add_photo(&s, ev, "sub/a.jpg", 1); // ... and put back
+    assert_eq!(s.get_shared_photo(ev, back).unwrap(), None);
+    assert_eq!(s.event_counts(ev).unwrap().excluded, 1);
+}
+
+#[test]
+fn cover_and_exclusion_never_overlap() {
+    let s = store();
+    let ev = s.create_event(new_event("a", 1)).unwrap().id;
+    let (a, b) = (add_photo(&s, ev, "a.jpg", 0), add_photo(&s, ev, "b.jpg", 0));
+    s.update_event(
+        ev,
+        EventUpdate {
+            cover_photo_id: Some(Some(a)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        ex(&s, ev, &[a, b]),
+        ExclusionChange {
+            changed: 2,
+            cover_cleared: true
+        }
+    );
+    assert_eq!(s.get_event(ev).unwrap().unwrap().cover_photo_id, None);
+    let err = s
+        .update_event(
+            ev,
+            EventUpdate {
+                cover_photo_id: Some(Some(b)),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, pf_core::Error::Invalid(ref c) if c == "cover_excluded"));
+    assert_eq!(s.get_event(ev).unwrap().unwrap().cover_photo_id, None);
+}
+
+#[test]
+fn folder_exclusion_matches_only_that_folder() {
+    let s = store();
+    let ev = s.create_event(new_event("a", 1)).unwrap().id;
+    for p in [
+        "fam/a.jpg",
+        "fam/day 2/b.jpg",
+        "family/c.jpg",
+        "fam%/d.jpg",
+        "fa_/e.jpg",
+        "fam",
+        "x.jpg",
+    ] {
+        add_photo(&s, ev, p, 0);
+    }
+    assert_eq!(
+        s.set_folder_excluded(ev, "fa_", true, 1).unwrap().changed,
+        1
+    ); // `_` is not a wildcard
+    assert_eq!(
+        s.set_folder_excluded(ev, "fam%", true, 1).unwrap().changed,
+        1
+    ); // nor is `%`
+    assert_eq!(
+        s.set_folder_excluded(ev, "fam", true, 1).unwrap().changed,
+        2
+    ); // not `family/`, not the file `fam`
+    let shared: Vec<_> = s
+        .list_shared_photos(ev, 0, 50)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.rel_path)
+        .collect();
+    assert_eq!(shared, ["fam", "family/c.jpg", "x.jpg"]);
+    assert_eq!(
+        s.set_folder_excluded(ev, "fam", false, 2).unwrap().changed,
+        2
+    );
+    assert_eq!(s.count_shared_photos(ev).unwrap(), 5);
+}
+
+#[test]
+fn folders_filters_and_rev() {
+    let s = store();
+    let (ev, other) = (
+        s.create_event(new_event("a", 1)).unwrap().id,
+        s.create_event(new_event("b", 2)).unwrap().id,
+    );
+    let ids: Vec<_> = ["a/1.jpg", "a/b/2.jpg", "a/b/3.jpg", "z.jpg"]
+        .iter()
+        .map(|p| add_photo(&s, ev, p, 0))
+        .collect();
+    let foreign = add_photo(&s, other, "a/1.jpg", 0);
+    assert_eq!(s.exclusion_rev(ev).unwrap(), 0);
+    assert_eq!(
+        s.set_photos_excluded(ev, &[foreign, 999], true, 1)
+            .unwrap()
+            .changed,
+        0
+    ); // not this event's photos
+    assert_eq!(s.exclusion_rev(ev).unwrap(), 0); // nothing changed, no bump
+    ex(&s, ev, &[ids[1]]);
+    assert_eq!(s.exclusion_rev(ev).unwrap(), 1);
+    assert_eq!(
+        s.get_shared_photo(other, foreign).unwrap().map(|p| p.id),
+        Some(foreign)
+    ); // same path, other event
+    assert_eq!(
+        s.list_photo_folders(ev).unwrap(),
+        [
+            FolderCount {
+                path: "a".into(),
+                photos: 3,
+                excluded: 1
+            },
+            FolderCount {
+                path: "a/b".into(),
+                photos: 2,
+                excluded: 1
+            },
+        ]
+    );
+    let paths = |f, folder| {
+        s.list_photos_filtered(ev, f, folder, 0, 50)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.rel_path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(PhotoFilter::Excluded, None), ["a/b/2.jpg"]);
+    assert_eq!(
+        paths(PhotoFilter::Shared, Some("a")),
+        ["a/1.jpg", "a/b/3.jpg"]
+    );
+    assert_eq!(
+        paths(PhotoFilter::All, Some("a/b")),
+        ["a/b/2.jpg", "a/b/3.jpg"]
+    );
+    assert_eq!(
+        s.count_photos_filtered(ev, PhotoFilter::Shared, None)
+            .unwrap(),
+        3
+    );
+}
+
+#[test]
+fn exclusions_survive_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    let (ev, id) = {
+        let s = Store::open(&path).unwrap();
+        let ev = s.create_event(new_event("a", 1)).unwrap().id;
+        let id = add_photo(&s, ev, "a.jpg", 1);
+        ex(&s, ev, &[id]);
+        (ev, id)
+    };
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.get_shared_photo(ev, id).unwrap(), None);
+    assert_eq!(s.exclusion_rev(ev).unwrap(), 1);
 }

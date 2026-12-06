@@ -257,3 +257,33 @@ fn sixty_thousand_faces_under_50_ms() {
     );
     eprintln!("search_expanded over 60k faces: median {median:?}, all {times:?}");
 }
+
+#[test]
+fn excluded_photos_never_match() {
+    let index = EventIndex::from_faces([(1, 10, u(0)), (2, 11, u(0)), (3, 12, u(1))]);
+    assert_eq!(
+        ids(&index.search_expanded_excluding(&u(0), 0.5, &HashSet::from([11]))),
+        [10]
+    );
+    assert_eq!(
+        index.search_expanded_excluding(&u(0), 0.5, &HashSet::new()),
+        index.search_expanded(&u(0), 0.5)
+    );
+}
+
+#[test]
+fn excluded_faces_do_not_feed_expansion() {
+    let s = u(0);
+    let a = mix(0.8, &u(0), 0.6, &u(1)); // photo 10: confident match, drives the expansion
+    let b = mix(0.3, &u(0), 0.954, &u(1)); // photo 20: reached only through the expanded query
+    let idx = EventIndex::from_faces([(1, 10, a), (2, 20, b)]);
+    assert_eq!(ids(&idx.search_expanded(&s, 0.40)), [10, 20]);
+    assert!(
+        idx.search_expanded_excluding(&s, 0.40, &HashSet::from([10]))
+            .is_empty()
+    );
+    assert_eq!(
+        ids(&idx.search_expanded_excluding(&s, 0.40, &HashSet::from([20]))),
+        [10]
+    );
+}

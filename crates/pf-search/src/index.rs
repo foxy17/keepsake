@@ -96,11 +96,22 @@ impl EventIndex {
     /// Union of `search(selfie)` and `search(expand_query(selfie))`, keeping the higher
     /// score per photo.
     pub fn search_expanded(&self, selfie: &[f32], threshold: f32) -> Vec<PhotoMatch> {
-        let scores = self.scores(selfie);
+        self.search_expanded_excluding(selfie, threshold, &HashSet::new())
+    }
+
+    /// `search_expanded` as if no face of a photo in `excluded` were in the index: those faces
+    /// neither match nor feed the query expansion. The index itself is not changed.
+    pub fn search_expanded_excluding(
+        &self,
+        selfie: &[f32],
+        threshold: f32,
+        excluded: &HashSet<PhotoId>,
+    ) -> Vec<PhotoMatch> {
+        let scores = self.scores_excluding(selfie, excluded);
         let mut best = HashMap::new();
         self.collect_best(&scores, threshold, &mut best);
         if let Some(expanded) = self.expand_from_scores(selfie, &scores) {
-            let scores = self.scores(&expanded);
+            let scores = self.scores_excluding(&expanded, excluded);
             self.collect_best(&scores, threshold, &mut best);
         }
         sorted(best)
@@ -115,6 +126,20 @@ impl EventIndex {
             .iter()
             .map(|face| dot(face, query))
             .collect()
+    }
+
+    /// `scores`, with NaN for every face of an excluded photo. NaN compares false against any
+    /// threshold, so such a face can neither match nor be picked for expansion.
+    fn scores_excluding(&self, query: &[f32], excluded: &HashSet<PhotoId>) -> Vec<f32> {
+        let mut scores = self.scores(query);
+        if !excluded.is_empty() {
+            for (score, photo) in scores.iter_mut().zip(&self.photo_ids) {
+                if excluded.contains(photo) {
+                    *score = f32::NAN;
+                }
+            }
+        }
+        scores
     }
 
     /// Merges faces scoring >= `threshold` into `best`, keeping the max per photo.

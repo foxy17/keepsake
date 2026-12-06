@@ -46,9 +46,12 @@ pub struct EventUpdate {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EventCounts {
+    /// Every indexed photo, shared or not.
     pub photos: u32,
     pub faces: u32,
     pub guests: u32,
+    /// Indexed photos the owner chose not to share.
+    pub excluded: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +89,25 @@ pub struct PhotoRow {
     pub width: u32,
     pub height: u32,
     pub face_count: u32,
+    /// The owner chose not to share this photo (an exclusion row matches its event and path).
+    pub excluded: bool,
+}
+
+/// Outcome of a bulk exclusion change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExclusionChange {
+    /// Exclusion rows actually inserted or deleted.
+    pub changed: u32,
+    /// The event's cover was an excluded photo and has been cleared.
+    pub cover_cleared: bool,
+}
+
+/// A folder of an event's photos with recursive counts (every photo at any depth below it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderCount {
+    pub path: String,
+    pub photos: u32,
+    pub excluded: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
