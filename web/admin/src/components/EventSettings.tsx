@@ -1,10 +1,10 @@
 import type { DownloadMode, EventAdmin, EventPatch, EventStatus } from '@photofinder/shared';
-import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi } from '../api';
 import { navigate } from '../router';
 import { cleanPath } from '../screens/Events';
 import { CoverPicker } from './CoverPicker';
+import { Dialog } from './Dialog';
 
 const THRESHOLD_MIN = 0.25;
 const THRESHOLD_MAX = 0.6;
@@ -207,22 +207,6 @@ function Details({ event, patch }: { event: EventAdmin; patch: (p: EventPatch) =
         Save details
       </button>
     </form>
-  );
-}
-
-function Dialog(props: { title: string; children: ComponentChildren; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [props.onClose]);
-  return (
-    <div class="overlay" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class="card dialog" role="dialog" aria-modal="true" aria-label={props.title}>
-        <h2>{props.title}</h2>
-        {props.children}
-      </div>
-    </div>
   );
 }
 

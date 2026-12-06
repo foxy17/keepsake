@@ -125,8 +125,8 @@ A13 Press Ctrl+C in the console. Expect: the console returns to the prompt and h
     "Rescan folder" button, with no progress bar (no re-indexing).
     Expect also: the Photos tab still reads "293 photos · 100 not shared". Click "Rescan folder" on the Indexing tab and wait
     for it to finish: still "100 not shared", and the guest's "All photos" still reads "193 photos" (after A10 the guest
-    window is on the selfie page: upload Selfie 2 first). Then choose `distractors` and click "Share this folder again"
-    ("293 photos").
+    window is on the selfie page: upload Selfie 2 first). Then choose `distractors`, click "Share this folder again", and
+    "Share again" in the "Share all 100 photos in "distractors" with guests again?" dialog ("293 photos").
     Sharing tab: "Start public link". Expect: a different link and the notice "Your public link changed since you last shared it.
     Re-share the new link." Then click "Stop public link".
 A14 Settings tab: "Delete event", and "Delete event" again in the "Delete "Sample Engagement"?" dialog.

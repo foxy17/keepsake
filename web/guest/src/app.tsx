@@ -1,7 +1,7 @@
 import type { EventPublic, GuestPage } from '@photofinder/shared';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, errorMessage, type GuestApi } from './api';
-import { Gallery } from './screens/Gallery';
+import { Gallery, type PhotosRev } from './screens/Gallery';
 import { Landing } from './screens/Landing';
 import { Selfie } from './screens/Selfie';
 
@@ -30,7 +30,8 @@ export function App({ api }: { api: GuestApi | null }) {
   const [signedOut, setSignedOut] = useState(false);
   const page = useRef<GuestPage>('landing');
   // The event's exclusion revision from the last heartbeat; a change means the owner changed what is shared.
-  const [photosRev, setPhotosRev] = useState<number | null>(null);
+  // A new object every beat, so the gallery can retry a refresh that failed even when the revision repeats.
+  const [photosRev, setPhotosRev] = useState<PhotosRev | null>(null);
 
   const load = useCallback(async () => {
     if (!api) {
@@ -85,7 +86,7 @@ export function App({ api }: { api: GuestApi | null }) {
       api
         .heartbeat(page.current)
         .then((rev) => {
-          if (rev !== null) setPhotosRev(rev);
+          if (rev !== null) setPhotosRev({ rev });
         })
         .catch(onSessionError);
     };

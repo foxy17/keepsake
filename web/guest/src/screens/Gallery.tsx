@@ -12,6 +12,11 @@ export const ADJUST_MAX = 2;
 
 const EMPTY_MINE = 'No photos of you yet. Try "Show more", or check back later if photos are still being added.';
 
+/** One heartbeat's exclusion revision. A new object every beat, so a repeated revision still re-runs the check. */
+export interface PhotosRev {
+  rev: number;
+}
+
 interface Props {
   api: GuestApi;
   event: EventPublic;
@@ -19,7 +24,7 @@ interface Props {
   onRetake(): void;
   onPage(page: GuestPage): void;
   /** The event's exclusion revision from the heartbeat; a change means the owner changed which photos are shared. */
-  photosRev: number | null;
+  photosRev: PhotosRev | null;
 }
 
 interface ListState {
@@ -84,16 +89,24 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
   const [toast, setToast] = useState<string | null>(null);
   const request = useRef(0);
   const busy = useRef(false);
-  // The first revision seen is the baseline; a later, different one marks the list stale.
-  const seenRev = useRef<number | null>(null);
+  // The first revision seen is the baseline. A later, different one marks the list stale until a refresh
+  // lands; a refresh that fails is tried again on the next heartbeat, which repeats the revision.
+  const appliedRev = useRef<number | null>(null);
+  const latestRev = useRef<number | null>(null);
+  const syncing = useRef(false);
   const [stale, setStale] = useState(false);
+  // Bumped by every refresh that lands, with the shared ids it brought: a Select all answered from
+  // before then is narrowed to them. selectEpoch is bumped whenever selecting stops (tab, adjust, Cancel).
+  const syncGen = useRef(0);
+  const syncedIds = useRef<number[]>([]);
+  const selectEpoch = useRef(0);
 
   const canDownload = event.download_mode !== 'none';
   const scope: Scope = allOff ? 'mine' : tab;
 
   // Read after an await, so the answer is applied to what is on screen by then.
-  const latest = useRef({ list, viewer, scope, adjust });
-  latest.current = { list, viewer, scope, adjust };
+  const latest = useRef({ list, viewer, scope, adjust, selecting });
+  latest.current = { list, viewer, scope, adjust, selecting };
 
   /** Errors the gallery recovers from by itself. Returns true when handled. */
   function recover(e: unknown): boolean {
@@ -113,9 +126,12 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
   const recoverRef = useRef(recover);
   recoverRef.current = recover;
 
-  /** Loads a page. `followViewer` (offset 0 only) keeps an open viewer on its photo, or closes it if the photo is gone. */
+  /**
+   * Loads a page. `followViewer` (offset 0 only) keeps an open viewer on its photo, or closes it if the photo is gone.
+   * Resolves to true when the page was put on screen.
+   */
   const fetchPage = useCallback(
-    async (offset: number, followViewer = false) => {
+    async (offset: number, followViewer = false): Promise<boolean> => {
       const id = offset === 0 ? ++request.current : request.current;
       busy.current = true;
       setLoading(true);
@@ -123,7 +139,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
       setError(null);
       try {
         const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust });
-        if (id !== request.current) return;
+        if (id !== request.current) return false;
         if (followViewer) {
           const { list: shown, viewer: open } = latest.current;
           const openId = open !== null ? shown.items[open]?.id : undefined;
@@ -138,9 +154,11 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
           next: page.next_offset,
           loaded: true,
         }));
+        return true;
       } catch (e) {
-        if (id !== request.current || recoverRef.current(e)) return;
+        if (id !== request.current || recoverRef.current(e)) return false;
         setError({ message: errorMessage(e), offset });
+        return false;
       } finally {
         if (id === request.current) {
           busy.current = false;
@@ -161,10 +179,10 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
   }, [viewer, scope, onPage]);
 
   useEffect(() => {
-    if (photosRev === null || photosRev === seenRev.current) return;
-    const first = seenRev.current === null;
-    seenRev.current = photosRev;
-    if (!first) setStale(true);
+    if (photosRev === null) return;
+    latestRev.current = photosRev.rev;
+    if (appliedRev.current === null) appliedRev.current = photosRev.rev;
+    else if (photosRev.rev !== appliedRev.current && !syncing.current) setStale(true);
   }, [photosRev]);
 
   /**
@@ -172,34 +190,53 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
    * loaded without a reload, or start the list over when photos were added before its end.
    */
   const syncShared = useCallback(async () => {
+    const target = latestRev.current;
     const token = request.current;
-    let ids: number[];
+    let applied = false;
+    syncing.current = true;
     try {
-      ids = (await api.photoIds(scope, adjust)).ids;
-    } catch (e) {
-      recoverRef.current(e);
-      return;
-    }
-    const now = latest.current;
-    if (token !== request.current || now.scope !== scope || now.adjust !== adjust) return;
-    const shared = new Set(ids);
-    const kept = now.list.items.filter((p) => shared.has(p.id));
-    const openId = now.viewer !== null ? now.list.items[now.viewer]?.id : undefined;
-    setSelection((s) => s.keepOnly(ids));
-    if (kept.every((p, i) => p.id === ids[i])) {
+      let ids: number[];
+      try {
+        ids = (await api.photoIds(scope, adjust)).ids;
+      } catch (e) {
+        // Not applied: the next heartbeat repeats the revision and this runs again.
+        recoverRef.current(e);
+        return;
+      }
+      const now = latest.current;
+      if (token !== request.current || now.scope !== scope || now.adjust !== adjust) return;
+      const shared = new Set(ids);
+      const kept = now.list.items.filter((p) => shared.has(p.id));
+      const openId = now.viewer !== null ? now.list.items[now.viewer]?.id : undefined;
+      const at = openId !== undefined ? kept.findIndex((p) => p.id === openId) : -1;
+      const viewer = openId !== undefined && at >= 0 ? at : null;
+      syncGen.current += 1;
+      syncedIds.current = ids;
+      setSelection((s) => s.keepOnly(ids));
       // A next page still on its way (or its Try again) counted offsets in the old list: drop it.
       request.current += 1;
       busy.current = false;
       setLoading(false);
       setError(null);
-      setList({ items: kept, total: ids.length, next: kept.length < ids.length ? kept.length : null, loaded: true });
-      if (openId !== undefined) {
-        const at = kept.findIndex((p) => p.id === openId);
-        setViewer(at >= 0 ? at : null);
-      }
-    } else {
-      if (openId !== undefined && !shared.has(openId)) setViewer(null);
-      void fetchPage(0, true);
+      // Withdrawn photos leave the screen now, even if the restart below fails.
+      const inOrder = kept.every((p, i) => p.id === ids[i]);
+      const pruned: ListState = {
+        items: kept,
+        total: ids.length,
+        next: inOrder && kept.length < ids.length ? kept.length : null,
+        loaded: true,
+      };
+      setList(pruned);
+      if (openId !== undefined) setViewer(viewer);
+      latest.current = { ...now, list: pruned, viewer: openId !== undefined ? viewer : now.viewer };
+      // Photos came back before the end of what is loaded: start the list over to put them in place.
+      if (!inOrder && !(await fetchPage(0, true))) return;
+      appliedRev.current = target;
+      applied = true;
+    } finally {
+      syncing.current = false;
+      // The revision moved on while this ran: go again.
+      if (applied && latestRev.current !== appliedRev.current) setStale(true);
     }
   }, [api, scope, adjust, fetchPage]);
 
@@ -238,14 +275,24 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
   }
 
   function stopSelecting() {
+    selectEpoch.current += 1;
     setSelecting(false);
     setSelection(new Selection());
   }
 
   async function selectAll() {
+    const asked = { scope, adjust, epoch: selectEpoch.current, gen: syncGen.current };
     setSelectingAll(true);
     try {
-      const { ids } = await api.photoIds(scope, adjust);
+      let { ids } = await api.photoIds(scope, adjust);
+      const now = latest.current;
+      // The guest moved on (tab, Show more/fewer, Cancel): this answer is for a list no longer shown.
+      if (now.scope !== asked.scope || now.adjust !== asked.adjust || selectEpoch.current !== asked.epoch || !now.selecting) return;
+      // A refresh landed meanwhile: the answer may predate it, so keep only what is still shared.
+      if (syncGen.current !== asked.gen) {
+        const shared = new Set(syncedIds.current);
+        ids = ids.filter((id) => shared.has(id));
+      }
       setSelection((s) => s.selectAll(ids));
     } catch (e) {
       if (!recover(e)) setToast(errorMessage(e));
