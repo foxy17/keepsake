@@ -1,6 +1,7 @@
 import type { EventPublic, GuestSessionInfo } from '@photofinder/shared';
 import { useRef, useState } from 'preact/hooks';
-import { errorMessage, type GuestApi } from '../api';
+import { enterErrorMessage, type GuestApi } from '../api';
+import { RetryImg } from '../components/RetryImg';
 import { passwordFromHash } from '../lib/password';
 
 interface Props {
@@ -58,7 +59,7 @@ export function Landing({ api, event, initialName, onEntered }: Props) {
       const session = await api.enter({ name: name.trim(), contact: contact.trim() || null, password });
       onEntered(session);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(enterErrorMessage(err));
       setBusy(false);
     }
   }
@@ -92,7 +93,7 @@ export function Landing({ api, event, initialName, onEntered }: Props) {
     <main class={`landing${showCover ? ' has-cover' : ''}`}>
       {showCover && (
         <div class="cover">
-          <img src={api.coverUrl()} alt="" onError={() => setCoverFailed(true)} />
+          <RetryImg src={api.coverUrl()} alt="" onGiveUp={() => setCoverFailed(true)} />
         </div>
       )}
       <div class="landing-body">

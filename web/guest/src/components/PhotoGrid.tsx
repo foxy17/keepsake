@@ -1,6 +1,8 @@
 import type { PhotoItem } from '@photofinder/shared';
 import { useEffect, useRef } from 'preact/hooks';
+import { thumbQueue } from '../lib/loadQueue';
 import type { Selection } from '../lib/selection';
+import { RetryImg } from './RetryImg';
 
 interface Props {
   items: PhotoItem[];
@@ -53,7 +55,8 @@ export function PhotoGrid({ items, thumbUrl, selecting, selection, hasMore, onOp
               aria-label={`Photo ${i + 1}`}
               onClick={() => (selecting ? onToggle(p.id) : onOpen(i))}
             >
-              <img src={thumbUrl(p.id)} alt="" loading="lazy" decoding="async" onLoad={markLoaded} />
+              {/* Queued, not loading="lazy": a few at a time, so a page of tiles stays under the tunnel's request cap. */}
+              <RetryImg src={thumbUrl(p.id)} queue={thumbQueue} alt="" decoding="async" onLoad={markLoaded} />
               {selecting && (
                 <span class="tile-check" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="16" height="16">

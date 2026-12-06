@@ -145,16 +145,18 @@ describe('landing', () => {
     expect((await screen.findByTestId('enter-error')).textContent).toBe("That password isn't right.");
   });
 
-  it('shows the retry seconds on rate_limited', async () => {
+  it('shows the wait in minutes and blames the network on rate_limited', async () => {
     const enter = vi.fn(async () => {
-      throw new ApiError(429, 'rate_limited', 'slow down', 42);
+      throw new ApiError(429, 'rate_limited', 'slow down', 420);
     });
     render(<App api={mockGuestApi({ ...withEvent(), enter })} />);
     await screen.findByTestId('enter-name');
     fill('enter-name', 'Mia');
     fill('enter-password', 'nope');
     fireEvent.click(screen.getByTestId('enter-submit'));
-    expect((await screen.findByTestId('enter-error')).textContent).toBe('Too many tries. Try again in 42 s.');
+    expect((await screen.findByTestId('enter-error')).textContent).toBe(
+      'Too many tries from this network — please wait 7 minutes.',
+    );
   });
 
   it('shows the unknown-link message for a 404 event', async () => {
@@ -515,13 +517,13 @@ describe('fix round 1: no dead ends', () => {
     await advance(1000); // network error: keep waiting
     await advance(1000); // tunnel 502 while the server restarts: keep waiting
     expect(screen.getByTestId('selfie-status')).toBeTruthy();
-    await advance(1000); // server is back but forgot the ticket
+    await advance(2000); // server is back but forgot the ticket (second miss waits 2 s)
     expect(screen.getByText(RETAKE)).toBeTruthy();
     expect(screen.queryByTestId('selfie-status')).toBeNull();
     expect(selfieStatus).toHaveBeenCalledTimes(4);
   });
 
-  it('gives up with a connection message after a minute of failed polls', async () => {
+  it('gives up with a connection message after about a minute of failed polls', async () => {
     const selfieStatus = vi.fn(async (): Promise<SelfieStatus> => {
       throw new ApiError(0, 'network', '');
     });
@@ -537,7 +539,7 @@ describe('fix round 1: no dead ends', () => {
     );
     await advance(0);
     chooseFile();
-    await advance(61_000);
+    await advance(64_000);
     expect(screen.getByText("We can't reach the gallery. Check your connection and try again.")).toBeTruthy();
     expect(screen.queryByTestId('selfie-status')).toBeNull();
   });
@@ -559,5 +561,90 @@ describe('fix round 1: no dead ends', () => {
     fireEvent.click(retry);
     await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(5));
     expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ adjust: 1, offset: 0 }));
+  });
+});
+
+describe('busy tunnel (429 from Cloudflare)', () => {
+  it('keeps polling through 429s, backing off, and finishes the search', async () => {
+    const steps: (SelfieStatus | ApiError)[] = [
+      { state: 'queued', position: 3 },
+      new ApiError(429, 'http_429', ''),
+      new ApiError(429, 'http_429', ''),
+      new ApiError(429, 'http_429', ''),
+      { state: 'done', match_count: 2 },
+    ];
+    const selfieStatus = vi.fn(async (): Promise<SelfieStatus> => {
+      const next = steps.shift()!;
+      if (next instanceof ApiError) throw next;
+      return next;
+    });
+    const photos = vi.fn(async () => page([1, 2]));
+    useFakeClock();
+    render(
+      <App
+        api={mockGuestApi({
+          ...withEvent({ session: { name: 'Mia', has_selfie: false } }),
+          uploadSelfie: async () => ({ ticket: 't' }),
+          selfieStatus,
+          photos,
+        })}
+      />,
+    );
+    await advance(0);
+    chooseFile();
+    await advance(0);
+    expect(screen.getByTestId('selfie-status').textContent).toBe("You're #3 in line");
+    await advance(1000); // 429: wait 1 s
+    expect(selfieStatus).toHaveBeenCalledTimes(2);
+    await advance(1000); // 429: wait 2 s
+    expect(selfieStatus).toHaveBeenCalledTimes(3);
+    await advance(1000);
+    expect(selfieStatus).toHaveBeenCalledTimes(3); // still backing off
+    await advance(1000); // 429: wait 4 s
+    expect(screen.getByTestId('selfie-status')).toBeTruthy();
+    await advance(4000);
+    expect(selfieStatus).toHaveBeenCalledTimes(5);
+    vi.useRealTimers();
+    expect(await screen.findAllByTestId('photo-tile')).toHaveLength(2);
+  });
+
+  it('honours Retry-After while polling', async () => {
+    const steps: (SelfieStatus | ApiError)[] = [new ApiError(429, 'http_429', '', 5), { state: 'done', match_count: 0 }];
+    const selfieStatus = vi.fn(async (): Promise<SelfieStatus> => {
+      const next = steps.shift()!;
+      if (next instanceof ApiError) throw next;
+      return next;
+    });
+    useFakeClock();
+    render(
+      <App
+        api={mockGuestApi({
+          ...withEvent({ session: { name: 'Mia', has_selfie: false } }),
+          uploadSelfie: async () => ({ ticket: 't' }),
+          selfieStatus,
+        })}
+      />,
+    );
+    await advance(0);
+    chooseFile();
+    await advance(0);
+    await advance(4900);
+    expect(selfieStatus).toHaveBeenCalledTimes(1);
+    await advance(200);
+    expect(selfieStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a busy message, not a generic error, when entering hits the tunnel limit', async () => {
+    const enter = vi.fn(async () => {
+      throw new ApiError(429, 'http_429', '');
+    });
+    render(<App api={mockGuestApi({ ...withEvent(), enter })} />);
+    await screen.findByTestId('enter-name');
+    fill('enter-name', 'Mia');
+    fill('enter-password', 'rose');
+    fireEvent.click(screen.getByTestId('enter-submit'));
+    expect((await screen.findByTestId('enter-error')).textContent).toBe(
+      'Lots of guests are here right now. Please try again in a moment.',
+    );
   });
 });

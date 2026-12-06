@@ -68,9 +68,43 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
   return (await (await call(url, init)).json()) as T;
 }
 
-/** True for failures that may clear up on their own: no connection, or a proxy/tunnel error page. */
+/**
+ * True when the tunnel turned the request away before it reached the gallery: Cloudflare's
+ * own 429 (the free link carries about 200 requests at once) or 503. The gallery's own 429
+ * and 503 carry a code (`rate_limited`, `queue_full`, ...) and are not this.
+ */
+export function isOverloaded(e: unknown): boolean {
+  return e instanceof ApiError && (e.code === 'http_429' || e.code === 'http_503');
+}
+
+/** True for failures that may clear up on their own: no connection, a busy tunnel, or a proxy/tunnel error page. */
 export function isTransient(e: unknown): boolean {
-  return e instanceof ApiError && (e.code === 'network' || (e.status >= 500 && e.code.startsWith('http_')));
+  return e instanceof ApiError && (e.code === 'network' || isOverloaded(e) || (e.status >= 500 && e.code.startsWith('http_')));
+}
+
+/** Waits between tries of a request that failed transiently (a Retry-After header wins, up to 10 s). */
+export const RETRY_DELAYS_MS = [500, 1500, 4000];
+const MAX_RETRY_AFTER_MS = 10_000;
+
+/** How long to wait before try `attempt + 1` after `e`. */
+export function retryDelay(e: unknown, attempt: number): number {
+  const fallback = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+  if (e instanceof ApiError && e.retryAfterSecs != null) return Math.min(e.retryAfterSecs * 1000, MAX_RETRY_AFTER_MS);
+  return fallback;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Runs `op`, trying again (up to {@link RETRY_DELAYS_MS}.length more times) while `retryable` says so. */
+export async function withRetry<T>(op: () => Promise<T>, retryable: (e: unknown) => boolean = isTransient): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await op();
+    } catch (e) {
+      if (attempt >= RETRY_DELAYS_MS.length || !retryable(e)) throw e;
+      await sleep(retryDelay(e, attempt));
+    }
+  }
 }
 
 function post(body: unknown): RequestInit {
@@ -79,18 +113,22 @@ function post(body: unknown): RequestInit {
 
 export function httpGuestApi(slug: string): GuestApi {
   const base = `/e/${encodeURIComponent(slug)}/api`;
+  // Reads are retried on any transient failure. Writes only when the tunnel refused them
+  // (they never reached the gallery), so a dropped connection cannot enter a guest twice.
+  const get = <T,>(url: string) => withRetry(() => json<T>(url));
   return {
-    event: () => json(`${base}/event`),
-    enter: (req) => json(`${base}/enter`, post(req)),
+    event: () => get(`${base}/event`),
+    enter: (req) => withRetry(() => json(`${base}/enter`, post(req)), isOverloaded),
     uploadSelfie: (jpeg) => {
       const form = new FormData();
       form.append('selfie', jpeg, 'selfie.jpg');
-      return json(`${base}/selfie`, { method: 'POST', body: form });
+      return withRetry(() => json(`${base}/selfie`, { method: 'POST', body: form }), isOverloaded);
     },
+    // The selfie screen polls every second and backs off on its own.
     selfieStatus: (ticket) => json(`${base}/selfie/${encodeURIComponent(ticket)}`),
     photos: ({ scope, offset, limit, adjust }) =>
-      json(`${base}/photos?${new URLSearchParams({ scope, offset: `${offset}`, limit: `${limit}`, adjust: `${adjust}` })}`),
-    photoIds: (scope, adjust) => json(`${base}/photo-ids?${new URLSearchParams({ scope, adjust: `${adjust}` })}`),
+      get(`${base}/photos?${new URLSearchParams({ scope, offset: `${offset}`, limit: `${limit}`, adjust: `${adjust}` })}`),
+    photoIds: (scope, adjust) => get(`${base}/photo-ids?${new URLSearchParams({ scope, adjust: `${adjust}` })}`),
     heartbeat: async (page) => {
       await call(`${base}/heartbeat`, post({ page }));
     },
@@ -106,9 +144,28 @@ export const ALL_PHOTOS_OFF = 'All photos is no longer available. Showing your p
 export const DOWNLOADS_OFF = 'Downloads have been turned off for this event.';
 export const RETAKE = 'Something interrupted the search. Please take your selfie again.';
 
+export const BUSY = 'Lots of guests are here right now. Please try again in a moment.';
+
+/**
+ * The wrong-password limit is shared by everyone on the same Wi-Fi or mobile network, so the
+ * entry form says so and how long is left, in whole minutes.
+ */
+export function networkTooManyTries(retryAfterSecs?: number): string {
+  if (retryAfterSecs == null) return 'Too many tries from this network — please wait a few minutes.';
+  const minutes = Math.max(1, Math.ceil(retryAfterSecs / 60));
+  return `Too many tries from this network — please wait ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
+}
+
+/** Guest-facing text for an error from `enter`. */
+export function enterErrorMessage(e: unknown): string {
+  if (e instanceof ApiError && e.code === 'rate_limited') return networkTooManyTries(e.retryAfterSecs);
+  return errorMessage(e);
+}
+
 /** Guest-facing text for an error from any GuestApi call. */
 export function errorMessage(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Something went wrong. Please try again.';
+  if (isOverloaded(e)) return BUSY;
   switch (e.code) {
     case 'wrong_password':
       return "That password isn't right.";

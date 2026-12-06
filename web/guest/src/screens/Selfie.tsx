@@ -5,8 +5,17 @@ import type { SessionErrorHandler } from '../app';
 import { fileToJpeg, videoFrameToJpeg } from '../lib/selfie';
 
 export const POLL_MS = 1000;
-/** Consecutive connection failures tolerated while polling (about a minute) before giving up. */
-export const POLL_RETRIES = 60;
+/** Longest wait between polls after failures (doubling from POLL_MS). */
+export const POLL_BACKOFF_MAX_MS = 8000;
+/** How long polls may keep failing (a dropped connection, a busy tunnel) before giving up. */
+export const POLL_GIVE_UP_MS = 60_000;
+
+/** Wait before the next poll after `misses` failures in a row; a Retry-After header wins. */
+export function pollDelay(misses: number, e?: unknown): number {
+  if (misses === 0) return POLL_MS;
+  if (e instanceof ApiError && e.retryAfterSecs != null) return Math.min(e.retryAfterSecs * 1000, POLL_BACKOFF_MAX_MS);
+  return Math.min(POLL_MS * 2 ** (misses - 1), POLL_BACKOFF_MAX_MS);
+}
 
 const FINDING = 'Finding your photos…';
 
@@ -77,12 +86,15 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
 
   function poll(ticket: string) {
     let misses = 0;
+    let failingFor = 0;
     const tick = async () => {
       if (!alive.current) return;
+      let delay = POLL_MS;
       try {
         const s = await api.selfieStatus(ticket);
         if (!alive.current) return;
         misses = 0;
+        failingFor = 0;
         switch (s.state) {
           case 'queued':
             setStatus(`You're #${s.position} in line`);
@@ -99,18 +111,21 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
         }
       } catch (e) {
         if (!alive.current || onSessionError(e)) return;
-        // A dropped connection or a restarting server is retried for a while. Anything else
-        // (an unknown ticket after a restart, most often) means the search is gone: retake.
+        // A dropped connection, a busy tunnel (429) or a restarting server is retried, backing
+        // off, for a while. Anything else (an unknown ticket after a restart, most often)
+        // means the search is gone: retake.
         if (!isTransient(e)) {
           fail(RETAKE);
           return;
         }
-        if (++misses >= POLL_RETRIES) {
+        if (failingFor >= POLL_GIVE_UP_MS) {
           fail(errorMessage(e));
           return;
         }
+        delay = pollDelay(++misses, e);
+        failingFor += delay;
       }
-      timer.current = setTimeout(tick, POLL_MS);
+      timer.current = setTimeout(tick, delay);
     };
     void tick();
   }

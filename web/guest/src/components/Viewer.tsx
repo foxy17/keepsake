@@ -1,5 +1,6 @@
 import type { PhotoItem } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { RetryImg } from './RetryImg';
 
 export const SWIPE_PX = 50;
 
@@ -131,8 +132,10 @@ export function Viewer(props: Props) {
         }}
       >
         <div class={`viewer-slide${dragX ? ' is-dragging' : ''}`} style={{ transform: `translateX(${dragX}px)` }}>
-          {loadedId !== photo.id && <img class="viewer-thumb" src={thumbUrl(photo.id)} alt="" aria-hidden="true" />}
-          <img
+          {loadedId !== photo.id && (
+            <RetryImg key={`t${photo.id}`} class="viewer-thumb" src={thumbUrl(photo.id)} alt="" aria-hidden="true" />
+          )}
+          <RetryImg
             key={photo.id}
             class={`viewer-img${loadedId === photo.id ? ' is-loaded' : ''}`}
             src={previewUrl(photo.id)}
