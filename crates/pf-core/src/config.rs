@@ -32,7 +32,10 @@ pub const SELFIE_WORKERS: usize = 2;
 pub const SELFIE_QUEUE_CAP: usize = 256;
 pub const PAGE_DEFAULT: u32 = 60;
 pub const PAGE_MAX: u32 = 200;
-pub const PW_FAIL_LIMIT: u32 = 20;
+/// Wrong event passwords per (IP, event) per window. Sized for a venue: 200 guests on one
+/// Wi-Fi or carrier NAT share an address and mistype on phone keyboards. Argon2 behind
+/// `VERIFY_SLOTS` already bounds the guess rate.
+pub const PW_FAIL_LIMIT: u32 = 60;
 pub const ADMIN_FAIL_LIMIT: u32 = 10;
 pub const FAIL_WINDOW_SECS: u64 = 600;
 pub const SELFIE_PER_SESSION_PER_MIN: u32 = 6;

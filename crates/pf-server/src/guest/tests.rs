@@ -541,17 +541,23 @@ async fn enter_from(router: &Router, slug: &str, ip: &str, password: &str, n: us
 }
 
 #[tokio::test]
-async fn twenty_failures_then_rate_limited() {
+async fn sixty_failures_then_rate_limited() {
     let fx = fixture().await;
-    for n in 0..20 {
+    for n in 0..60 {
         let resp = enter_from(&fx.app.public, "alpha", "203.0.113.7", "wrong", n).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "attempt {n}");
     }
-    let resp = enter_from(&fx.app.public, "alpha", "203.0.113.7", "wrong", 20).await;
+    let resp = enter_from(&fx.app.public, "alpha", "203.0.113.7", "wrong", 60).await;
     assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
     let v = body_json(resp).await;
     assert_eq!(v["error"], "rate_limited");
     assert!(v["retry_after_secs"].as_u64().unwrap() > 0);
+    let message = v["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Too many tries from this network — please wait ")
+            && message.ends_with(" minutes."),
+        "{message}"
+    );
     let resp = enter_from(&fx.app.public, "alpha", "203.0.113.7", "alpha", 21).await;
     assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
 
@@ -1770,7 +1776,7 @@ async fn zip_in_previews_mode_refuses_unsafe_names() {
 #[tokio::test]
 async fn concurrent_wrong_passwords_respect_the_limit() {
     let fx = fixture().await;
-    let attempts = (0..40).map(|n| enter_from(&fx.app.public, "alpha", "203.0.113.9", "wrong", n));
+    let attempts = (0..80).map(|n| enter_from(&fx.app.public, "alpha", "203.0.113.9", "wrong", n));
     let statuses: Vec<StatusCode> = futures_util::future::join_all(attempts)
         .await
         .into_iter()
@@ -1784,7 +1790,7 @@ async fn concurrent_wrong_passwords_respect_the_limit() {
         .iter()
         .filter(|s| **s == StatusCode::TOO_MANY_REQUESTS)
         .count();
-    assert_eq!((refused, limited), (20, 20), "{statuses:?}");
+    assert_eq!((refused, limited), (60, 20), "{statuses:?}");
     // Other addresses still get in.
     let resp = enter_from(&fx.app.public, "alpha", "203.0.113.10", "alpha", 99).await;
     assert_eq!(resp.status(), StatusCode::OK);

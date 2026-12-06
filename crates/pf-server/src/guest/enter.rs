@@ -12,7 +12,7 @@ use pf_core::config::{FAIL_WINDOW_SECS, PW_FAIL_LIMIT};
 use pf_store::NewGuest;
 use serde_json::json;
 
-use super::{SlugPath, invalid, log, rate_limited};
+use super::{SlugPath, invalid, log};
 use crate::auth::{AttemptLock, guest_cookie, new_token, verify_limited};
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db, now};
@@ -60,7 +60,7 @@ pub(super) async fn enter(
         .limiter
         .blocked(&key, PW_FAIL_LIMIT, window, Instant::now())
     {
-        return Err(rate_limited(retry));
+        return Err(network_blocked(retry));
     }
 
     let name = req.name.trim().to_string();
@@ -140,4 +140,40 @@ pub(super) async fn enter(
             has_selfie: false,
         }),
     ))
+}
+
+/// 429 `rate_limited` for the shared (IP, event) password limit. Everyone on the venue Wi-Fi
+/// shares the address, so the text says so and gives the wait in whole minutes.
+fn network_blocked(retry_after_secs: u32) -> ApiError {
+    let minutes = retry_after_secs.max(1).div_ceil(60);
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+        format!("Too many tries from this network \u{2014} please wait {minutes} {unit}."),
+    )
+    .retry_after(retry_after_secs.max(1))
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn network_blocked_rounds_the_wait_up_to_minutes() {
+        let text = |secs| network_blocked(secs).message().to_string();
+        assert_eq!(
+            text(600),
+            "Too many tries from this network \u{2014} please wait 10 minutes."
+        );
+        assert_eq!(
+            text(61),
+            "Too many tries from this network \u{2014} please wait 2 minutes."
+        );
+        assert_eq!(
+            text(5),
+            "Too many tries from this network \u{2014} please wait 1 minute."
+        );
+        assert_eq!(network_blocked(0).code(), "rate_limited");
+    }
 }
