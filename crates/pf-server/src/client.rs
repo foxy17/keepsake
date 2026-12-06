@@ -40,6 +40,23 @@ fn valid_ip(s: &str) -> Option<String> {
 }
 
 impl ClientInfo {
+    /// The address as rate limits see it: an IPv4 address as is, an IPv6 address by its /64
+    /// network. One IPv6 connection usually owns a whole /64, so keying on the full address
+    /// would give a guesser billions of fresh limit buckets.
+    pub fn limit_key(&self) -> String {
+        match self.ip.parse::<IpAddr>() {
+            Ok(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+                Some(v4) => v4.to_string(),
+                None => {
+                    let s = v6.segments();
+                    let net = std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0);
+                    format!("{net}/64")
+                }
+            },
+            _ => self.ip.clone(),
+        }
+    }
+
     pub fn from_parts(parts: &Parts) -> Self {
         let surface = parts
             .extensions
@@ -116,6 +133,35 @@ mod tests {
     use axum::http::Request;
     use axum::routing::get;
     use axum::{Extension, Json, Router};
+
+    fn with_ip(ip: &str) -> ClientInfo {
+        ClientInfo {
+            ip: ip.to_string(),
+            country: None,
+            user_agent: String::new(),
+            device: String::new(),
+            https: false,
+        }
+    }
+
+    #[test]
+    fn limit_key_groups_ipv6_by_64() {
+        assert_eq!(with_ip("203.0.113.7").limit_key(), "203.0.113.7");
+        assert_eq!(
+            with_ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd").limit_key(),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(
+            with_ip("2001:db8:1:2::9").limit_key(),
+            with_ip("2001:db8:1:2:ffff::1").limit_key()
+        );
+        assert_ne!(
+            with_ip("2001:db8:1:2::9").limit_key(),
+            with_ip("2001:db8:1:3::9").limit_key()
+        );
+        assert_eq!(with_ip("::ffff:198.51.100.4").limit_key(), "198.51.100.4");
+        assert_eq!(with_ip("not an ip").limit_key(), "not an ip");
+    }
 
     fn probe(surface: Surface) -> Router {
         Router::new()

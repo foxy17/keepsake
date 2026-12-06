@@ -24,6 +24,7 @@ use pf_services::JobQueue;
 use pf_store::{EventRow, EventUpdate, LogFilter, NewPhoto};
 use serde_json::{Value, json};
 
+use crate::client::ClientInfo;
 use crate::testing::{SeedPhoto, TestApp, body_bytes, body_json, call, test_app};
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -569,6 +570,22 @@ async fn sixty_failures_then_rate_limited() {
 }
 
 #[tokio::test]
+async fn ipv6_password_limit_covers_the_whole_64() {
+    let fx = fixture().await;
+    for n in 0..60 {
+        // A fresh address in the same /64 for every guess.
+        let ip = format!("2001:db8:5:6::{:x}", n + 1);
+        let resp = enter_from(&fx.app.public, "alpha", &ip, "wrong", n).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "attempt {n}");
+    }
+    let resp = enter_from(&fx.app.public, "alpha", "2001:db8:5:6::ffff", "wrong", 60).await;
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    // The neighbouring /64 is someone else.
+    let resp = enter_from(&fx.app.public, "alpha", "2001:db8:5:7::1", "alpha", 61).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn fifty_guests_from_one_ip_all_enter() {
     let fx = fixture().await;
     for n in 0..50 {
@@ -713,6 +730,47 @@ async fn selfie_before_models_ready_is_503() {
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(error_code(resp).await, "models_not_ready");
     assert_eq!(fx.app.state.gate.pending(), 0);
+}
+
+#[tokio::test]
+async fn selfie_before_models_ready_does_not_use_up_the_limit() {
+    let mut fx = fixture().await;
+    fx.app.state.analyzer = Arc::new(OnceLock::new());
+    fx.app.rebuild_routers();
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    for n in 0..8 {
+        let resp = upload(&fx.app.local, "alpha", &cookie, &png(RED, RED)).await;
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE, "try {n}");
+    }
+}
+
+/// A revoke while the selfie job waits in the queue: the job must not bring the guest's
+/// embedding (or allowed photos) back after the revoke forgot them.
+#[tokio::test]
+async fn queued_selfie_does_not_outlive_a_revoke() {
+    let fx = fixture().await;
+    let _cookie = fx.cookie(&fx.a, "Asha").await;
+    let store = &fx.app.state.store;
+    let guest = store.list_guests(Some(fx.a.id)).unwrap()[0].guest.id;
+    store.revoke_guest(guest, crate::error::now()).unwrap();
+    fx.app.state.guest_mem.forget(guest);
+
+    let client = ClientInfo {
+        ip: "203.0.113.1".into(),
+        country: None,
+        user_agent: String::new(),
+        device: String::new(),
+        https: false,
+    };
+    let status = super::selfie::run_job(&fx.app.state, &fx.a, guest, &client, png(RED, RED));
+    assert!(matches!(status, SelfieStatus::Failed { .. }), "{status:?}");
+    assert!(fx.app.state.guest_mem.selfie(guest).is_none());
+    assert!(
+        !fx.app
+            .state
+            .guest_mem
+            .allowed(guest, fx.id(&fx.a, "r1.png"))
+    );
 }
 
 fn files_under(dir: &std::path::Path, out: &mut HashSet<std::path::PathBuf>) {

@@ -74,7 +74,24 @@ fn apply_layers(routes: Router, state: AppState, surface: Surface) -> Router {
         app = app.layer(middleware::from_fn_with_state(state, public_admin_gate));
     }
     app.layer(Extension(surface))
+        .layer(middleware::map_response(security_headers))
         .layer(TraceLayer::new_for_http())
+}
+
+/// On every response: no MIME sniffing, no Referer (guest URLs name the event), and no
+/// framing by other sites (clickjacking the dashboard or the guest page).
+async fn security_headers(mut resp: Response) -> Response {
+    let h = resp.headers_mut();
+    for (name, value) in [
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
+    ] {
+        h.entry(name)
+            .or_insert(header::HeaderValue::from_static(value));
+    }
+    resp
 }
 
 /// `/e/{slug}` → 308 `/e/{slug}/`, the guest page's canonical URL (its cookie path is `/e/{slug}`).
@@ -315,6 +332,28 @@ mod tests {
 
     async fn get(router: &Router, uri: &str) -> axum::response::Response {
         call(router, Request::get(uri).body(Body::empty()).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn every_response_has_the_security_headers() {
+        let app = test_app().await;
+        for (router, uri) in [
+            (&app.local, "/admin/"),
+            (&app.local, "/admin/api/state"),
+            (&app.public, "/e/nope/"),
+            (&app.public, "/e/nope/api/event"),
+            (&app.public, "/admin/"),
+        ] {
+            let resp = get(router, uri).await;
+            let h = resp.headers();
+            assert_eq!(h["x-content-type-options"], "nosniff", "{uri}");
+            assert_eq!(h["referrer-policy"], "no-referrer", "{uri}");
+            assert_eq!(h["x-frame-options"], "DENY", "{uri}");
+            assert_eq!(
+                h["content-security-policy"], "frame-ancestors 'none'",
+                "{uri}"
+            );
+        }
     }
 
     #[tokio::test]

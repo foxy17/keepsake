@@ -891,3 +891,29 @@ fn scan_diff_missing_dir_is_error() {
     let tmp = TempDir::new().unwrap();
     assert!(scan_diff(&tmp.path().join("nope"), &[], &[]).is_err());
 }
+
+/// The data folder (here its `cache`) inside the photo folder: PhotoFinder must not index its
+/// own thumbnails and previews on the next scan.
+#[tokio::test]
+async fn own_cache_inside_the_photo_folder_is_skipped() {
+    let e = env();
+    sample_set(&e);
+    e.store
+        .update_event(
+            e.event,
+            pf_store::EventUpdate {
+                photo_dir: Some(e.root.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done), (3, 3));
+    assert!(
+        e.cache.is_dir(),
+        "derivatives were written under the photo folder"
+    );
+    let s = rescan(&e).await;
+    assert_eq!(s.total, 3, "{s:?}");
+    assert_eq!(photo_count(&e), 3);
+}

@@ -52,7 +52,7 @@ pub(super) async fn enter(
         }
     }
 
-    let key = format!("pw:{}:{}", client.ip, ev.id);
+    let key = format!("pw:{}:{}", client.limit_key(), ev.id);
     let window = Duration::from_secs(FAIL_WINDOW_SECS);
     // Held until the attempt is counted, so parallel guesses cannot all pass the check first.
     let _attempt = AttemptLock::acquire(&key).await;

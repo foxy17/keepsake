@@ -51,7 +51,7 @@ async fn admin_hash(state: &AppState) -> ApiResult<Option<String>> {
 
 /// `admin:{ip}` failed-login limiter key and window.
 fn limiter_key(client: &ClientInfo) -> String {
-    format!("admin:{}", client.ip)
+    format!("admin:{}", client.limit_key())
 }
 
 /// Serializes this address's password attempts. Take it before [`check_not_blocked`] and hold

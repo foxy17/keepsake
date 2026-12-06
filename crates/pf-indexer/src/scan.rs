@@ -29,17 +29,31 @@ pub(crate) struct Scanned {
     pub stale_errors: Vec<String>,
 }
 
-/// Every supported, non-hidden image under `dir`. Fails only when `dir` itself cannot be read;
-/// unreadable subfolders and files are counted in [`Listing::unreadable`].
-pub(crate) fn list_files(dir: &Path) -> Result<Listing> {
+/// `skip` relative to `dir`, when `skip` is inside `dir` (compared after resolving both, so
+/// `C:\Photos` and `c:/photos/` match).
+fn inside(dir: &Path, skip: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(dir).ok()?;
+    let skip = std::fs::canonicalize(skip).ok()?;
+    skip.strip_prefix(&dir).ok().map(Path::to_path_buf)
+}
+
+/// Every supported, non-hidden image under `dir`, except anything under `skip` (PhotoFinder's
+/// own cache, if the owner put the app inside the photo folder). Fails only when `dir` itself
+/// cannot be read; unreadable subfolders and files are counted in [`Listing::unreadable`].
+pub(crate) fn list_files(dir: &Path, skip: Option<&Path>) -> Result<Listing> {
     // Surface a missing or unreadable root as an error instead of an empty listing.
     std::fs::read_dir(dir)?;
+    let skip_rel = skip.and_then(|s| inside(dir, s));
 
     let mut files = Vec::new();
     let mut unreadable = 0u32;
-    let walker = WalkDir::new(dir)
-        .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !is_hidden(e));
+    let walker = WalkDir::new(dir).into_iter().filter_entry(|e| {
+        e.depth() == 0
+            || !(is_hidden(e)
+                || skip_rel
+                    .as_deref()
+                    .is_some_and(|s| e.path().strip_prefix(dir).is_ok_and(|r| r.starts_with(s))))
+    });
     for item in walker {
         let entry = match item {
             Ok(entry) => entry,
@@ -84,10 +98,11 @@ pub(crate) fn list_files(dir: &Path) -> Result<Listing> {
 /// subfolder must not look like deleted photos.
 pub(crate) fn diff(
     dir: &Path,
+    skip: Option<&Path>,
     known: &[PhotoFile],
     known_errors: &[IndexErrorRow],
 ) -> Result<Scanned> {
-    let Listing { files, unreadable } = list_files(dir)?;
+    let Listing { files, unreadable } = list_files(dir, skip)?;
     let by_path: HashMap<&str, &PhotoFile> =
         known.iter().map(|p| (p.rel_path.as_str(), p)).collect();
     let errors: HashMap<&str, &IndexErrorRow> = known_errors

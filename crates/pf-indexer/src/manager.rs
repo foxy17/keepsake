@@ -1,7 +1,7 @@
 //! `IndexManager`: one background job per event, with start/pause/resume and status.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -193,7 +193,8 @@ impl IndexManager {
         cancel: Arc<Cancel>,
     ) -> Outcome {
         let store = self.deps.store.clone();
-        let scanned = blocking(move || scan(&store, event)).await;
+        let cache_dir = self.deps.cache_dir.clone();
+        let scanned = blocking(move || scan(&store, event, &cache_dir)).await;
         let (dir, scanned) = match scanned {
             Ok(Scan::Ready { dir, scanned }) => (dir, scanned),
             Ok(Scan::Refused { message, indexed }) => {
@@ -338,13 +339,14 @@ enum Scan {
     },
 }
 
-fn scan(store: &pf_store::Store, event: EventId) -> Result<Scan> {
+/// `cache_dir` (thumbnails and previews) is never listed, even inside the photo folder.
+fn scan(store: &pf_store::Store, event: EventId, cache_dir: &Path) -> Result<Scan> {
     let row = store.get_event(event)?.ok_or(Error::NotFound)?;
     let known = store.list_photo_files(event)?;
     let errors = store.list_index_errors(event)?;
     let indexed = u32::try_from(known.len()).unwrap_or(u32::MAX);
     let dir = PathBuf::from(&row.photo_dir);
-    let Ok(scanned) = scan::diff(&dir, &known, &errors) else {
+    let Ok(scanned) = scan::diff(&dir, Some(cache_dir), &known, &errors) else {
         return Ok(Scan::Refused {
             message: format!("Photo folder not found: {}", row.photo_dir),
             indexed,

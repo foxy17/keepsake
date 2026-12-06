@@ -15,7 +15,7 @@ use pf_core::api::{LogKind, SelfieFailure, SelfieStatus, SelfieTicket};
 use pf_core::config::{
     MAX_SELFIE_PIXELS, SELFIE_MAX_BYTES, SELFIE_PER_IP_PER_MIN, SELFIE_PER_SESSION_PER_MIN,
 };
-use pf_core::types::{AnalyzeOpts, AnalyzedFace, GuestId};
+use pf_core::types::{AnalyzeOpts, AnalyzedFace, EventId, GuestId};
 use pf_services::JobStatus;
 use pf_store::EventRow;
 use serde::Deserialize;
@@ -27,13 +27,17 @@ use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
-/// Rate limits, then the analyzer, then the upload, then the queue.
+/// The analyzer, then rate limits (a tap while the models load costs nothing), then the
+/// upload, then the queue.
 pub(super) async fn upload(
     State(state): State<AppState>,
     session: GuestSession,
     client: ClientInfo,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult<(StatusCode, Json<SelfieTicket>)> {
+    if state.analyzer.get().is_none() {
+        return Err(models_not_ready());
+    }
     let now = Instant::now();
     let minute = Duration::from_secs(60);
     let limits = [
@@ -41,16 +45,16 @@ pub(super) async fn upload(
             format!("selfie:s:{}", session.guest.id),
             SELFIE_PER_SESSION_PER_MIN,
         ),
-        (format!("selfie:ip:{}", client.ip), SELFIE_PER_IP_PER_MIN),
+        (
+            format!("selfie:ip:{}", client.limit_key()),
+            SELFIE_PER_IP_PER_MIN,
+        ),
     ];
     for (key, limit) in &limits {
         state
             .limiter
             .hit(key, *limit, minute, now)
             .map_err(rate_limited)?;
-    }
-    if state.analyzer.get().is_none() {
-        return Err(models_not_ready());
     }
     let mut multipart = multipart.map_err(|_| invalid("Upload a photo as `selfie`."))?;
     let bytes = read_selfie(&mut multipart).await?;
@@ -107,7 +111,7 @@ fn area(face: &AnalyzedFace) -> f32 {
 }
 
 /// Blocking job: decode, detect, keep the largest face's embedding, count matches, log.
-fn run_job(
+pub(super) fn run_job(
     state: &AppState,
     event: &EventRow,
     guest: GuestId,
@@ -143,6 +147,13 @@ fn run_job(
         }
     };
     state.guest_mem.set_selfie(guest, face.embedding);
+    // A revoke, password change or event delete while this job waited has already forgotten
+    // the guest (each writes the database first, then forgets). Checked after storing, so a
+    // forget that lands in between is not undone either.
+    if !session_still_valid(state, event.id, guest) {
+        state.guest_mem.forget(guest);
+        return failed(SelfieFailure::NotReady);
+    }
     let entry = log_entry(
         event.id,
         Some(guest),
@@ -156,6 +167,16 @@ fn run_job(
     SelfieStatus::Done {
         match_count: u32::try_from(matches).unwrap_or(u32::MAX),
     }
+}
+
+/// The guest still exists, is not revoked and entered with the event's current password.
+/// A database error counts as "no", so nothing is kept for a session that may be gone.
+fn session_still_valid(state: &AppState, event: EventId, guest: GuestId) -> bool {
+    let (Ok(Some(g)), Ok(Some(ev))) = (state.store.get_guest(guest), state.store.get_event(event))
+    else {
+        return false;
+    };
+    g.event_id == ev.id && g.revoked_at.is_none() && g.password_version == ev.password_version
 }
 
 #[derive(Deserialize)]

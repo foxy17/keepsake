@@ -62,7 +62,7 @@ pub fn scan_diff(
     known: &[PhotoFile],
     known_errors: &[IndexErrorRow],
 ) -> Result<ScanDiff> {
-    scan::diff(dir, known, known_errors).map(|s| s.diff)
+    scan::diff(dir, None, known, known_errors).map(|s| s.diff)
 }
 
 /// Returns the event's loaded search index, loading it from the database on first use.
