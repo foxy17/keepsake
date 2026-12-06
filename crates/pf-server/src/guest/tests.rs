@@ -1270,6 +1270,110 @@ async fn download_refuses_paths_outside_the_folder() {
     );
 }
 
+/// A photo row for a file already reachable at `<alpha folder>/<rel_path>`.
+fn add_photo(fx: &Fx, rel_path: &str) -> i64 {
+    let (id, _) = fx
+        .app
+        .state
+        .store
+        .insert_photo(
+            NewPhoto {
+                event_id: fx.a.id,
+                rel_path: rel_path.into(),
+                file_size: 1,
+                mtime_ms: 1,
+                width: 30,
+                height: 20,
+                indexed_at: 1,
+            },
+            &[],
+        )
+        .unwrap();
+    id
+}
+
+/// A link inside the event folder (a directory symlink, or a junction on Windows) that points
+/// outside it does not make the files there downloadable, alone or in a zip.
+#[tokio::test]
+async fn originals_reached_through_a_link_out_of_the_folder_are_refused() {
+    let fx = fixture().await;
+    let folder = fx.app.photo_dir("alpha");
+    let outside = folder.parent().unwrap().parent().unwrap().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    pf_core::testing::write_color_png(outside.join("secret.png"), 30, 20, BLUE, BLUE);
+    super::original::tests::link_dir(&outside, &folder.join("linked"));
+    assert!(folder.join("linked").join("secret.png").is_file());
+    #[allow(unused_mut)]
+    let mut escaped = vec![("linked/secret.png", add_photo(&fx, "linked/secret.png"))];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("secret.png"), folder.join("evil.png")).unwrap();
+        escaped.push(("evil.png", add_photo(&fx, "evil.png")));
+    }
+    let secret = std::fs::read(outside.join("secret.png")).unwrap();
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+
+    for &(rel, id) in &escaped {
+        let uri = format!("/e/alpha/api/photos/{id}/download");
+        let resp = get(&fx.app.local, &uri, Some(&cookie)).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{rel}");
+        assert_eq!(error_code(resp).await, "file_missing", "{rel}");
+        let (status, ct, body) = browser_get(&fx.app.local, &uri, Some(&cookie)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{rel}");
+        assert!(ct.starts_with("text/html"), "{ct}");
+        assert!(body.contains("moved or deleted"), "{body}");
+    }
+
+    let r1 = fx.id(&fx.a, "r1.png");
+    let mut ids = vec![r1];
+    ids.extend(escaped.iter().map(|&(_, id)| id));
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &ids_csv(&ids)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let entries = unzip(&body_bytes(resp).await);
+    assert_eq!(names(&entries), vec!["r1.png", "MISSING.txt"]);
+    assert!(entries.iter().all(|(_, bytes)| bytes != &secret));
+    let missing = String::from_utf8(entries[1].1.clone()).unwrap();
+    for &(rel, _) in &escaped {
+        assert!(missing.contains(rel), "{missing}");
+    }
+}
+
+/// Nested originals, and links that stay inside the event folder, download as before.
+#[tokio::test]
+async fn nested_originals_and_links_inside_the_folder_still_download() {
+    let fx = fixture().await;
+    let folder = fx.app.photo_dir("alpha");
+    let nested = folder.join("sub dir").join("deeper").join("n.png");
+    std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    pf_core::testing::write_color_png(&nested, 30, 20, GREEN, BLUE);
+    super::original::tests::link_dir(&folder.join("sub dir"), &folder.join("alias"));
+    let bytes = std::fs::read(&nested).unwrap();
+    let rels = ["sub dir/deeper/n.png", "alias/deeper/n.png"];
+    let ids: Vec<i64> = rels.iter().map(|rel| add_photo(&fx, rel)).collect();
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+
+    for id in &ids {
+        let uri = format!("/e/alpha/api/photos/{id}/download");
+        let resp = get(&fx.app.local, &uri, Some(&cookie)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(
+            resp.headers()[header::CONTENT_LENGTH],
+            bytes.len().to_string().as_str()
+        );
+        assert_eq!(
+            resp.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"n.png\""
+        );
+        assert_eq!(body_bytes(resp).await, bytes);
+    }
+
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &ids_csv(&ids)).await;
+    let entries = unzip(&body_bytes(resp).await);
+    assert_eq!(names(&entries), rels);
+    assert!(entries.iter().all(|(_, b)| b == &bytes));
+}
+
 // ------------------------------------------------------------------ zip
 
 #[tokio::test]

@@ -11,7 +11,7 @@
 //! one, from the moment it is excluded (also for a guest whose allowed set still holds it).
 
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use axum::Router;
 use axum::body::Body;
@@ -35,6 +35,7 @@ mod enter;
 mod event;
 mod heartbeat;
 mod images;
+mod original;
 mod photos;
 mod selfie;
 mod zip;
@@ -220,12 +221,29 @@ async fn serve_file(
     if !meta.is_file() {
         return Err(std::io::ErrorKind::NotFound.into());
     }
+    Ok(serve_open(
+        file,
+        meta.len(),
+        content_type,
+        cache_control,
+        disposition,
+    ))
+}
+
+/// Streams an already opened regular file of `len` bytes.
+fn serve_open(
+    file: tokio::fs::File,
+    len: u64,
+    content_type: &str,
+    cache_control: &'static str,
+    disposition: Option<String>,
+) -> Response {
     let mut resp = Response::new(Body::from_stream(ReaderStream::new(file)));
     let headers = resp.headers_mut();
     let content_type = HeaderValue::from_str(content_type)
         .unwrap_or(HeaderValue::from_static("application/octet-stream"));
     headers.insert(header::CONTENT_TYPE, content_type);
-    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(meta.len()));
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static(cache_control),
@@ -233,13 +251,7 @@ async fn serve_file(
     if let Some(d) = disposition.and_then(|d| HeaderValue::from_str(&d).ok()) {
         headers.insert(header::CONTENT_DISPOSITION, d);
     }
-    Ok(resp)
-}
-
-/// `<photo_dir>/<rel_path>`, or `None` when `rel_path` could leave the folder (`..`, a root
-/// or a drive prefix).
-fn original_path(event: &EventRow, rel_path: &str) -> Option<PathBuf> {
-    is_inside(rel_path).then(|| Path::new(&event.photo_dir).join(rel_path))
+    resp
 }
 
 /// True when `rel_path` is non-empty and made only of plain components (no `..`, root or drive
@@ -376,32 +388,15 @@ mod helper_tests {
     }
 
     #[test]
-    fn original_path_stays_inside_the_folder() {
-        let ev = EventRow {
-            id: 1,
-            slug: "a".into(),
-            name: "A".into(),
-            photo_dir: "/photos".into(),
-            password_hash: String::new(),
-            password_version: 1,
-            cover_photo_id: None,
-            status: pf_core::api::EventStatus::Open,
-            match_threshold: 0.4,
-            allow_all_photos: true,
-            download_mode: pf_core::api::DownloadMode::Originals,
-            require_contact: false,
-            created_at: 0,
-        };
-        assert_eq!(
-            original_path(&ev, "sub dir/a.jpg"),
-            Some(Path::new("/photos").join("sub dir/a.jpg"))
-        );
+    fn relative_paths_stay_inside_the_folder() {
+        assert!(is_inside("sub dir/a.jpg"));
+        assert!(is_inside("./a.jpg"));
         for bad in ["../a.jpg", "sub/../../a.jpg", "/etc/passwd", ""] {
-            assert_eq!(original_path(&ev, bad), None, "{bad}");
+            assert!(!is_inside(bad), "{bad}");
         }
         #[cfg(windows)]
         for bad in ["C:\\x.jpg", "..\\a.jpg", "\\\\server\\share\\a.jpg"] {
-            assert_eq!(original_path(&ev, bad), None, "{bad}");
+            assert!(!is_inside(bad), "{bad}");
         }
     }
 }

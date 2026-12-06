@@ -10,9 +10,10 @@ use pf_core::types::PhotoId;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::original::open_original;
 use super::{
-    IMMUTABLE, accessible_photo, attachment, basename, log, log_entry, original_path, page_or_json,
-    serve_file, with_jpg_ext,
+    IMMUTABLE, accessible_photo, attachment, basename, log, log_entry, page_or_json, serve_file,
+    serve_open, with_jpg_ext,
 };
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
@@ -90,7 +91,8 @@ pub(super) struct DownloadPath {
 }
 
 /// The original (`originals`) or the preview JPEG (`previews`) as an attachment; logs
-/// `download`. A moved or deleted original is 404 `file_missing`. The guest page uses a plain
+/// `download`. An original that is moved, deleted or resolves outside the event folder (through
+/// a link) is 404 `file_missing`; see [`open_original`]. The guest page uses a plain
 /// link, so refusals (including session errors) are a small HTML page for browsers.
 pub(super) async fn download(
     State(state): State<AppState>,
@@ -128,18 +130,26 @@ async fn send_download(
                 .map_err(|_| ApiError::not_found())?
         }
         _ => {
-            let file =
-                original_path(&session.event, &photo.rel_path).ok_or_else(ApiError::not_found)?;
-            let mime = mime_guess::from_path(&file).first_or_octet_stream();
-            serve_file(&file, mime.as_ref(), DOWNLOAD_CACHE, Some(attachment(name)))
+            // Streams from the handle the containment check opened, never from a path.
+            let opened = open_original(&session.event.photo_dir, &photo.rel_path)
                 .await
-                .map_err(|_| {
-                    ApiError::new(
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::InvalidInput => ApiError::not_found(),
+                    _ => ApiError::new(
                         StatusCode::NOT_FOUND,
                         "file_missing",
                         "This photo's file has been moved or deleted.",
-                    )
-                })?
+                    ),
+                })?;
+            let mime = mime_guess::from_path(&photo.rel_path).first_or_octet_stream();
+            let disposition = Some(attachment(name));
+            serve_open(
+                opened.file,
+                opened.len,
+                mime.as_ref(),
+                DOWNLOAD_CACHE,
+                disposition,
+            )
         }
     };
     let detail = json!({ "photo_id": photo.id, "mode": mode });
