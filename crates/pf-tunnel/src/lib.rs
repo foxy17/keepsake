@@ -7,5 +7,8 @@ mod locate;
 mod manager;
 mod parent_death;
 
-pub use locate::{cloudflared_download, locate_cloudflared};
+pub use locate::{
+    CLOUDFLARED_VERSION, cloudflared_download, cloudflared_download_for, cloudflared_on_path,
+    install_cloudflared, unsupported_platform_message,
+};
 pub use manager::{TunnelManager, TunnelState, parse_quick_tunnel_url};

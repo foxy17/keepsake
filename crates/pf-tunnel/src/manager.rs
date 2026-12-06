@@ -16,7 +16,9 @@ use tokio::process::{Child, ChildStderr, Command};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::locate::{cloudflared_download, locate_cloudflared};
+use crate::locate::{
+    cloudflared_download, cloudflared_on_path, install_cloudflared, unsupported_platform_message,
+};
 
 /// How long `start` waits for the tunnel URL once the process is running.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -172,7 +174,7 @@ impl TunnelManager {
             } => (program.clone(), extra_args),
             Launch::Cloudflared { bin_dir } => match self.ensure_cloudflared(bin_dir).await {
                 Ok(program) => (program, &[]),
-                Err(e) => return Err(self.fail(format!("could not get cloudflared: {e}"))),
+                Err(message) => return Err(self.fail(message)),
             },
         };
 
@@ -247,28 +249,28 @@ impl TunnelManager {
         Error::Net(message)
     }
 
-    async fn ensure_cloudflared(&self, bin_dir: &Path) -> Result<PathBuf> {
-        if let Some(found) = locate_cloudflared(bin_dir) {
+    /// `cloudflared` from `PATH`, else the pinned build in `bin_dir` (downloaded and verified
+    /// if missing or not the pinned build). Errors are user-facing messages.
+    async fn ensure_cloudflared(&self, bin_dir: &Path) -> std::result::Result<PathBuf, String> {
+        if let Some(found) = cloudflared_on_path() {
             return Ok(found);
         }
-        self.shared.set(TunnelState::Downloading);
+        let Some(remote) = cloudflared_download() else {
+            return Err(unsupported_platform_message(
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            ));
+        };
         let bin_dir = bin_dir.to_path_buf();
-        tokio::task::spawn_blocking(move || -> Result<PathBuf> {
-            std::fs::create_dir_all(&bin_dir)?;
-            let path = pf_core::fetch::download_verified(
-                &cloudflared_download(),
-                &bin_dir,
-                &mut |_, _| {},
-            )?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
-            }
-            Ok(path)
+        let shared = Arc::clone(&self.shared);
+        tokio::task::spawn_blocking(move || {
+            install_cloudflared(&bin_dir, &remote, &mut || {
+                shared.set(TunnelState::Downloading)
+            })
         })
         .await
-        .map_err(|e| Error::Net(format!("download task failed: {e}")))?
+        .map_err(|e| format!("could not get cloudflared: download task failed: {e}"))?
+        .map_err(|e| format!("could not get cloudflared: {e}"))
     }
 }
 
