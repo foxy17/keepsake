@@ -12,8 +12,11 @@ pf-core.workspace = true
 tokio = { workspace = true, features = ["process", "io-util", "sync", "time", "rt"] }
 regex.workspace = true
 tracing.workspace = true
+sha2.workspace = true
+hex.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }
 tempfile.workspace = true
 reqwest.workspace = true
+httpmock.workspace = true
