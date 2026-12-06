@@ -1,5 +1,6 @@
 //! `photofinder`: self-hosted selfie photo finder. Starts the server (dashboard + guest pages);
-//! `photofinder eval folder|lfw` measures matching accuracy and speed instead.
+//! `photofinder eval folder|lfw` measures matching accuracy and speed instead, and
+//! `photofinder formats` shows which photo formats the build can read.
 
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,35 @@ enum Command {
     /// Measure matching accuracy and speed (your labelled photos, or LFW)
     #[command(subcommand)]
     Eval(pf_eval::EvalCmd),
+    /// Show which photo formats this build can read (exit code 1 if HEIC is built in but
+    /// no HEVC decoder was found)
+    Formats,
+}
+
+/// The `HEIC: ...` line of `photofinder formats` and of the startup log, and whether HEIC
+/// support is as expected (false only when libheif is built in but has no HEVC decoder).
+fn heic_status(compiled: bool, available: bool, info: Option<&str>) -> (String, bool) {
+    match (compiled, available) {
+        (false, _) => ("HEIC: no (not included in this build)".into(), true),
+        (true, false) => ("HEIC: no (no HEVC decoder found)".into(), false),
+        (true, true) => (format!("HEIC: yes ({})", info.unwrap_or("libheif")), true),
+    }
+}
+
+fn current_heic_status() -> (String, bool) {
+    heic_status(
+        pf_imaging::heic_compiled(),
+        pf_imaging::heic_available(),
+        pf_imaging::heic_info().as_deref(),
+    )
+}
+
+/// `photofinder formats`: prints the readable formats; `false` = HEIC decoder missing.
+fn print_formats() -> bool {
+    let (heic, ok) = current_heic_status();
+    println!("JPEG, PNG: yes");
+    println!("{heic}");
+    ok
 }
 
 impl Cli {
@@ -121,7 +151,18 @@ fn main() -> anyhow::Result<()> {
     let exe = exe_dir();
     match cli.command.take() {
         Some(Command::Eval(cmd)) => pf_eval::main(cmd, &cli.models_dir(&exe))?,
+        Some(Command::Formats) => {
+            if !print_formats() {
+                std::process::exit(1);
+            }
+        }
         None => {
+            let (heic, ok) = current_heic_status();
+            if ok {
+                tracing::info!("{heic}");
+            } else {
+                tracing::warn!("{heic}");
+            }
             let cfg = cli.server_config(&exe);
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -265,6 +306,32 @@ mod eval_and_logging_tests {
         assert_eq!(
             cli.models_dir(Path::new("/opt/pf")),
             Path::new("/opt/pf").join("data").join("models")
+        );
+    }
+
+    #[test]
+    fn formats_subcommand_parses() {
+        let cli = Cli::try_parse_from(["photofinder", "formats"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Formats)));
+        assert!(Cli::try_parse_from(["photofinder", "formats", "extra"]).is_err());
+    }
+
+    #[test]
+    fn heic_status_lines() {
+        assert_eq!(
+            heic_status(true, true, Some("libheif 1.23.5, decoder libde265")),
+            (
+                "HEIC: yes (libheif 1.23.5, decoder libde265)".to_string(),
+                true
+            )
+        );
+        assert_eq!(
+            heic_status(false, false, None),
+            ("HEIC: no (not included in this build)".to_string(), true)
+        );
+        assert_eq!(
+            heic_status(true, false, Some("libheif 1.23.5, no HEVC decoder")),
+            ("HEIC: no (no HEVC decoder found)".to_string(), false)
         );
     }
 

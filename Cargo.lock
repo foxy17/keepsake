@@ -2117,11 +2117,13 @@ dependencies = [
  "clap",
  "pf-core",
  "pf-eval",
+ "pf-imaging",
  "pf-server",
  "reqwest",
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
  "tracing-subscriber",
 ]
 
