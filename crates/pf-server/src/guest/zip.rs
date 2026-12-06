@@ -95,7 +95,14 @@ async fn start(
     // allowed set does the rest.
     let event_id = session.event.id;
     let photos = db(&state, move |s| {
-        s.get_shared_photos_by_ids(event_id, &requested)
+        // Filter in memory first, so a form stuffed with made-up ids costs one query, not
+        // one lookup per id.
+        let shared: HashSet<PhotoId> = s.list_shared_photo_ids(event_id)?.into_iter().collect();
+        let ids: Vec<PhotoId> = requested
+            .into_iter()
+            .filter(|id| shared.contains(id))
+            .collect();
+        s.get_shared_photos_by_ids(event_id, &ids)
     })
     .await?;
     let photos: Vec<_> = photos
