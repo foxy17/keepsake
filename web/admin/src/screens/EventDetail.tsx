@@ -4,19 +4,21 @@ import { ApiError, errorText, useApi, usePoll } from '../api';
 import { EventSettings } from '../components/EventSettings';
 import { GuestsTable } from '../components/GuestsTable';
 import { IndexPanel } from '../components/IndexPanel';
+import { PhotosPanel } from '../components/PhotosPanel';
 import { SharePanel } from '../components/SharePanel';
 import { plural } from '../lib/format';
 import { STATUS_LABEL } from './Events';
 
-type Tab = 'indexing' | 'sharing' | 'settings' | 'guests';
+type Tab = 'indexing' | 'photos' | 'sharing' | 'settings' | 'guests';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'indexing', label: 'Indexing' },
+  { id: 'photos', label: 'Photos' },
   { id: 'sharing', label: 'Sharing' },
   { id: 'settings', label: 'Settings' },
   { id: 'guests', label: 'Guests' },
 ];
 
-/** `#/events/:id`: one event, with tabs Indexing · Sharing · Settings · Guests. */
+/** `#/events/:id`: one event, with tabs Indexing · Photos · Sharing · Settings · Guests. */
 export function EventDetail({ id }: { id: number }) {
   const api = useApi();
   const ev = usePoll(() => api.event(id), () => null, [api, id]);
@@ -52,6 +54,7 @@ export function EventDetail({ id }: { id: number }) {
             <span class="mono">{event.photo_dir}</span>
             {' · '}
             {plural(event.photo_count, 'photo')} · {plural(event.face_count, 'face')} · {plural(event.guest_count, 'guest')}
+            {event.excluded_count > 0 && ` · ${event.excluded_count.toLocaleString('en')} not shared`}
           </p>
         </div>
       </div>
@@ -72,6 +75,7 @@ export function EventDetail({ id }: { id: number }) {
       </div>
       <div class="tab-panel" role="tabpanel">
         {tab === 'indexing' && <IndexPanel event={event} onFinished={() => ev.reload()} />}
+        {tab === 'photos' && <PhotosPanel event={event} onChange={() => ev.reload()} />}
         {tab === 'sharing' && <SharePanel event={event} />}
         {tab === 'settings' && <EventSettings event={event} onChange={(e) => ev.set(e)} />}
         {tab === 'guests' && <GuestsTable eventId={event.id} />}

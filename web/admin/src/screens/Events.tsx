@@ -16,7 +16,7 @@ export function Events() {
       <section>
         <div class="page-head">
           <h1>Events</h1>
-          <p class="muted">Each event has its own photo folder, guest password and link.</p>
+          <p class="muted">One event per celebration. Each has its own photo folder, guest password and link.</p>
         </div>
         {list.error && !list.data ? (
           <p class="error" role="alert">

@@ -1,4 +1,4 @@
-import type { ModelsStatus } from '@photofinder/shared';
+import { APP_NAME, type ModelsStatus } from '@photofinder/shared';
 import { useContext } from 'preact/hooks';
 import { ModelsContext } from '../api';
 import { formatMB } from '../lib/format';
@@ -34,7 +34,7 @@ export function ModelsBanner() {
       <div class="banner-inner">
         <strong>{text}</strong>
         {m.state === 'error' ? (
-          <span class="muted small">Check the internet connection, then close PhotoFinder and start it again to try again.</span>
+          <span class="muted small">Check the internet connection, then close {APP_NAME} and start it again to try again.</span>
         ) : (
           <span class="muted small">This happens once. You can set up events meanwhile.</span>
         )}

@@ -4,11 +4,11 @@ import { errorText, useApi, usePoll } from '../api';
 
 const PAGE = 24;
 
-/** A paged grid of the event's thumbnails; clicking one makes it the cover. */
+/** A paged grid of the event's shared thumbnails (a photo guests can't see can't be the cover); clicking one makes it the cover. */
 export function CoverPicker({ event, onPick }: { event: EventAdmin; onPick: (photoId: number | null) => void }) {
   const api = useApi();
   const [offset, setOffset] = useState(0);
-  const page = usePoll(() => api.eventPhotos(event.id, offset, PAGE), () => null, [api, event.id, offset]);
+  const page = usePoll(() => api.eventPhotos(event.id, { offset, limit: PAGE, filter: 'shared' }), () => null, [api, event.id, offset]);
   const cover = event.cover_photo_id;
 
   return (
@@ -51,7 +51,11 @@ export function CoverPicker({ event, onPick }: { event: EventAdmin; onPick: (pho
       ) : !page.data ? (
         <p class="muted small">Loading photos…</p>
       ) : page.data.total === 0 ? (
-        <p class="muted small">Index the photos first, then pick a cover here.</p>
+        <p class="muted small">
+          {event.photo_count > 0
+            ? 'Every photo is marked "Not shared". Share one again on the Photos tab to use it as the cover.'
+            : 'Index the photos first, then pick a cover here.'}
+        </p>
       ) : (
         <div class="thumb-grid">
           {page.data.items.map((p) => (

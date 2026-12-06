@@ -129,6 +129,11 @@ a {
   font-size: 20px;
   margin-bottom: 22px;
 }
+.brand.big + .tagline {
+  margin: -16px 0 22px;
+  color: var(--muted);
+  font-size: 14px;
+}
 .brand-mark {
   width: 26px;
   height: 26px;
@@ -703,6 +708,183 @@ small.error {
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
+/* ---------- photos ---------- */
+
+.photos-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.photos-toolbar .field {
+  margin: 0;
+  min-width: 220px;
+}
+.photos-toolbar .pager {
+  margin-left: auto;
+}
+.folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.folder-actions .muted {
+  margin-left: 4px;
+}
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  min-height: 32px;
+}
+.selection-bar > .btn:first-child {
+  margin-left: -12px;
+}
+.selection-count {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 4px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.photos-status {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 540;
+}
+.photos-status:empty {
+  margin: 0;
+}
+.photos-empty {
+  text-align: center;
+  padding: 36px 0 20px;
+  margin: 0;
+}
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  user-select: none;
+}
+.photo-tile {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+  cursor: pointer;
+  transition: box-shadow 0.12s;
+}
+.photo-tile:hover {
+  box-shadow: 0 0 0 2px var(--line-strong);
+}
+.photo-tile.selected {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.photo-select {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.photo-select:focus-visible {
+  outline-offset: -3px;
+}
+.photo-select img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition:
+    opacity 0.15s,
+    filter 0.15s;
+}
+.photo-tile.excluded img {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+.photo-check {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: rgba(29, 35, 39, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.photo-tile:hover .photo-check,
+.photo-tile.selected .photo-check {
+  opacity: 1;
+}
+.photo-tile.selected .photo-check {
+  background: var(--accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 12px no-repeat;
+}
+.photo-toggle {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+.photo-toggle:hover:not(:disabled) {
+  background: #fff;
+  color: var(--accent);
+}
+.photo-tile.excluded .photo-toggle {
+  background: var(--ink);
+  color: #fff;
+}
+.photo-tile.excluded .photo-toggle:hover:not(:disabled) {
+  background: var(--accent);
+}
+.photo-toggle:disabled {
+  cursor: progress;
+}
+.photo-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+.photo-badge {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(29, 35, 39, 0.82);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
 /* ---------- dialog ---------- */
 
 .overlay {
@@ -813,5 +995,9 @@ small.error {
   .topbar-inner {
     gap: 12px;
     padding: 0 16px;
+  }
+  .photos-toolbar .field {
+    min-width: 0;
+    flex: 1;
   }
 }

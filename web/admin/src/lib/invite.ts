@@ -6,8 +6,6 @@ export function guestLink(tunnelUrl: string, slug: string, password?: string): s
 
 /** A ready-to-send message the owner can paste into WhatsApp, SMS or email. */
 export function inviteMessage(eventName: string, link: string, password?: string): string {
-  const tail = "you'll see every photo you're in.";
-  return password
-    ? `Photos from ${eventName} are ready. Open ${link} and enter the password ${password}. Take a selfie, and ${tail}`
-    : `Photos from ${eventName} are ready. Open ${link}, take a selfie, and ${tail}`;
+  const open = password ? `Open ${link} and enter the password ${password} to see them.` : `Open ${link} to see them.`;
+  return `The photos from ${eventName} are ready. ${open} A quick selfie picks out the ones you're in.`;
 }

@@ -6,6 +6,8 @@ import type {
   EventAdmin,
   EventCreate,
   EventPatch,
+  ExclusionRequest,
+  ExclusionResult,
   GlobalSettings,
   GlobalSettingsPatch,
   GuestAdmin,
@@ -15,15 +17,27 @@ import type {
   LiveStatus,
   LogPage,
   ModelsStatus,
+  PhotoFilter,
+  PhotoFolder,
   TunnelAction,
   TunnelStatus,
 } from '@photofinder/shared';
+import { APP_NAME } from '@photofinder/shared';
 import { createContext } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 export interface LogFilter {
   event_id?: number;
   guest_id?: number;
+}
+
+/** Which page of an event's photos to list (`GET /events/{id}/photos`). */
+export interface PhotoQuery {
+  offset?: number;
+  limit?: number;
+  filter?: PhotoFilter;
+  /** A subfolder of the photo folder; every depth below it matches. */
+  folder?: string;
 }
 
 export interface LogQuery extends LogFilter {
@@ -45,8 +59,10 @@ export interface AdminApi {
   indexStatus(id: number): Promise<IndexStatus>;
   indexCommand(id: number, action: IndexAction): Promise<IndexStatus>;
   indexErrors(id: number): Promise<IndexErrorItem[]>;
-  eventPhotos(id: number, offset?: number, limit?: number): Promise<AdminPhotoPage>;
+  eventPhotos(id: number, q?: PhotoQuery): Promise<AdminPhotoPage>;
   eventPhotoThumbUrl(id: number, photoId: number): string;
+  photoFolders(id: number): Promise<PhotoFolder[]>;
+  setExclusion(id: number, body: ExclusionRequest): Promise<ExclusionResult>;
   tunnel(): Promise<TunnelStatus>;
   tunnelCommand(action: TunnelAction): Promise<TunnelStatus>;
   tunnelAck(): Promise<void>;
@@ -95,7 +111,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
-      throw new ApiError(0, 'network', "Can't reach PhotoFinder. Check that it's still running.");
+      throw new ApiError(0, 'network', `Can't reach ${APP_NAME}. Check that it's still running.`);
     }
     if (!res.ok) {
       let err: Partial<ApiErrorBody> = {};
@@ -131,8 +147,11 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     indexStatus: (id) => get(`/events/${id}/index`),
     indexCommand: (id, action) => post(`/events/${id}/index`, { action }),
     indexErrors: (id) => get(`/events/${id}/index/errors`),
-    eventPhotos: (id, offset, limit) => get(`/events/${id}/photos${query({ offset, limit })}`),
+    eventPhotos: (id, q = {}) =>
+      get(`/events/${id}/photos${query({ offset: q.offset, limit: q.limit, filter: q.filter, folder: q.folder })}`),
     eventPhotoThumbUrl: (id, photoId) => `${base}/events/${id}/photos/${photoId}/thumb`,
+    photoFolders: (id) => get(`/events/${id}/photo-folders`),
+    setExclusion: (id, body) => post(`/events/${id}/photos/exclusion`, body),
     tunnel: () => get('/tunnel'),
     tunnelCommand: (action) => post('/tunnel', { action }),
     tunnelAck: () => post('/tunnel/ack'),

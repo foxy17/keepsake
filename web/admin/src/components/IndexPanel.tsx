@@ -1,4 +1,4 @@
-import type { EventAdmin, IndexAction, IndexStatus } from '@photofinder/shared';
+import { APP_NAME, type EventAdmin, type IndexAction, type IndexStatus } from '@photofinder/shared';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 import { formatEta, formatTime } from '../lib/format';
@@ -28,7 +28,7 @@ export function statusLine(s: IndexStatus, ev: Pick<EventAdmin, 'photo_count' | 
       return `Indexing stopped: ${s.message ?? 'something went wrong.'}`;
     default: {
       const total = s.total || ev.photo_count;
-      if (!total) return 'Not indexed yet. Start indexing to find the faces in your photos.';
+      if (!total) return 'Not indexed yet. Start indexing to get the photos ready for guests.';
       return `${total} photos · ${s.faces || ev.face_count} faces`;
     }
   }
@@ -77,10 +77,10 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
     <div class="card">
       <div class="row space">
         <div>
-          <h2>Find the faces in your photos</h2>
+          <h2>Get the photos ready for guests</h2>
           <p class="muted">
-            PhotoFinder looks at every photo in <span class="mono">{event.photo_dir}</span> once. Guests can search as soon as photos
-            are done.
+            {APP_NAME} reads every photo in <span class="mono">{event.photo_dir}</span> once, so it can show each guest the photos
+            they're in. Photos reach guests as soon as they're done.
           </p>
         </div>
         <div class="actions">

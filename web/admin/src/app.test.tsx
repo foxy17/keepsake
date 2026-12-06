@@ -1,5 +1,6 @@
-import type { IndexStatus, ModelsStatus, TunnelStatus } from '@photofinder/shared';
+import { APP_NAME, APP_TAGLINE, type IndexStatus, type ModelsStatus, type TunnelStatus } from '@photofinder/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { render as preactRender } from 'preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type AdminApi } from './api';
 import { App } from './app';
@@ -16,14 +17,46 @@ function status(partial: Partial<IndexStatus>): IndexStatus {
 
 const RUNNING_TUNNEL: TunnelStatus = { state: 'running', url: 'https://a-b.trycloudflare.com', url_changed: true, error: null };
 
-async function openTab(name: 'indexing' | 'sharing' | 'settings' | 'guests') {
+async function openTab(name: 'indexing' | 'photos' | 'sharing' | 'settings' | 'guests') {
   fireEvent.click(await screen.findByTestId(`tab-${name}`));
 }
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   window.location.hash = '';
+});
+
+describe('brand', () => {
+  it('uses the product name from one place', async () => {
+    show(mockAdminApi());
+    await screen.findByTestId('nav-events');
+    expect(document.querySelector('.topbar .brand')?.textContent).toBe('Keepsake');
+    cleanup();
+
+    show(mockAdminApi({ state: async () => ({ needs_setup: false, authenticated: false, version: '0.1.0' }) }));
+    await screen.findByText('Admin password');
+    expect(document.querySelector('.auth .brand')?.textContent).toBe('Keepsake');
+    expect(screen.getByText(`Type the password you chose when you set up ${APP_NAME}.`)).toBeTruthy();
+    expect(screen.queryByText(APP_TAGLINE)).toBeNull();
+    cleanup();
+
+    show(mockAdminApi({ state: async () => ({ needs_setup: true, authenticated: false, version: '0.1.0' }) }));
+    await screen.findByText('Set an admin password');
+    expect(screen.getByText(APP_TAGLINE)).toBeTruthy();
+  });
+
+  it('titles the page "Keepsake dashboard"', async () => {
+    const root = document.createElement('div');
+    root.id = 'app';
+    document.body.appendChild(root);
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    await import('./main');
+    expect(document.title).toBe('Keepsake dashboard');
+    preactRender(null, root);
+    root.remove();
+  });
 });
 
 describe('auth', () => {
@@ -128,7 +161,7 @@ describe('indexing', () => {
     show(mockAdminApi({ models: async () => failed }), '#/events');
     await waitFor(() =>
       expect(screen.getByTestId('models-banner').textContent).toContain(
-        'Download failed: timed outCheck the internet connection, then close PhotoFinder and start it again to try again.',
+        `Download failed: timed outCheck the internet connection, then close ${APP_NAME} and start it again to try again.`,
       ),
     );
   });
@@ -216,7 +249,7 @@ describe('sharing', () => {
 
     fireEvent.click(screen.getByTestId('share-copy-invite'));
     await waitFor(() => expect(ack).toHaveBeenCalledTimes(2));
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('Photos from Asha & Rohan are ready.'));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('The photos from Asha & Rohan are ready.'));
   });
 
   it('starts the public link', async () => {
@@ -227,6 +260,161 @@ describe('sharing', () => {
     fireEvent.click(await screen.findByTestId('tunnel-start'));
     await waitFor(() => expect(command).toHaveBeenCalledWith('start'));
     expect(await screen.findByTestId('tunnel-stop')).toBeTruthy();
+  });
+});
+
+describe('photos', () => {
+  const tiles = () => screen.getAllByTestId('admin-photo');
+  const idOf = (el: HTMLElement) => Number(el.getAttribute('data-photo-id'));
+  const summary = () => screen.getByTestId('photos-summary').textContent;
+  const statusText = () => screen.getByTestId('photos-status').textContent;
+
+  async function openPhotos(api: AdminApi) {
+    show(api, '#/events/1');
+    await openTab('photos');
+    return screen.findAllByTestId('admin-photo');
+  }
+
+  it('marks photos that are not shared and toggles one', async () => {
+    const api = mockAdminApi();
+    const set = vi.spyOn(api, 'setExclusion');
+    const [first] = await openPhotos(api);
+    const id = idOf(first);
+    expect(summary()).toBe('300 photos');
+    expect(first.getAttribute('data-excluded')).toBe('false');
+
+    fireEvent.click(within(first).getByTestId('photo-toggle'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith(1, { excluded: true, photo_ids: [id], folder: null }));
+    await waitFor(() => expect(tiles()[0].getAttribute('data-excluded')).toBe('true'));
+    expect(tiles()[0].textContent).toContain('Not shared');
+    await waitFor(() => expect(summary()).toBe('300 photos · 1 not shared'));
+    expect(statusText()).toBe('1 photo is no longer shared.');
+    // The corner toggle leaves the selection alone.
+    expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
+
+    fireEvent.click(within(tiles()[0]).getByTestId('photo-toggle'));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith(1, { excluded: false, photo_ids: [id], folder: null }));
+    await waitFor(() => expect(summary()).toBe('300 photos'));
+    expect(tiles()[0].getAttribute('data-excluded')).toBe('false');
+    expect(tiles()[0].textContent).not.toContain('Not shared');
+    expect(statusText()).toBe('1 photo is shared again.');
+  });
+
+  it('excludes a selection made with a shift-click range', async () => {
+    const api = mockAdminApi();
+    const set = vi.spyOn(api, 'setExclusion');
+    const all = await openPhotos(api);
+    fireEvent.click(all[1]);
+    fireEvent.click(all[4], { shiftKey: true });
+    expect(screen.getByTestId('photos-selection').textContent).toContain('4 selected');
+    const button = screen.getByTestId('photos-exclude-selected');
+    expect(button.textContent).toBe("Don't share selected (4)");
+    expect(screen.getByTestId('photos-include-selected').textContent).toBe('Share selected again (4)');
+
+    fireEvent.click(button);
+    const ids = all.slice(1, 5).map(idOf);
+    await waitFor(() => expect(set).toHaveBeenCalledWith(1, { excluded: true, photo_ids: ids, folder: null }));
+    await waitFor(() => expect(screen.queryByTestId('photos-exclude-selected')).toBeNull());
+    await waitFor(() => expect(summary()).toBe('300 photos · 4 not shared'));
+    // The range holds the mock's cover (photo 3), so the cover is withdrawn too.
+    expect(statusText()).toBe('4 photos are no longer shared. The cover photo was one of them, so this event has no cover now.');
+    expect(tiles().filter((t) => t.getAttribute('data-excluded') === 'true').map(idOf)).toEqual(ids);
+  });
+
+  it('clears the selection', async () => {
+    const all = await openPhotos(mockAdminApi());
+    fireEvent.click(all[0]);
+    fireEvent.click(all[2]);
+    expect(screen.getByTestId('photos-exclude-selected').textContent).toBe("Don't share selected (2)");
+    fireEvent.click(all[2]);
+    expect(screen.getByTestId('photos-exclude-selected').textContent).toBe("Don't share selected (1)");
+    fireEvent.click(screen.getByTestId('photos-clear'));
+    expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
+  });
+
+  it('select all on page, then share again', async () => {
+    const api = mockAdminApi();
+    await api.setExclusion(1, { excluded: true, photo_ids: [5, 9, 30], folder: null });
+    const set = vi.spyOn(api, 'setExclusion');
+    await openPhotos(api);
+    expect(summary()).toBe('300 photos · 3 not shared');
+    fireEvent.change(screen.getByTestId('photos-filter'), { target: { value: 'excluded' } });
+    await waitFor(() => expect(tiles()).toHaveLength(3));
+    fireEvent.click(screen.getByTestId('photos-select-page'));
+    fireEvent.click(screen.getByTestId('photos-include-selected'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith(1, { excluded: false, photo_ids: [5, 9, 30], folder: null }));
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Every photo is shared with guests.')).toBeTruthy();
+    expect(screen.queryAllByTestId('admin-photo')).toHaveLength(0);
+    expect(summary()).toBe('300 photos');
+    expect(statusText()).toBe('3 photos are shared again.');
+  });
+
+  it('pages through the photos and clears the selection on a page change', async () => {
+    const api = mockAdminApi();
+    const photos = vi.spyOn(api, 'eventPhotos');
+    const all = await openPhotos(api);
+    expect(all).toHaveLength(60);
+    fireEvent.click(all[0]);
+    fireEvent.click(screen.getByTestId('photos-next'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(1, expect.objectContaining({ offset: 60, limit: 60 })));
+    await waitFor(() => expect(idOf(tiles()[0])).toBe(61));
+    expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
+    fireEvent.click(screen.getByTestId('photos-prev'));
+    await waitFor(() => expect(idOf(tiles()[0])).toBe(1));
+  });
+
+  it('filters by folder and excludes the folder', async () => {
+    const api = mockAdminApi();
+    await api.patchEvent(1, { cover_photo_id: 50 });
+    const set = vi.spyOn(api, 'setExclusion');
+    const photos = vi.spyOn(api, 'eventPhotos');
+    await openPhotos(api);
+    const folder = (await screen.findByTestId('photos-folder')) as HTMLSelectElement;
+    await waitFor(() => expect([...folder.options].map((o) => o.textContent)).toEqual(['Every folder', 'family (20, 0 not shared)']));
+    expect(screen.queryByTestId('photos-folder-exclude')).toBeNull();
+
+    fireEvent.change(folder, { target: { value: 'family' } });
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(1, expect.objectContaining({ folder: 'family' })));
+    await waitFor(() => expect(tiles()).toHaveLength(20));
+    expect(screen.getByText('Photos added to this folder later are shared until you mark them.')).toBeTruthy();
+    expect(screen.getByTestId('photos-folder-include').textContent).toBe('Share this folder again');
+
+    fireEvent.click(screen.getByTestId('photos-folder-exclude'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith(1, { excluded: true, photo_ids: [], folder: 'family' }));
+    await waitFor(() => expect(statusText()).toBe('20 photos are no longer shared.'));
+    await waitFor(() => expect(folder.options[1].textContent).toBe('family (20, 20 not shared)'));
+    expect(summary()).toBe('300 photos · 20 not shared');
+  });
+
+  it('says when the cover was withdrawn', async () => {
+    const api = mockAdminApi();
+    const all = await openPhotos(api);
+    const cover = all.find((t) => idOf(t) === 3)!;
+    fireEvent.click(within(cover).getByTestId('photo-toggle'));
+    await waitFor(() =>
+      expect(statusText()).toBe('1 photo is no longer shared. The cover photo was one of them, so this event has no cover now.'),
+    );
+    expect((await api.event(1)).cover_photo_id).toBeNull();
+  });
+
+  it('subtitles the event with the not-shared count', async () => {
+    const api = mockAdminApi();
+    await api.setExclusion(1, { excluded: true, photo_ids: [5, 9], folder: null });
+    show(api, '#/events/1');
+    await waitFor(() => expect(document.querySelector('.page-head p')?.textContent).toContain('4 guests · 2 not shared'));
+  });
+
+  it('cover picker offers only shared photos', async () => {
+    const api = mockAdminApi();
+    await api.setExclusion(1, { excluded: true, photo_ids: [7], folder: null });
+    const photos = vi.spyOn(api, 'eventPhotos');
+    show(api, '#/events/1');
+    await openTab('settings');
+    const picker = await screen.findByTestId('cover-picker');
+    await waitFor(() => expect(photos).toHaveBeenCalledWith(1, expect.objectContaining({ filter: 'shared' })));
+    await waitFor(() => expect(picker.querySelector('[data-photo-id="6"]')).toBeTruthy());
+    expect(picker.querySelector('[data-photo-id="7"]')).toBeNull();
   });
 });
 
@@ -356,9 +544,9 @@ describe('guests, live, log, settings', () => {
     const patch = vi.spyOn(api, 'patchSettings');
     show(api, '#/settings');
     const port = await screen.findByTestId('settings-port');
-    expect(screen.queryByText('Restart PhotoFinder to apply.')).toBeNull();
+    expect(screen.queryByText(`Restart ${APP_NAME} to apply.`)).toBeNull();
     fireEvent.change(port, { target: { value: '8500' } });
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ port: 8500 }));
-    expect(await screen.findByText('Restart PhotoFinder to apply.')).toBeTruthy();
+    expect(await screen.findByText(`Restart ${APP_NAME} to apply.`)).toBeTruthy();
   });
 });
