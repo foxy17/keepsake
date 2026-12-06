@@ -655,6 +655,12 @@ async fn every_route_requires_admin_session() {
         ("GET", format!("/events/{id}/index/errors"), None),
         ("GET", format!("/events/{id}/photos"), None),
         ("GET", format!("/events/{id}/photos/{pid}/thumb"), None),
+        ("GET", format!("/events/{id}/photo-folders"), None),
+        (
+            "POST",
+            format!("/events/{id}/photos/exclusion"),
+            Some(json!({"excluded": true, "photo_ids": [pid]})),
+        ),
         ("GET", "/tunnel".into(), None),
         ("POST", "/tunnel".into(), Some(json!({"action": "start"}))),
         ("POST", "/tunnel/ack".into(), None),
@@ -741,6 +747,7 @@ async fn every_route_requires_admin_session() {
         .expect("event still there");
     assert_eq!(ev2.name, "Alpha");
     assert_eq!(app.state.store.list_events().unwrap().len(), 1);
+    assert_eq!(app.state.store.event_counts(id).unwrap().excluded, 0);
     assert!(
         app.state
             .store
@@ -2739,3 +2746,5 @@ async fn models_status_is_ready_in_tests() {
     assert_eq!(m["provider"], "fake");
     assert_eq!(m["error"], Value::Null);
 }
+
+mod exclusion;

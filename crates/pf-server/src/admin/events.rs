@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use axum::extract::{Json, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use pf_core::api::{AdminPhoto, AdminPhotoPage, EventAdmin, EventCreate, EventPatch};
+use pf_core::api::{AdminPhoto, AdminPhotoPage, EventAdmin, EventCreate, EventPatch, PhotoFilter};
 use pf_core::config::{PAGE_DEFAULT, PAGE_MAX, THRESHOLD_MAX, THRESHOLD_MIN};
 use pf_core::types::{EventId, PhotoId};
 use pf_store::{EventRow, EventUpdate, NewEvent};
 use serde::Deserialize;
 
+use super::exclusion::check_folder_param;
 use super::{ApiJson, ApiPath, ApiQuery, drop_event_op_lock, event_op_lock, invalid, load_event};
 use crate::auth::{AdminSession, hash_password};
 use crate::error::{ApiError, ApiResult, db, now};
@@ -20,6 +21,9 @@ use crate::state::AppState;
 const MAX_NAME_CHARS: usize = 120;
 /// How many `-2`, `-3`, … suffixes to try before giving up on a slug.
 const MAX_SLUG_TRIES: u32 = 10_000;
+/// Refusal of an excluded photo as the cover.
+const COVER_EXCLUDED: &str =
+    "That photo is not shared with guests. Share it again to use it as the cover.";
 
 async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
     let id = ev.id;
@@ -39,7 +43,7 @@ async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
         photo_count: counts.photos,
         face_count: counts.faces,
         guest_count: counts.guests,
-        excluded_count: 0, // Task 6 fills this in.
+        excluded_count: counts.excluded,
     })
 }
 
@@ -165,9 +169,10 @@ pub(crate) async fn patch(
     };
     if let Some(Some(photo)) = p.cover_photo_id {
         // pf-store does not check that the cover belongs to the event.
-        let found = db(&state, move |s| s.get_photo(id, photo)).await?;
-        if found.is_none() {
-            return Err(invalid("That photo is not part of this event."));
+        match db(&state, move |s| s.get_photo(id, photo)).await? {
+            None => return Err(invalid("That photo is not part of this event.")),
+            Some(p) if p.excluded => return Err(invalid(COVER_EXCLUDED)),
+            Some(_) => {}
         }
     }
     let match_threshold = match p.match_threshold {
@@ -194,7 +199,13 @@ pub(crate) async fn patch(
         download_mode: p.download_mode,
         require_contact: p.require_contact,
     };
-    let ev = db(&state, move |s| s.update_event(id, update)).await?;
+    // The store re-checks the cover inside its transaction, in case it was excluded meanwhile.
+    let ev = db(&state, move |s| s.update_event(id, update))
+        .await
+        .map_err(|e| match e.code() {
+            "cover_excluded" => invalid(COVER_EXCLUDED),
+            _ => e,
+        })?;
     if password_changed {
         // The version bump already ends old guest sessions; drop them from Live too, and
         // forget their selfie embeddings (as delete and revoke do).
@@ -242,9 +253,13 @@ pub(crate) async fn delete(
 pub(crate) struct PageQuery {
     offset: Option<u32>,
     limit: Option<u32>,
+    filter: Option<PhotoFilter>,
+    folder: Option<String>,
 }
 
-/// `GET /events/{id}/photos?offset&limit`: ordered by `rel_path`.
+/// `GET /events/{id}/photos?offset&limit&filter&folder`: ordered by `rel_path`. `filter` is
+/// `all` (default), `shared` or `excluded`; `folder` keeps the photos under that subfolder (at
+/// any depth). `total` counts the filtered set.
 pub(crate) async fn photos(
     _: AdminSession,
     State(state): State<AppState>,
@@ -254,12 +269,17 @@ pub(crate) async fn photos(
     load_event(&state, id).await?;
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let (rows, counts) = db(&state, move |s| {
-        Ok((s.list_photos(id, offset, limit)?, s.event_counts(id)?))
+    let filter = q.filter.unwrap_or(PhotoFilter::All);
+    let folder = q.folder.as_deref().map(check_folder_param).transpose()?;
+    let (rows, total) = db(&state, move |s| {
+        let folder = folder.as_deref();
+        Ok((
+            s.list_photos_filtered(id, filter, folder, offset, limit)?,
+            s.count_photos_filtered(id, filter, folder)?,
+        ))
     })
     .await?;
     let end = offset.saturating_add(rows.len() as u32);
-    let total = counts.photos;
     Ok(Json(AdminPhotoPage {
         items: rows
             .into_iter()
@@ -267,7 +287,7 @@ pub(crate) async fn photos(
                 id: p.id,
                 rel_path: p.rel_path,
                 face_count: p.face_count,
-                excluded: false, // Task 6 fills this in.
+                excluded: p.excluded,
             })
             .collect(),
         total,
