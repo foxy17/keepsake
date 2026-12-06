@@ -8,22 +8,24 @@
 //! previous version, and the next scan retries the file.
 
 use std::collections::{HashSet, VecDeque};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use pf_core::config::{EMBED_DIM, MAX_DECODE_PIXELS};
 use pf_core::types::{AnalyzeOpts, EventId, PhotoId};
 use pf_core::{Error, FaceAnalyzer, InferenceGate, Result};
+use pf_imaging::RgbImage;
 use pf_search::SearchRegistry;
 use pf_store::{IndexErrorRow, NewFace, NewPhoto, Store};
 use tokio::sync::Notify;
 
 use crate::manager::JobCell;
 use crate::scan::{abs_path, mtime_ms};
-use crate::{FileEntry, cache_paths};
+use crate::{FileEntry, cache_paths, full_copy_path};
 
 /// A one-way stop signal that async code can wait on.
 #[derive(Debug, Default)]
@@ -137,13 +139,11 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
     let bytes = blocking(move || Ok(std::fs::read(&path)?))
         .await
         .map_err(Failure::Environment)?;
-    let (img, derivs) = blocking(move || {
-        let img = pf_imaging::decode_oriented(&bytes, MAX_DECODE_PIXELS)?;
-        let derivs = pf_imaging::make_derivatives(&img)?;
-        Ok((img, derivs))
-    })
-    .await
-    .map_err(Failure::Content)?;
+    // One decode feeds the full JPEG copy (HEIC only), the derivatives and face analysis.
+    // A panic while decoding counts as a bad file, as a decode error does.
+    let (img, derivs, full) = blocking(move || Ok(decode(bytes)))
+        .await
+        .map_err(Failure::Content)??;
 
     // Selfies pre-empt indexing. A pause or forget while waiting drops the file untouched;
     // once the gate is open the current photo is always finished.
@@ -186,11 +186,12 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
                 width,
                 height,
                 indexed_at: unix_secs(),
-                converted: false,
+                converted: full.is_some(),
             },
             &faces,
         )?;
-        if let Err(err) = write_cache(&ctx.cache_dir, ctx.event, photo, &derivs) {
+        let full = full.map(|bytes| (bytes, work.file.mtime_ms));
+        if let Err(err) = write_cache(&ctx.cache_dir, ctx.event, photo, &derivs, full.as_ref()) {
             // Roll back. The earlier version's row was replaced, so drop it everywhere too;
             // with no row and no error recorded, the next scan indexes the file afresh.
             remove_cache_files(&ctx.cache_dir, ctx.event, photo);
@@ -221,6 +222,23 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
     .await
     .map_err(Failure::Environment)?;
     Ok(Step::Indexed)
+}
+
+/// Decodes a photo once, then makes its full JPEG copy (HEIC only) and its derivatives from
+/// the same pixels. The source bytes are dropped before the encodes to keep the peak down.
+fn decode(
+    bytes: Vec<u8>,
+) -> std::result::Result<(RgbImage, pf_imaging::Derivatives, Option<Vec<u8>>), Failure> {
+    let photo = pf_imaging::decode_photo(&bytes, MAX_DECODE_PIXELS).map_err(Failure::Content)?;
+    drop(bytes);
+    let full = match &photo.heic {
+        Some(meta) => {
+            Some(pf_imaging::encode_full_jpeg(&photo.image, meta).map_err(Failure::Environment)?)
+        }
+        None => None,
+    };
+    let derivs = pf_imaging::make_derivatives(&photo.image).map_err(Failure::Content)?;
+    Ok((photo.image, derivs, full))
 }
 
 /// Waits for pending selfies; `false` if the run was cancelled meanwhile. An open gate wins.
@@ -315,6 +333,7 @@ fn write_cache(
     event: EventId,
     photo: PhotoId,
     derivs: &pf_imaging::Derivatives,
+    full: Option<&(Vec<u8>, i64)>,
 ) -> Result<()> {
     let (thumb, preview) = cache_paths(cache_dir, event, photo);
     for (path, bytes) in [(&thumb, &derivs.thumb), (&preview, &derivs.preview)] {
@@ -323,13 +342,49 @@ fn write_cache(
         }
         std::fs::write(path, bytes)?;
     }
+    if let Some((bytes, mtime_ms)) = full {
+        write_full_copy(&full_copy_path(cache_dir, event, photo), bytes, *mtime_ms)?;
+    }
     Ok(())
 }
 
-/// Deletes a photo's thumbnail and preview; already-missing files are fine.
+/// Writes the JPEG copy of a converted photo through `<id>.jpg.tmp` and a rename, so a crash
+/// never leaves a partial copy under the final name (and a missing copy is regenerated). The
+/// copy takes the source's mtime, which zip entries and `Last-Modified` show.
+fn write_full_copy(path: &Path, bytes: &[u8], mtime_ms: i64) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = tmp_path(path);
+    let written = (|| {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        let mtime = UNIX_EPOCH + Duration::from_millis(u64::try_from(mtime_ms).unwrap_or(0));
+        file.set_modified(mtime)?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// `<id>.jpg.tmp` next to `<id>.jpg`.
+fn tmp_path(path: &Path) -> PathBuf {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    PathBuf::from(tmp)
+}
+
+/// Deletes a photo's thumbnail, preview and JPEG copy (and any half-written copy);
+/// already-missing files are fine.
 pub(crate) fn remove_cache_files(cache_dir: &Path, event: EventId, photo: PhotoId) {
     let (thumb, preview) = cache_paths(cache_dir, event, photo);
-    for path in [thumb, preview] {
+    let full = full_copy_path(cache_dir, event, photo);
+    let full_tmp = tmp_path(&full);
+    for path in [thumb, preview, full, full_tmp] {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

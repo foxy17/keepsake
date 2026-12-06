@@ -15,7 +15,8 @@ use pf_core::types::{AnalyzeOpts, AnalyzedFace, EventId, PhotoId};
 use pf_core::{AnalyzerSlot, Error, FaceAnalyzer, InferenceGate, Result};
 use pf_imaging::RgbImage;
 use pf_indexer::{
-    FileEntry, IndexManager, IndexerDeps, cache_paths, ensure_index_loaded, scan_diff,
+    FileEntry, IndexManager, IndexerDeps, cache_paths, ensure_index_loaded, full_copy_path,
+    scan_diff,
 };
 use pf_search::SearchRegistry;
 use pf_store::{EventUpdate, IndexErrorRow, NewEvent, PhotoFile, Store};
@@ -917,4 +918,230 @@ async fn own_cache_inside_the_photo_folder_is_skipped() {
     let s = rescan(&e).await;
     assert_eq!(s.total, 3, "{s:?}");
     assert_eq!(photo_count(&e), 3);
+}
+
+// ---- HEIC ----
+
+/// 48x64 once upright: an `irot` transform plus EXIF Orientation 6.
+const ROTATED_HEIC: &[u8] = include_bytes!("../../pf-imaging/tests/fixtures/rotated.heic");
+
+fn modified_ms(path: &Path) -> i64 {
+    let t = fs::metadata(path).unwrap().modified().unwrap();
+    i64::try_from(t.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap()
+}
+
+fn copy_of(e: &Env, rel: &str) -> PathBuf {
+    full_copy_path(&e.cache, e.event, photo_id(e, rel))
+}
+
+#[tokio::test]
+async fn unreadable_heic_is_one_error_row() {
+    let e = env();
+    fs::write(e.photos.join("x.heic"), "nope").unwrap();
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (1, 1, 1));
+    assert_eq!(error_count(&e), 1);
+    assert_eq!(photo_count(&e), 0);
+}
+
+/// A photo marked converted whose JPEG copy is gone (the `full` folder was deleted, or the app
+/// stopped before the rename) is indexed again on the next scan.
+#[tokio::test]
+async fn missing_full_copy_is_regenerated() {
+    let e = env();
+    png(&e.photos, "a.png", RED, RED);
+    let src = e.photos.join("a.png");
+    let (flipped, _) = e
+        .store
+        .insert_photo(
+            pf_store::NewPhoto {
+                event_id: e.event,
+                rel_path: "a.png".into(),
+                file_size: fs::metadata(&src).unwrap().len(),
+                mtime_ms: modified_ms(&src),
+                width: 150,
+                height: 90,
+                indexed_at: 1,
+                converted: true,
+            },
+            &[],
+        )
+        .unwrap();
+    assert!(!full_copy_path(&e.cache, e.event, flipped).exists());
+
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (1, 1, 0));
+    assert_eq!(e.calls.load(Ordering::SeqCst), 1);
+    let rows = e.store.list_photo_files(e.event).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_ne!(rows[0].id, flipped);
+    assert!(!rows[0].converted);
+    let (thumb, preview) = cache_paths(&e.cache, e.event, rows[0].id);
+    assert!(thumb.is_file() && preview.is_file());
+
+    e.calls.store(0, Ordering::SeqCst);
+    rescan(&e).await;
+    assert_eq!(e.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn heic_unavailable_errors_are_retried() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("x.heic"), ROTATED_HEIC).unwrap();
+    png(dir, "bad.png", RED, RED);
+    let listed = scan_diff(dir, &[], &[]).unwrap().new;
+    let error = |rel: &str, message: &str| {
+        let f = listed.iter().find(|f| f.rel_path == rel).unwrap();
+        IndexErrorRow {
+            rel_path: f.rel_path.clone(),
+            file_size: f.file_size,
+            mtime_ms: f.mtime_ms,
+            message: message.into(),
+            ts: 1,
+        }
+    };
+    let errors = vec![
+        error(
+            "x.heic",
+            &format!("x.heic: {}", pf_imaging::HEIC_UNAVAILABLE),
+        ),
+        error("bad.png", "cannot decode"),
+    ];
+
+    let d = scan_diff(dir, &[], &errors).unwrap();
+    let new: Vec<&str> = d.new.iter().map(|f| f.rel_path.as_str()).collect();
+    if pf_imaging::heic_available() {
+        assert_eq!(new, ["x.heic"]);
+        assert_eq!(d.skipped_known_errors, 1);
+    } else {
+        assert!(new.is_empty(), "{new:?}");
+        assert_eq!(d.skipped_known_errors, 2);
+    }
+}
+
+#[tokio::test]
+async fn heic_is_indexed_with_a_full_copy() {
+    if !pf_imaging::heic_compiled() {
+        return;
+    }
+    let e = env();
+    let folder = e.photos.join("ceremony");
+    fs::create_dir_all(&folder).unwrap();
+    let src = folder.join("IMG_1.HEIC");
+    fs::write(&src, ROTATED_HEIC).unwrap();
+    let src_mtime = modified_ms(&src);
+
+    let s = rescan(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (1, 1, 0), "{s:?}");
+    let id = photo_id(&e, "ceremony/IMG_1.HEIC");
+    let row = e.store.get_photo(e.event, id).unwrap().unwrap();
+    assert!(row.converted);
+    assert_eq!((row.width, row.height), (48, 64));
+
+    let copy = full_copy_path(&e.cache, e.event, id);
+    let jpeg = fs::read(&copy).unwrap();
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]), "copy is not a JPEG");
+    let img = pf_imaging::decode_oriented(&jpeg, u64::MAX).unwrap();
+    assert_eq!(img.dimensions(), (48, 64));
+    assert_eq!(modified_ms(&copy), src_mtime, "copy keeps the photo's time");
+    let leftovers: Vec<_> = fs::read_dir(copy.parent().unwrap())
+        .unwrap()
+        .map(|d| d.unwrap().file_name())
+        .collect();
+    assert_eq!(leftovers, [copy.file_name().unwrap()]);
+    let (thumb, preview) = cache_paths(&e.cache, e.event, id);
+    assert!(thumb.is_file() && preview.is_file());
+
+    // The photo folder holds only the source, unchanged.
+    assert_eq!(fs::read(&src).unwrap(), ROTATED_HEIC);
+    assert_eq!(modified_ms(&src), src_mtime);
+    let names: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|d| d.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["IMG_1.HEIC"]);
+    assert_eq!(fs::read_dir(&e.photos).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn heic_named_jpg_is_converted() {
+    if !pf_imaging::heic_compiled() {
+        return;
+    }
+    let e = env();
+    fs::write(e.photos.join("x.jpg"), ROTATED_HEIC).unwrap();
+    let s = rescan(&e).await;
+    assert_eq!(s.errors, 0, "{s:?}");
+    let row = e
+        .store
+        .get_photo(e.event, photo_id(&e, "x.jpg"))
+        .unwrap()
+        .unwrap();
+    assert!(row.converted);
+    assert!(copy_of(&e, "x.jpg").is_file());
+}
+
+#[tokio::test]
+async fn rescan_reuses_the_copy() {
+    if !pf_imaging::heic_compiled() {
+        return;
+    }
+    let e = env();
+    fs::write(e.photos.join("a.heic"), ROTATED_HEIC).unwrap();
+    rescan(&e).await;
+    let id = photo_id(&e, "a.heic");
+    let copy = copy_of(&e, "a.heic");
+    let before = fs::metadata(&copy).unwrap().modified().unwrap();
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    e.calls.store(0, Ordering::SeqCst);
+    rescan(&e).await;
+    assert_eq!(e.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(photo_id(&e, "a.heic"), id);
+    assert_eq!(fs::metadata(&copy).unwrap().modified().unwrap(), before);
+}
+
+#[tokio::test]
+async fn changed_heic_replaces_the_copy() {
+    if !pf_imaging::heic_compiled() {
+        return;
+    }
+    let e = env();
+    let src = e.photos.join("a.heic");
+    fs::write(&src, ROTATED_HEIC).unwrap();
+    rescan(&e).await;
+    let old = photo_id(&e, "a.heic");
+    let old_copy = full_copy_path(&e.cache, e.event, old);
+    assert!(old_copy.is_file());
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    fs::remove_file(&src).unwrap();
+    fs::write(&src, ROTATED_HEIC).unwrap();
+    let s = rescan(&e).await;
+    assert_eq!(s.errors, 0, "{s:?}");
+    let new = photo_id(&e, "a.heic");
+    assert_ne!(new, old);
+    assert!(!old_copy.exists());
+    assert!(full_copy_path(&e.cache, e.event, new).is_file());
+}
+
+#[tokio::test]
+async fn removed_heic_removes_the_copy() {
+    if !pf_imaging::heic_compiled() {
+        return;
+    }
+    let e = env();
+    fs::write(e.photos.join("a.heic"), ROTATED_HEIC).unwrap();
+    png(&e.photos, "b.png", RED, RED);
+    rescan(&e).await;
+    let id = photo_id(&e, "a.heic");
+    let copy = full_copy_path(&e.cache, e.event, id);
+    assert!(copy.is_file());
+
+    fs::remove_file(e.photos.join("a.heic")).unwrap();
+    rescan(&e).await;
+    assert!(e.store.get_photo(e.event, id).unwrap().is_none());
+    assert!(!copy.exists());
+    assert_eq!(photo_count(&e), 1);
 }

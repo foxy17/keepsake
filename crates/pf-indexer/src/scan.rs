@@ -96,12 +96,18 @@ pub(crate) fn list_files(dir: &Path, skip: Option<&Path>) -> Result<Listing> {
 /// Classifies the files under `dir` against the indexed photos and the recorded errors.
 /// If part of the folder could not be read, nothing is reported `missing`: an unreadable
 /// subfolder must not look like deleted photos.
+///
+/// A known, unchanged photo for which `redo` returns true (its JPEG copy is gone) is reported
+/// `changed`, so it is indexed again. An error row saying this build could not read HEIC is
+/// stale once HEIC can be read.
 pub(crate) fn diff(
     dir: &Path,
     skip: Option<&Path>,
     known: &[PhotoFile],
     known_errors: &[IndexErrorRow],
+    redo: &dyn Fn(&PhotoFile) -> bool,
 ) -> Result<Scanned> {
+    let heic_now = pf_imaging::heic_available();
     let Listing { files, unreadable } = list_files(dir, skip)?;
     let by_path: HashMap<&str, &PhotoFile> =
         known.iter().map(|p| (p.rel_path.as_str(), p)).collect();
@@ -120,11 +126,12 @@ pub(crate) fn diff(
         seen.insert(file.rel_path.clone());
         let error = errors.get(file.rel_path.as_str());
         if let Some(photo) = by_path.get(file.rel_path.as_str()) {
-            if photo.file_size != file.file_size || photo.mtime_ms != file.mtime_ms {
+            if photo.file_size != file.file_size || photo.mtime_ms != file.mtime_ms || redo(photo) {
                 out.changed.push((photo.id, file));
             }
         } else if let Some(e) = error {
-            if e.file_size == file.file_size && e.mtime_ms == file.mtime_ms {
+            let retry_heic = heic_now && e.message.contains(pf_imaging::HEIC_UNAVAILABLE);
+            if e.file_size == file.file_size && e.mtime_ms == file.mtime_ms && !retry_heic {
                 out.skipped_known_errors += 1;
             } else {
                 stale_errors.push(file.rel_path.clone());

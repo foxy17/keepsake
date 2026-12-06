@@ -10,12 +10,13 @@ use parking_lot::Mutex;
 use pf_core::api::{IndexState, IndexStatus};
 use pf_core::types::EventId;
 use pf_core::{Error, FaceAnalyzer, Result};
+use pf_store::PhotoFile;
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::progress::Progress;
 use crate::scan::{self, Scanned};
 use crate::worker::{self, Cancel, RunCtx, Transient, Work, blocking, remove_cache_files};
-use crate::{IndexerDeps, ensure_index_loaded};
+use crate::{IndexerDeps, ensure_index_loaded, full_copy_path};
 
 /// State of one event's job, shared by the manager, the job task and its workers.
 pub(crate) struct Job {
@@ -339,14 +340,17 @@ enum Scan {
     },
 }
 
-/// `cache_dir` (thumbnails and previews) is never listed, even inside the photo folder.
+/// `cache_dir` (thumbnails, previews and JPEG copies) is never listed, even inside the photo
+/// folder. A converted photo whose JPEG copy is missing is indexed again.
 fn scan(store: &pf_store::Store, event: EventId, cache_dir: &Path) -> Result<Scan> {
     let row = store.get_event(event)?.ok_or(Error::NotFound)?;
     let known = store.list_photo_files(event)?;
     let errors = store.list_index_errors(event)?;
     let indexed = u32::try_from(known.len()).unwrap_or(u32::MAX);
     let dir = PathBuf::from(&row.photo_dir);
-    let Ok(scanned) = scan::diff(&dir, Some(cache_dir), &known, &errors) else {
+    let copy_missing =
+        |p: &PhotoFile| p.converted && !full_copy_path(cache_dir, event, p.id).is_file();
+    let Ok(scanned) = scan::diff(&dir, Some(cache_dir), &known, &errors, &copy_missing) else {
         return Ok(Scan::Refused {
             message: format!("Photo folder not found: {}", row.photo_dir),
             indexed,

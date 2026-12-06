@@ -289,7 +289,7 @@ fn unreadable_photos_are_skipped_and_counted() {
     let dir = tempfile::tempdir().unwrap();
     write_photos(dir.path());
     let photos = dir.path().join("photos");
-    // A truncated JPEG of Green (labelled), and a "HEIC renamed .jpg" (unlabelled).
+    // A truncated JPEG of Green (labelled), and a broken HEIC named .jpg (unlabelled).
     write_truncated_jpeg(&photos, "bad.jpg", GREEN, GREEN);
     std::fs::write(
         photos.join("sub").join("heic.jpg"),

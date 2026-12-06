@@ -2,9 +2,16 @@
 //!
 //! [`IndexManager`] runs at most one job per event. A job scans the event's photo folder,
 //! diffs it against the database ([`scan_diff`]), drops photos that are gone or changed, then
-//! indexes new and changed files on `threads` workers. Each photo is decoded, its thumbnail and
-//! preview are written to the cache, its faces go to the database and straight into the loaded
-//! search index, so guests can search while indexing runs.
+//! indexes new and changed files on `threads` workers. Each photo is decoded once, its thumbnail
+//! and preview are written to the cache, its faces go to the database and straight into the
+//! loaded search index, so guests can search while indexing runs.
+//!
+//! A HEIC (found by content, whatever its extension) also gets a full-size JPEG copy at
+//! [`full_copy_path`] and is stored as `converted`; guests are served that copy, and the photo
+//! folder is never written to. The copy lives and dies with the photo id: it is replaced when
+//! the source changes, deleted with the thumbnail and preview, and a converted photo whose copy
+//! is missing is indexed again on the next scan. Files a build without HEIC support recorded as
+//! errors ([`pf_imaging::HEIC_UNAVAILABLE`]) are retried once HEIC can be read.
 
 mod manager;
 mod progress;
@@ -62,7 +69,7 @@ pub fn scan_diff(
     known: &[PhotoFile],
     known_errors: &[IndexErrorRow],
 ) -> Result<ScanDiff> {
-    scan::diff(dir, None, known, known_errors).map(|s| s.diff)
+    scan::diff(dir, None, known, known_errors, &|_| false).map(|s| s.diff)
 }
 
 /// Returns the event's loaded search index, loading it from the database on first use.
