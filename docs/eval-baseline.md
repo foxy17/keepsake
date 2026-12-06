@@ -39,8 +39,10 @@ optimistic). TAR = same-person pairs accepted, FAR = different-person pairs acce
 | 0.55 | 0.9433 | 0.0000 | 0.9717 |
 | 0.60 | 0.8780 | 0.0000 | 0.9390 |
 
-No different-person pair scores 0.26 or more. Above that, raising the threshold only loses
-same-person pairs: 0.9% are missed at 0.30, 1.2% at 0.40, 1.6% at 0.45, 3% at 0.50.
+None of the 3000 different-person pairs scores 0.26 or more. Zero out of 3000 does not mean
+zero in general: it only says the false-accept rate per comparison is probably below about
+0.1% (1 in 1000). Above 0.26, raising the threshold only loses same-person pairs on this
+set: 0.9% are missed at 0.30, 1.2% at 0.40, 1.6% at 0.45, 3% at 0.50.
 
 ## Sample event (293 photos, 357 faces, 8 people)
 
@@ -57,7 +59,8 @@ share of each person's labelled photos found; false matches are wrong photos per
 | 0.60 | 0.990 | 1.000 | 0.00 | 0.00 |
 
 The sample event cannot tell 0.24 and 0.58 apart: every value in that range finds every
-labelled photo and no wrong ones.
+labelled photo and no wrong ones. With 357 faces it is far too small to show how many wrong
+photos a real event gives (see "What these numbers do not show" below).
 
 ## Speed per photo (single engine, `eval folder` speed rows)
 
@@ -120,11 +123,13 @@ its first use of the models.
   but only because the sample event cannot separate 0.24 to 0.58. The spec says a guest
   missing their own photos is worse than a stray extra one, so the looser end of the safe
   range is used instead:
-  - no false matches on the sample event from 0.24 up, and none on LFW from 0.26 up;
+  - no wrong photos on the 357-face sample event from 0.24 up, and no different-person LFW
+    pair accepted from 0.26 up (out of 3000);
   - LFW misses 0.9% of same-person pairs at 0.30 against 1.6% at 0.45;
   - a guest's "show more" lowers the threshold by 0.03 per step, at most two steps, so the
-    loosest a guest can reach is 0.24, still the lowest value with no false matches on the
+    loosest a guest can reach is 0.24, the lowest value that gave no wrong photos on the
     sample event.
+  These are small tests. They do not show that 0.30 gives no wrong photos at a real event.
   New events get 0.30. Events created before this change keep their saved threshold.
 - **`use_directml` = true on Windows** (unchanged). `directml_matches_cpu` passes, and
   DirectML beats the CPU at every setting: 6.4× the CPU's photos/s on 24 MP photos at the
@@ -135,10 +140,28 @@ its first use of the models.
   setting measured with DirectML. On the CPU provider, 12 threads runs within 8% of 16. The
   cap of 16 bounds memory, because each worker holds one decoded photo (72 MB for 24 MP).
 
-## Caveat: check the threshold on your own photos
+## What these numbers do not show
 
-LFW images are 250 px, cropped around the face and mostly well lit. Real 24 MP event photos
-index more slowly because decoding dominates, and real faces vary more: profiles, distance,
-low light, sunglasses, relatives who look alike. Before the event, run
-`photofinder eval folder` on your own engagement photos (README, "Tuning the matching") to
-confirm the threshold. If wrong people show up, raise it a little in the event settings.
+The tests above are small: 3000 different-person pairs on LFW and one 357-face sample event.
+A real event is a different problem:
+
+- **Scale.** A selfie search compares the guest's face with every face in the event, often
+  20,000 to 60,000 of them, many small (40 to 80 px) faces in the background. Even a
+  false-accept rate of 0.01% to 0.1% per comparison, which these tests cannot rule out, means
+  roughly 2 to 25 wrong photos per guest on a 25,000-face event at the default, and more at
+  the 0.24 "show more" floor.
+- **Relatives.** Engagement and wedding guests are often siblings, parents and cousins of each
+  other, the hardest case for any face model. Neither LFW nor the sample event tests it.
+- **Photo conditions.** LFW images are 250 px, cropped around the face and mostly well lit.
+  Real faces vary more: profiles, distance, low light, sunglasses.
+
+Results are sorted best match first, so wrong photos tend to come last in a guest's list.
+With **All photos** turned off, "Only your own photos are shared" is only as tight as the
+"show more" floor (0.24 at the default strictness), so guests may still see some photos of
+other people.
+
+**Before the event, run `photofinder eval folder` on a few hundred of your own photos**, with
+5 or more labelled people including at least two relatives (siblings, or a parent and child).
+The README section "Check the matching on your own photos" gives the exact steps. Set the
+event's **Matching strictness** from that table: the highest value whose recall you are happy
+with. If wrong people show up during the event, raise it a little.

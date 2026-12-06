@@ -12,9 +12,14 @@ pub const DET_THRESHOLD: f32 = 0.5;
 pub const NMS_IOU: f32 = 0.4;
 pub const MAX_DECODE_PIXELS: u64 = 200_000_000;
 pub const MAX_SELFIE_PIXELS: u64 = 50_000_000;
-/// Measured in Task 19 (docs/eval-baseline.md): no false matches from 0.24 (sample event) and
-/// 0.26 (LFW) upward, full recall up to 0.58. The looser end is kept because a guest missing
-/// their own photos is worse than a stray extra one; "show more" (-0.06) stays at 0.24.
+/// Chosen in Task 19 (docs/eval-baseline.md) from small tests only: 3000 LFW different-person
+/// pairs (none at 0.26 or above, which bounds the false-accept rate at roughly 0.1%, not zero)
+/// and a 357-face sample event (no wrong photos from 0.24 up). A real event searches each
+/// selfie against tens of thousands of faces, often of relatives, so expect some wrong photos
+/// at the end of a guest's list, more on bigger events and at the 0.24 "show more" floor. The
+/// owner should run `photofinder eval folder` on their own photos before the event (README,
+/// "Check the matching on your own photos"). The looser end is kept because a guest missing
+/// their own photos is worse than a stray extra one.
 pub const DEFAULT_MATCH_THRESHOLD: f32 = 0.30;
 pub const THRESHOLD_MIN: f32 = 0.25;
 pub const THRESHOLD_MAX: f32 = 0.60;

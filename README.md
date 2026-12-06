@@ -24,15 +24,23 @@ Supported photos: JPEG and PNG. HEIC (iPhone) and RAW files are skipped; see
 You need Windows 10 or 11 (64-bit) and an internet connection the first time.
 
 1. **Download** `photofinder-windows-x64.zip`.
-2. **Unzip it** into a folder you own, such as `Documents\PhotoFinder`. (Right-click the
-   zip, choose **Extract All**.) Don't run it from inside the zip, and don't put it in
-   `Program Files`: PhotoFinder saves its data in a `data` folder next to itself.
+2. **Unzip it** into a folder of its own that OneDrive does not sync, such as
+   `C:\PhotoFinder`. (Right-click the zip, choose **Extract All**.) PhotoFinder saves its
+   data (database, thumbnails, previews: several GB for a big event) in a `data` folder next
+   to itself, so:
+   - Not `Documents`, `Desktop` or `Pictures`: on most Windows 11 PCs OneDrive syncs those.
+     It would upload the database while PhotoFinder is using it, which can damage it, and
+     upload gigabytes of thumbnails over the same internet connection your guests download
+     through.
+   - Not inside the event's photo folder, or PhotoFinder would index its own thumbnails.
+   - Not `Program Files`, and don't run it from inside the zip.
+
    Keep all the files together: `photofinder.exe` needs the `.dll` files beside it.
 3. **Double-click `photofinder.exe`.**
    - If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
      This appears because the app isn't signed by a big publisher.
    - A black window opens. **Leave it open.** That window is PhotoFinder; closing it stops
-     the app and takes the link offline.
+     the app (and the Cloudflare connector with it) and takes the link offline.
    - Your web browser opens the dashboard. If it doesn't, go to
      <http://localhost:8470/admin/>.
 4. **Choose an admin password.** This protects the dashboard. Guests never see it.
@@ -57,6 +65,34 @@ indexed faces are kept in the `data` folder.
 
 ---
 
+## Before and on the day of the event
+
+A few days before:
+
+- **Check the matching on your own photos.** The default strictness was chosen on small
+  tests. Follow [Check the matching on your own photos](#check-the-matching-on-your-own-photos)
+  (about an hour) and set the slider from the result.
+- **Decide which link to use.** The free public link handles about 200 requests at the same
+  moment (see [Sharing with the public link](#sharing-with-the-public-link)). If many guests
+  will open the gallery at once, for example from a QR code on every table, set up the
+  [permanent link](#a-permanent-link-optional-manual) (Option 1), which has no such limit.
+- **Do a dress rehearsal**: index all the photos, start the link, and have 5 to 10 phones on
+  the same Wi-Fi scan the QR code at the same moment.
+
+On the day:
+
+- **Share the QR code or invite message with the password in it** (type the password in the
+  Sharing tab first). Guests then get in with one tap instead of typing the password on a
+  phone keyboard. Typos count: after 60 wrong passwords in 10 minutes from one network (the
+  venue Wi-Fi, or a mobile carrier that puts many phones behind one address), everyone on it
+  has to wait a few minutes.
+- **Keep the PC awake and online**: turn off sleep, and pause Windows Update so it does not
+  restart the PC (Settings > Windows Update > Pause updates). A restart takes the gallery
+  offline and changes the free link.
+- **Don't close the black PhotoFinder window.**
+
+---
+
 ## Sharing with the public link
 
 **Start public link** uses a free Cloudflare "quick tunnel". It needs no account and no
@@ -75,6 +111,13 @@ Things to know:
 - **Guests still need the event password.** Each event has its own password, and one
   event's password never opens another. If you type the password in the Sharing tab, the QR
   code and invite message include it, so guests get in with one tap.
+- **It carries about 200 requests at the same moment.** Cloudflare's free quick tunnels are
+  meant for testing and turn away anything beyond about 200 requests in flight. Each guest's
+  phone loads several thumbnails at once, so a few dozen guests opening the gallery in the
+  same minute can reach that. Guests' phones wait and try again by themselves, so the
+  gallery gets slow rather than broken, but for a big moment (a QR code on every table, an
+  announcement) use the [permanent link](#a-permanent-link-optional-manual) (Option 1): a
+  named tunnel has no such limit.
 - **Downloads use your home upload speed.** If photos load slowly for guests, open the event's
   **Settings** tab and set downloads to smaller copies. **Live now** shows how much upload
   speed is in use.
@@ -234,12 +277,29 @@ Each event has a **Matching strictness** slider (event **Settings** tab). Move i
 guests miss photos they are in; move it right if they see photos of other people. Guests can
 also nudge it a little themselves with "show more / fewer".
 
-To pick a value from evidence instead of guessing, run the built-in check on your own
-photos. It measures, for a range of strictness values, how many of each person's photos are
-found and how many wrong photos come back.
+### Check the matching on your own photos
 
-1. Pick a few people (5 or more is good). For each one, put a selfie in a folder and list
-   the photos they really appear in, in a file called `labels.json`:
+**Do this before you send the link.** The default strictness (0.30) was chosen on small
+tests: 3000 pairs of faces from a public dataset and a sample event of 357 faces, where it
+returned no wrong photos. That does not mean a real event gets none. A guest's selfie is
+compared with every face in your event, often tens of thousands, and engagement guests are
+often relatives who look alike. Expect a few wrong photos at the end of some guests' lists,
+more on a big event and when a guest taps "show more". With **All photos** off, this also
+decides how strictly guests are kept to their own photos. Only a test on your own photos
+tells you how many to expect. Details: [docs/eval-baseline.md](docs/eval-baseline.md).
+
+The built-in check measures, for a range of strictness values, how many of each person's
+photos are found and how many wrong photos come back. It takes about an hour, most of it
+labelling.
+
+1. **Copy (don't move) a few hundred photos** from the event into a new folder, for example
+   `C:\PhotoFinderEval\photos`. Mix close-ups, groups and photos with people in the
+   background.
+2. **Pick 5 or more people** who appear in those photos, **including at least two relatives**
+   (siblings, or a parent and child): look-alikes are where wrong matches come from. Take a
+   phone selfie of each, the way guests will, and put them in `C:\PhotoFinderEval\selfies`.
+3. **List every photo each person is in**, in `C:\PhotoFinderEval\labels.json`. Be thorough:
+   a photo you forget to list counts as a wrong match in the results.
 
    ```json
    {
@@ -253,20 +313,24 @@ found and how many wrong photos come back.
    ```
 
    Selfie paths are relative to the folder `labels.json` is in. Photo paths are relative to
-   the photo folder.
-2. Open a terminal in the PhotoFinder folder (type `cmd` in the File Explorer address bar)
-   and run (PhotoFinder must have downloaded its models once):
+   the photo folder (`C:\PhotoFinderEval\photos` here), with `/` between folders.
+4. Open a terminal in the PhotoFinder folder (type `cmd` in the File Explorer address bar
+   and press Enter) and run (PhotoFinder must have downloaded its models once):
 
    ```
-   photofinder.exe eval folder --photos "D:\Photos\Engagement" --labels "D:\Eval\labels.json"
+   photofinder.exe eval folder --photos "C:\PhotoFinderEval\photos" --labels "C:\PhotoFinderEval\labels.json"
    ```
 
    Options: `--thresholds 0.20:0.60:0.02` (the values to try), `--provider cpu|directml|both`
    (which engine to time, default both), `--out results.json` (also save the numbers).
-3. Read the table. `recall+exp` is the share of each person's photos that guests actually
+5. Read the table. `recall+exp` is the share of each person's photos that guests actually
    get (1.000 = all of them); `false (+exp)` is how many wrong photos come back per person.
-   Choose the highest threshold that still has a recall you are happy with, and set the
-   slider to it. Missing photos annoys guests more than a few extra ones.
+   If a strictness value shows wrong photos, check whether they are really wrong or just
+   missing from `labels.json`.
+6. Choose the highest threshold that still has a recall you are happy with, and set the
+   event's **Matching strictness** slider to it. Missing photos annoys guests more than a
+   few extra ones. Remember that "show more" lets a guest go 0.06 below the slider, and that
+   a full event has many more faces than your test folder, so leave some margin.
 
 `photofinder.exe eval lfw …` runs the same check on the public LFW face dataset; it is a
 sanity check for developers.

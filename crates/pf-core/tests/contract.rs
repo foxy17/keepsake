@@ -106,10 +106,11 @@ fn analyze_opts_presets() {
 
 #[test]
 fn measured_match_threshold() {
-    // Task 19 measurement (docs/eval-baseline.md): the looser end of the range with no false
-    // matches on the sample event and LFW, so "show more" (-0.06) stays at or above 0.24.
+    // Task 19 (docs/eval-baseline.md): the looser end of the range that gave no wrong photos on
+    // the small tests (3000 LFW impostor pairs, a 357-face sample event). That is not a promise
+    // for a real event; the owner checks it with `eval folder` on their own photos.
     assert_eq!(DEFAULT_MATCH_THRESHOLD, 0.30);
-    // The loosest a guest can go is 0.24, the lowest value with no false matches measured.
+    // The loosest a guest can go is 0.24, the lowest value with no wrong photos on those tests.
     let loosest = DEFAULT_MATCH_THRESHOLD - f32::from(GUEST_ADJUST_MAX) * GUEST_ADJUST_STEP;
     assert!((loosest - 0.24).abs() < 1e-6, "{loosest}");
 }
