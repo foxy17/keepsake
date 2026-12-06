@@ -1,23 +1,27 @@
 <p align="center">
-  <img src="docs/images/selfie-sift-banner.png" alt="SelfieSift" width="100%">
+  <img src="docs/images/keepsake-banner.png" alt="Keepsake" width="100%">
 </p>
 
-# SelfieSift
+# Keepsake
 
-Your guests take a selfie and get back the event photos they appear in.
+Wedding and engagement photos, shared so every guest gets their own.
 
-You point SelfieSift at a folder of wedding or party photos on your PC. It indexes every face,
-then gives you a link and a password. A guest opens the link on their phone, snaps a selfie,
-and sees their photos. They can browse the full album too and download what they like.
+You point Keepsake at the folder of photos from your wedding or engagement on your own PC. It gives
+you a link and a password to send to your guests. Each guest opens the link on their phone and gets
+the photos they are in, picked out for them; they find them with one quick selfie. They can also
+browse the whole album if you allow it, and download single photos or a zip.
+
+You decide what is shared: mark any photo, or a whole folder, as "Not shared" and no guest can see
+or download it.
 
 I built it for my own engagement because Kwikpic and similar apps charge per event. With
-SelfieSift you pay nothing and the photos never leave your computer.
+Keepsake you pay nothing and the photos never leave your computer.
 
 | | |
 |---|---|
-| **Guests** | Password page, selfie search, "show more / fewer", full album, pick photos and download one or a zip |
-| **You** | Dashboard with events, passwords, live viewers, access log (CSV export), revoke a guest, view-only mode |
-| **Faces** | SCRFD detector + ArcFace (glintr100), run locally on your graphics card (DirectML) or CPU |
+| **Guests** | Their own photos, picked out by a selfie. Password page, "show more / fewer", full album, pick photos and download one or a zip |
+| **You** | Dashboard with events, passwords, choose which photos are shared, live viewers, access log (CSV export), revoke a guest, view-only mode |
+| **Matching** | SCRFD face detector + ArcFace (glintr100), run locally on your graphics card (DirectML) or CPU |
 | **Sharing** | One click starts a Cloudflare quick tunnel. No router setup, no account, HTTPS link |
 | **Size** | One Rust program with the web app built in. Windows exe or Docker |
 
@@ -25,8 +29,7 @@ Rough numbers from my PC: 10,000 photos at 24 MP index in about 10 minutes on th
 card, or about an hour on the CPU alone. The link stays up only while the program runs; close
 it and the gallery goes offline.
 
-The program and its files still use the working name **PhotoFinder** (`photofinder.exe`,
-`photofinder` Docker image). The rest of this README uses that name.
+The program file, Docker image and command names are still `photofinder`.
 
 Supported photos: JPEG and PNG. The indexer skips HEIC (iPhone) and RAW files; see
 [Troubleshooting](#troubleshooting).
@@ -43,31 +46,31 @@ You need Windows 10 or 11 (64-bit) and an internet connection the first time.
 1. **Download** `photofinder-windows-x64.zip` from the
    [Releases](../../releases) page, or [build it yourself](#building-from-source).
 2. **Unzip it** into a folder of its own that OneDrive does not sync, such as
-   `C:\PhotoFinder`. (Right-click the zip, choose **Extract All**.) PhotoFinder saves its
+   `C:\Keepsake`. (Right-click the zip, choose **Extract All**.) Keepsake saves its
    data (database, thumbnails, previews: several GB for a big event) in a `data` folder next
    to itself, so:
    - Not `Documents`, `Desktop` or `Pictures`: on most Windows 11 PCs OneDrive syncs those.
-     It would upload the database while PhotoFinder is using it, which can damage it, and
+     It would upload the database while Keepsake is using it, which can damage it, and
      upload gigabytes of thumbnails over the same internet connection your guests download
      through.
-   - Not inside the event's photo folder, or PhotoFinder would index its own thumbnails.
+   - Not inside the event's photo folder, or Keepsake would index its own thumbnails.
    - Not `Program Files`, and don't run it from inside the zip.
 
    Keep all the files together: `photofinder.exe` needs the `.dll` files beside it.
 3. **Double-click `photofinder.exe`.**
    - If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
      This appears because the app isn't signed by a big publisher.
-   - A black window opens. **Leave it open.** That window is PhotoFinder; closing it stops
+   - A black window opens. **Leave it open.** That window is Keepsake; closing it stops
      the app (and the Cloudflare connector with it) and takes the link offline.
    - Your web browser opens the dashboard. If it doesn't, go to
      <http://localhost:8470/admin/>.
 4. **Choose an admin password.** This protects the dashboard. Guests never see it.
-5. **Wait for the face models.** The first time, PhotoFinder downloads its face recognition
+5. **Wait for the face models.** The first time, Keepsake downloads its face recognition
    models (about 280 MB). The dashboard shows the progress. You can carry on meanwhile.
 6. **Create an event.** Under **Events**, fill in:
    - **Event name**, for example "Priya & Sam's engagement".
    - **Photo folder on this computer**, for example `D:\Photos\Engagement`. Subfolders are
-     included. PhotoFinder only reads your photos; it never changes, moves or deletes them.
+     included. Keepsake only reads your photos; it never changes, moves or deletes them.
    - **Guest password**: what guests type to get in.
 7. **Index the photos.** Open the event and click **Start indexing** on the Indexing tab.
    This finds the faces in every photo. It can take a while for thousands of photos, but
@@ -76,7 +79,7 @@ You need Windows 10 or 11 (64-bit) and an internet connection the first time.
    seconds a link appears. Click **Copy link** or **Copy invite message** and send it to your
    guests, or print the **QR code**.
 
-That's it. Keep PhotoFinder running for as long as you want guests to have access.
+That's it. Leave Keepsake running for as long as you want guests to have access.
 
 To start it again later, double-click `photofinder.exe` again. Your events, settings and
 indexed faces are kept in the `data` folder.
@@ -96,6 +99,7 @@ A few days before:
   [permanent link](#a-permanent-link-optional-manual) (Option 1), which has no such limit.
 - **Do a dress rehearsal**: index all the photos, start the link, and have 5 to 10 phones on
   the same Wi-Fi scan the QR code at the same moment.
+- Go through the Photos tab and mark anything you don't want shared.
 
 On the day:
 
@@ -107,23 +111,51 @@ On the day:
 - **Keep the PC awake and online**: turn off sleep, and pause Windows Update so it does not
   restart the PC (Settings > Windows Update > Pause updates). A restart takes the gallery
   offline and changes the free link.
-- **Don't close the black PhotoFinder window.**
+- **Don't close the black Keepsake window.**
+
+## Choosing what guests see
+
+Every indexed photo is shared until you say otherwise. Open the event and go to the **Photos**
+tab to see them all.
+
+- **One photo:** click the eye on its thumbnail. It changes to a struck-through eye and the
+  photo gets a "Not shared" badge. Click it again to share the photo again.
+- **Several photos:** click thumbnails to select them (shift-click selects a range on the page,
+  and **Select all on this page** selects every photo on it), then click **Don't share selected** or
+  **Share selected again**.
+- **A folder:** pick it in the **Folder** list and click **Don't share this folder** (or
+  **Share this folder again**).
+- **Check your choices:** set **Show** to **Not shared** to list only the hidden photos.
+
+A photo marked "Not shared" never reaches a guest: it doesn't come up in a selfie search, in
+All photos, in the photo counts or in downloads, and the server refuses it even if a guest
+has its address. Guests with the gallery open see it disappear within about 15 seconds.
+
+Things to know:
+
+- **Folder marks are one-time.** "Don't share this folder" marks the photos in the folder
+  now. Photos you add to that folder later and index are shared until you mark them too.
+- **The mark follows the file's path.** It survives rescans and restarts. If you rename or
+  move a photo, Keepsake sees a new file and shares it again.
+- **You can't take back a copy.** A guest who already opened or downloaded a photo may still
+  have it on their phone.
+- If you hide the event's cover photo, the event has no cover until you pick another one.
 
 ---
 
 ## Sharing with the public link
 
 **Start public link** uses a free Cloudflare "quick tunnel". It needs no account and no
-router setup, and the link uses HTTPS. The first time, PhotoFinder downloads the small
+router setup, and the link uses HTTPS. The first time, Keepsake downloads the small
 Cloudflare connector (`cloudflared`) into its `data` folder.
 
 Things to know:
 
-- **The link changes every time PhotoFinder restarts** (or you stop and start the link).
+- **The link changes every time Keepsake restarts** (or you stop and start the link).
   The address looks like `https://some-random-words.trycloudflare.com/e/your-event/`. When it
   changes, the Sharing tab shows "Your public link changed since you last shared it". Send
   the new link to your guests.
-- **The link only works while the black PhotoFinder window is open** and your computer is
+- **The link only works while the black Keepsake window is open** and your computer is
   awake and online. Turn off sleep while guests are using it
   (Settings > System > Power & battery > Screen and sleep).
 - **Guests still need the event password.** Each event has its own password, and one
@@ -145,7 +177,7 @@ Things to know:
 ## A permanent link (optional, manual)
 
 If you want a link that never changes, for example `https://photos.yourname.com`, you need a
-domain name. PhotoFinder doesn't set this up for you; pick one of these. Either way, point it
+domain name. Keepsake doesn't set this up for you; pick one of these. Either way, point it
 at the **guest port, 8471** (the dashboard port, 8470, should stay private), and don't also
 use **Start public link**.
 
@@ -167,7 +199,7 @@ with your domain added to it.
 3. Guests use `https://photos.yourname.com/e/<event link>/`. The event link is the last
    part of the link shown in the Sharing tab.
 
-Keep `cloudflared tunnel run` running alongside PhotoFinder, or install it as a service
+Keep `cloudflared tunnel run` running alongside Keepsake, or install it as a service
 (`cloudflared service install`).
 
 ### Option 2: a reverse proxy on a server
@@ -212,6 +244,12 @@ The same app runs on a Linux server with Docker. It uses the CPU only there (no 
 card), which is fine for serving guests. Indexing thousands of photos on a small VPS is slow,
 so you may prefer to [index on your PC and serve from the VPS](#index-on-your-pc-serve-from-the-vps).
 
+A free server can be enough. Oracle Cloud's free Ampere A1 shape (2 OCPU and 12 GB of memory,
+as of mid-2026) can serve an event if you index on your PC and copy the `data` folder across.
+The free 1 GB AMD Micro shape is too small. The A1 is an arm64 machine, and the Docker setup
+has not been confirmed to work on arm64 yet: the built-in public link downloads the x86-64
+Cloudflare connector, and a fix for that is pending.
+
 1. Copy this project folder to the server (you need `docker-compose.yml` and the source code
    to build the image).
 2. Create the photo and data folders and let the app's user (ID 1000) write to `data`:
@@ -245,7 +283,7 @@ so you may prefer to [index on your PC and serve from the VPS](#index-on-your-pc
 
 What the Docker setup does:
 
-- Photos are mounted read-only. PhotoFinder can't change them even by mistake.
+- Photos are mounted read-only. Keepsake can't change them even by mistake.
 - Both ports are published on `127.0.0.1` only, so nothing is open to the internet. The
   public link connects out from inside the container, so it needs no open ports.
   Only publish port 8471 to the outside (`"8471:8471"` in `docker-compose.yml`) if a proxy
@@ -269,7 +307,7 @@ docker run -d --name photofinder --restart unless-stopped \
 Indexing is much faster on a desktop PC with a graphics card. You can index at home and then
 move everything to the server:
 
-1. On the PC, create the event and index it as usual. Then **close PhotoFinder** so its
+1. On the PC, create the event and index it as usual. Then **close Keepsake** so its
    database is saved completely.
 2. Copy two things to the server, next to `docker-compose.yml`:
    - **the photos**: the contents of the event's photo folder go into `photos/` on the
@@ -311,12 +349,12 @@ photos are found and how many wrong photos come back. It takes about an hour, mo
 labelling.
 
 1. **Copy (don't move) a few hundred photos** from the event into a new folder, for example
-   `C:\PhotoFinderEval\photos`. Mix close-ups, groups and photos with people in the
+   `C:\KeepsakeEval\photos`. Mix close-ups, groups and photos with people in the
    background.
 2. **Pick 5 or more people** who appear in those photos, **including at least two relatives**
    (siblings, or a parent and child): look-alikes are where wrong matches come from. Take a
-   phone selfie of each, the way guests will, and put them in `C:\PhotoFinderEval\selfies`.
-3. **List every photo each person is in**, in `C:\PhotoFinderEval\labels.json`. Be thorough:
+   phone selfie of each, the way guests will, and put them in `C:\KeepsakeEval\selfies`.
+3. **List every photo each person is in**, in `C:\KeepsakeEval\labels.json`. Be thorough:
    a photo you forget to list counts as a wrong match in the results.
 
    ```json
@@ -331,12 +369,12 @@ labelling.
    ```
 
    Selfie paths are relative to the folder `labels.json` is in. Photo paths are relative to
-   the photo folder (`C:\PhotoFinderEval\photos` here), with `/` between folders.
-4. Open a terminal in the PhotoFinder folder (type `cmd` in the File Explorer address bar
-   and press Enter) and run (PhotoFinder must have downloaded its models once):
+   the photo folder (`C:\KeepsakeEval\photos` here), with `/` between folders.
+4. Open a terminal in the Keepsake folder (type `cmd` in the File Explorer address bar
+   and press Enter) and run (Keepsake must have downloaded its models once):
 
    ```
-   photofinder.exe eval folder --photos "C:\PhotoFinderEval\photos" --labels "C:\PhotoFinderEval\labels.json"
+   photofinder.exe eval folder --photos "C:\KeepsakeEval\photos" --labels "C:\KeepsakeEval\labels.json"
    ```
 
    Options: `--thresholds 0.20:0.60:0.02` (the values to try), `--provider cpu|directml|both`
@@ -357,18 +395,18 @@ sanity check for developers.
 
 ## Model licence
 
-The SelfieSift code is MIT licensed (see [LICENSE](LICENSE)). The face models are not.
+The Keepsake code is MIT licensed (see [LICENSE](LICENSE)). The face models are not.
 
-PhotoFinder uses the InsightFace **SCRFD** face detector and **ArcFace (glintr100)** face
+Keepsake uses the InsightFace **SCRFD** face detector and **ArcFace (glintr100)** face
 recogniser from the `antelopev2` model pack. The app downloads them on first run.
 
 **These model weights are licensed for non-commercial use only.** That covers personal events
-such as your own engagement or a family wedding. Using PhotoFinder for paid work (for
+such as your own engagement or a family wedding. Using Keepsake for paid work (for
 example, as a photographer delivering client galleries) needs a different pair of models
 with a commercial-friendly licence, such as **YuNet + SFace** from the OpenCV Zoo. That swap
 isn't built in.
 
-PhotoFinder's Windows build also includes Microsoft's `DirectML.dll` and the Visual C++
+Keepsake's Windows build also includes Microsoft's `DirectML.dll` and the Visual C++
 runtime files (`MSVCP140*.dll`, `VCRUNTIME140*.dll`), which Microsoft allows applications to
 ship.
 
@@ -377,37 +415,37 @@ ship.
 ## Troubleshooting
 
 **The black window flashes and closes straight away.**
-Something stopped PhotoFinder from starting, and the window closed before you could read why.
-Open the PhotoFinder folder, click the address bar, type `cmd` and press Enter. In the window
+Something stopped Keepsake from starting, and the window closed before you could read why.
+Open the Keepsake folder, click the address bar, type `cmd` and press Enter. In the window
 that opens, type `photofinder.exe` and press Enter. The message stays on screen.
 If Windows instead says a `.dll` file was not found, the files were separated: unzip the
 whole download again and keep every file in the same folder as `photofinder.exe`.
 
 **"Port 8470 is already in use".**
-Another program (or a second copy of PhotoFinder) is using the port. Close the other copy, or
-start PhotoFinder on different ports from a terminal in its folder:
+Another program (or a second copy of Keepsake) is using the port. Close the other copy, or
+start Keepsake on different ports from a terminal in its folder:
 
 ```
 photofinder.exe --port 8480
 ```
 
 The dashboard is then at <http://localhost:8480/admin/> and guests use port 8481. To make it
-permanent, change **Port** under **Settings** and restart PhotoFinder. PhotoFinder always
+permanent, change **Port** under **Settings** and restart Keepsake. Keepsake always
 uses two ports next to each other: the dashboard port and that number plus one.
 
 **Indexing is slow / the graphics card isn't used (DirectML falls back to CPU).**
-On Windows, PhotoFinder tries the graphics card first (DirectML). If the card or its driver
-can't run the models, PhotoFinder quietly switches to the CPU. Everything still works; it is
+On Windows, Keepsake tries the graphics card first (DirectML). If the card or its driver
+can't run the models, Keepsake quietly switches to the CPU. Everything still works; it is
 just slower. **Settings > Face recognition** shows what it is currently running on.
 To fix it:
 - Update your graphics driver from AMD, NVIDIA or Intel.
-- On a laptop with two graphics chips, PhotoFinder uses the main display adapter, which may
+- On a laptop with two graphics chips, Keepsake uses the main display adapter, which may
   be the slower built-in one.
 - If the graphics card causes problems, turn off **Use the graphics card (DirectML)** and
-  restart PhotoFinder to always use the CPU.
+  restart Keepsake to always use the CPU.
 
 **Some photos are missing (HEIC is not supported).**
-PhotoFinder reads JPEG and PNG. iPhone HEIC/HEIF photos and camera RAW files are skipped.
+Keepsake reads JPEG and PNG. iPhone HEIC/HEIF photos and camera RAW files are skipped.
 Convert them to JPEG into a separate folder first: for example, open them in the Windows
 Photos app and use **Save as** JPEG, or use a batch converter such as IrfanView. To make an
 iPhone shoot JPEG from now on: Settings > Camera > Formats > **Most Compatible**.
@@ -415,7 +453,7 @@ Photos that can't be read (damaged files) are listed under the event's Indexing 
 
 **"Face models are still loading" for a long time.**
 The first run downloads about 280 MB. Check the internet connection; the dashboard shows the
-progress and any error. Restart PhotoFinder to try again.
+progress and any error. Restart Keepsake to try again.
 
 **The public link won't start.**
 Check the internet connection. Some company or school networks block Cloudflare tunnels; try
@@ -425,7 +463,7 @@ another network. Antivirus software sometimes blocks the downloaded `cloudflared
 **Guests say the page is closed or locked.** Check the event status in the event's
 **Settings** tab.
 
-**I forgot the admin password.** Close PhotoFinder, move `data\photofinder.db` somewhere safe
+**I forgot the admin password.** Close Keepsake, move `data\photofinder.db` somewhere safe
 and start again. This starts from scratch: you set a new password and recreate the events
 (the photos themselves are not affected, and indexing has to run again).
 
