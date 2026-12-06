@@ -9,3 +9,11 @@ web/e2e/test-results/
 web/e2e/playwright-report/
 .superpowers/
 /photos/
+/docs/images/candidates/
+.claude/worktrees/
+# Local env files. The committed Vite mock configs (web/*/.env.mock) stay tracked.
+.env
+.env.*
+!.env.mock
+!.env.example
+*.local

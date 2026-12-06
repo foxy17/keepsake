@@ -1,0 +1,144 @@
+# Pull-request and branch checks: web build/tests, Rust fmt/Clippy/tests, the Windows
+# (DirectML) release build and package, and the Linux Docker image build. Nothing is published.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "feat/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (web + Rust checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # ort (ONNX Runtime) downloads its prebuilt static library from cdn.pyke.io in its build
+      # script and links it from this directory, which lives outside target/. Keep it in a
+      # known place and cache it together with target/ so a restored build never points at a
+      # missing library.
+      - name: Set ONNX Runtime download cache
+        shell: bash
+        run: echo "ORT_CACHE_DIR=$RUNNER_TEMP/ort-cache" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm --prefix web ci
+
+      # The binary embeds web/guest/dist and web/admin/dist, so build them before any Rust
+      # step that compiles pf-server.
+      - name: Build web
+        run: npm --prefix web run build
+
+      - name: Test web
+        run: npm --prefix web test
+
+      # rust-toolchain.toml pins the stable channel with rustfmt and clippy.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ${{ runner.temp }}/ort-cache
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+      # ts-rs regenerates the TypeScript bindings during cargo test; they must be committed.
+      - name: Generated TS bindings are up to date
+        shell: bash
+        run: |
+          git diff --exit-code -- web/shared/src/generated
+          untracked="$(git status --porcelain --untracked-files=all -- web/shared/src/generated)"
+          if [ -n "$untracked" ]; then
+            echo "Uncommitted generated bindings:"
+            echo "$untracked"
+            exit 1
+          fi
+
+  windows:
+    name: Windows (release build + package, DirectML)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set ONNX Runtime download cache
+        shell: bash
+        run: echo "ORT_CACHE_DIR=$RUNNER_TEMP/ort-cache" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm --prefix web ci
+
+      - name: Build web
+        run: npm --prefix web run build
+
+      # Components match rust-toolchain.toml so rustup does not fetch them mid-build.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ${{ runner.temp }}/ort-cache
+
+      # On Windows pf-inference enables ort's `directml` feature, so this covers the DirectML
+      # build and link.
+      - name: cargo build --release
+        run: cargo build --release --locked -p photofinder
+
+      # Copies photofinder.exe, DirectML.dll and the C++ runtime into dist/ and fails if the
+      # exe imports a DLL that is neither shipped nor part of Windows.
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1 -SkipBuild
+
+  docker:
+    name: Docker image (Linux, no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The Dockerfile builds the web bundles and the binary itself and runs
+      # `photofinder --version` in the final stage.
+      - name: docker build
+        run: docker build -f docker/Dockerfile -t keepsake:ci .

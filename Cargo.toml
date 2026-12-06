@@ -38,7 +38,6 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 kamadak-exif = "0.6.2"
 mime_guess = "2.0.5"
 ndarray = "0.17.2"
-open = "5.4.5"
 ort = { version = "=2.0.0-rc.15" }
 parking_lot = "0.13.0"
 rand = "0.10.4"
