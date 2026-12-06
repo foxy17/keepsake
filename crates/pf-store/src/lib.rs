@@ -22,8 +22,23 @@ use rusqlite::Connection;
 
 pub use rows::*;
 
-/// Schema migrations; entry `i` moves `PRAGMA user_version` from `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+/// Schema migrations; entry `i` moves `PRAGMA user_version` from `i` to `i + 1`. They run with
+/// `foreign_keys` off, so a migration may rebuild a table without cascading deletes.
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_init.sql"),
+    include_str!("../migrations/002_autoincrement_ids.sql"),
+];
+
+/// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
+/// not recorded anywhere, so start each sequence well past the highest id still present: a
+/// browser that cached `/e/<slug>/api/photos/<id>/thumb` from a deleted test event must never
+/// see that URL again.
+const SEED_SEQUENCES_AFTER_V1: &str = "
+    DELETE FROM sqlite_sequence WHERE name IN ('events', 'photos', 'guests');
+    INSERT INTO sqlite_sequence (name, seq) VALUES
+        ('events', (SELECT COALESCE(MAX(id), 0) FROM events) + 1000),
+        ('photos', (SELECT COALESCE(MAX(id), 0) FROM photos) + 1000000),
+        ('guests', (SELECT COALESCE(MAX(id), 0) FROM guests) + 100000);";
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -63,8 +78,10 @@ impl Store {
     }
 
     fn init(mut conn: Connection) -> Result<Store> {
-        conn.pragma_update(None, "foreign_keys", "ON").db()?;
+        // Off while migrating (it cannot change inside a transaction), on for normal use.
+        conn.pragma_update(None, "foreign_keys", "OFF").db()?;
         migrate(&mut conn)?;
+        conn.pragma_update(None, "foreign_keys", "ON").db()?;
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -90,7 +107,21 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     for sql in &MIGRATIONS[current..] {
         tx.execute_batch(sql).db()?;
     }
+    if current == 1 {
+        tx.execute_batch(SEED_SEQUENCES_AFTER_V1).db()?;
+    }
     if current < MIGRATIONS.len() {
+        // The rebuilds ran without foreign keys: refuse to commit a dangling reference.
+        let broken: i64 = tx
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .db()?;
+        if broken > 0 {
+            return Err(Error::Db(format!(
+                "migration left {broken} broken foreign key reference(s)"
+            )));
+        }
         tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)
             .db()?;
     }
@@ -214,5 +245,111 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
             .unwrap();
         assert_eq!(fk, 1);
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// A data folder from before migration 2: its rows survive (no cascade fires while the
+    /// tables are rebuilt), and ids freed before the upgrade are not handed out again.
+    #[test]
+    fn upgrade_keeps_rows_and_does_not_reuse_freed_ids() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch(
+            "INSERT INTO events (id, slug, name, photo_dir, password_hash, created_at)
+                 VALUES (1, 'keep', 'Keep', 'C:/k', 'h', 1), (2, 'test', 'Test', 'C:/t', 'h', 2);
+             INSERT INTO photos (id, event_id, rel_path, file_size, mtime_ms, width, height,
+                                 face_count, indexed_at)
+                 VALUES (1, 1, 'a.jpg', 1, 1, 10, 10, 1, 1), (2, 2, 'b.jpg', 1, 1, 10, 10, 0, 1),
+                        (3, 2, 'c.jpg', 1, 1, 10, 10, 0, 1);
+             INSERT INTO faces (photo_id, event_id, x, y, w, h, det_score, embedding)
+                 VALUES (1, 1, 0, 0, 1, 1, 0.9, x'00');
+             INSERT INTO guests (id, event_id, name, token_hash, password_version, created_at,
+                                 last_seen)
+                 VALUES (1, 1, 'Asha', x'01', 1, 1, 1), (2, 2, 'Test', x'02', 1, 1, 1);
+             INSERT INTO access_log (ts, event_id, kind) VALUES (1, 1, 'enter');
+             UPDATE events SET cover_photo_id = 1 WHERE id = 1;
+             DELETE FROM events WHERE id = 2;",
+        )
+        .unwrap();
+        assert_eq!(count(&conn, "photos"), 1);
+
+        let s = Store::init(conn).unwrap();
+        let conn = s.conn();
+        let v: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, MIGRATIONS.len() as i64);
+        let fk: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1, "foreign keys are back on");
+        for (table, n) in [
+            ("events", 1),
+            ("photos", 1),
+            ("faces", 1),
+            ("guests", 1),
+            ("access_log", 1),
+        ] {
+            assert_eq!(count(&conn, table), n, "{table}");
+        }
+        let cover: Option<i64> = conn
+            .query_row("SELECT cover_photo_id FROM events WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(cover, Some(1));
+
+        conn.execute(
+            "INSERT INTO events (slug, name, photo_dir, password_hash, created_at)
+             VALUES ('test', 'Test', 'C:/t', 'h', 3)",
+            [],
+        )
+        .unwrap();
+        let event = conn.last_insert_rowid();
+        assert!(event > 2, "event id {event} was used before the upgrade");
+        conn.execute(
+            "INSERT INTO photos (event_id, rel_path, file_size, mtime_ms, width, height,
+                                 face_count, indexed_at)
+             VALUES (?1, 'b.jpg', 1, 1, 10, 10, 0, 1)",
+            [event],
+        )
+        .unwrap();
+        let photo = conn.last_insert_rowid();
+        assert!(photo > 3, "photo id {photo} was used before the upgrade");
+        conn.execute(
+            "INSERT INTO guests (event_id, name, token_hash, password_version, created_at,
+                                 last_seen)
+             VALUES (?1, 'Test', x'03', 1, 1, 1)",
+            [event],
+        )
+        .unwrap();
+        let guest = conn.last_insert_rowid();
+        assert!(guest > 2, "guest id {guest} was used before the upgrade");
+
+        // Cascades still work after the rebuild.
+        conn.execute("DELETE FROM events WHERE id = 1", []).unwrap();
+        assert_eq!(count(&conn, "faces"), 0);
+        assert_eq!(count(&conn, "access_log"), 0);
+    }
+
+    #[test]
+    fn fresh_databases_start_ids_at_one() {
+        let s = Store::open_in_memory().unwrap();
+        let ev = s
+            .create_event(NewEvent {
+                slug: "a".into(),
+                name: "A".into(),
+                photo_dir: "C:/a".into(),
+                password_hash: "h".into(),
+                created_at: 1,
+            })
+            .unwrap();
+        assert_eq!(ev.id, 1);
     }
 }

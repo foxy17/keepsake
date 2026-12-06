@@ -108,7 +108,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
 }
 
 #[test]
@@ -677,4 +677,39 @@ fn delete_index_errors_by_path() {
         1,
         "other events untouched"
     );
+}
+
+// Guest image URLs embed the photo id and are cached as immutable, so ids must never repeat.
+
+#[test]
+fn replaced_last_photo_gets_a_fresh_id() {
+    let s = store();
+    let ev = s.create_event(new_event("ids", 1)).unwrap();
+    let a = add_photo(&s, ev.id, "a.jpg", 1);
+    let b = add_photo(&s, ev.id, "b.jpg", 1);
+    // Re-indexing the newest photo replaces its row.
+    let b2 = add_photo(&s, ev.id, "b.jpg", 1);
+    assert!(b2 > b, "replaced photo reused id {b}");
+    // Deleting the newest photo and adding another never hands its id out again.
+    s.delete_photos(&[b2]).unwrap();
+    let c = add_photo(&s, ev.id, "c.jpg", 1);
+    assert!(c > b2, "new photo {c} reused a deleted id ({b2})");
+    assert!(a < b);
+}
+
+#[test]
+fn recreated_event_gets_fresh_event_photo_and_guest_ids() {
+    let s = store();
+    let first = s.create_event(new_event("engagement", 1)).unwrap();
+    let p1 = add_photo(&s, first.id, "a.jpg", 1);
+    let p2 = add_photo(&s, first.id, "b.jpg", 0);
+    let g1 = s.create_guest(new_guest(first.id, "Asha", 1, 10)).unwrap();
+    s.delete_event(first.id).unwrap();
+
+    let again = s.create_event(new_event("engagement", 2)).unwrap();
+    assert!(again.id > first.id, "event id {} reused", first.id);
+    let q1 = add_photo(&s, again.id, "a.jpg", 1);
+    assert!(q1 > p1.max(p2), "photo id {q1} reused");
+    let g2 = s.create_guest(new_guest(again.id, "Asha", 2, 20)).unwrap();
+    assert!(g2.id > g1.id, "guest id {} reused", g1.id);
 }

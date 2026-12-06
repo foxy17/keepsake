@@ -36,7 +36,8 @@ mod zip;
 #[cfg(test)]
 mod tests;
 
-/// Thumbnails and previews: a changed file gets a new photo id, so image URLs never change.
+/// Thumbnails and previews: a changed file gets a new photo id and ids are never reused
+/// (AUTOINCREMENT, migration 002), so an image URL always names the same picture.
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
 /// Every row of the Guest HTTP table.

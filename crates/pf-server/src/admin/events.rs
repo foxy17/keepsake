@@ -297,8 +297,8 @@ pub(crate) async fn thumb(
     Ok((
         [
             (header::CONTENT_TYPE, "image/jpeg"),
-            // Not immutable: after the newest event is deleted, SQLite can hand its event and
-            // photo ids to a new event, and the dashboard must not show the old pictures.
+            // Not immutable: ids are never reused (migration 002), but the dashboard is cheap to
+            // revalidate and stays correct even for a database restored from a backup.
             (header::CACHE_CONTROL, "private, no-cache"),
         ],
         bytes,
