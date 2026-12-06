@@ -948,6 +948,17 @@ async fn unreadable_heic_is_one_error_row() {
 /// stopped before the rename) is indexed again on the next scan.
 #[tokio::test]
 async fn missing_full_copy_is_regenerated() {
+    full_copy_is_regenerated(false).await;
+}
+
+/// An empty copy (a crash right after the rename, on a filesystem that commits the rename
+/// before the data) counts as missing.
+#[tokio::test]
+async fn empty_full_copy_is_regenerated() {
+    full_copy_is_regenerated(true).await;
+}
+
+async fn full_copy_is_regenerated(leave_empty_copy: bool) {
     let e = env();
     png(&e.photos, "a.png", RED, RED);
     let src = e.photos.join("a.png");
@@ -967,7 +978,12 @@ async fn missing_full_copy_is_regenerated() {
             &[],
         )
         .unwrap();
-    assert!(!full_copy_path(&e.cache, e.event, flipped).exists());
+    let copy = full_copy_path(&e.cache, e.event, flipped);
+    assert!(!copy.exists());
+    if leave_empty_copy {
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(&copy, b"").unwrap();
+    }
 
     let s = rescan(&e).await;
     assert_eq!((s.total, s.done, s.errors), (1, 1, 0));

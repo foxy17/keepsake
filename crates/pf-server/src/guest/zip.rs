@@ -6,14 +6,14 @@
 //! client goes away the body (and the read half) is dropped, the next pipe write fails and the
 //! producer stops reading files. If the producer fails any other way, the body ends with an
 //! error, so the transfer aborts visibly instead of looking complete. Originals that cannot be
-//! opened (missing, or resolving outside the event folder through a link; see
-//! [`open_original`]) are skipped and listed in a final `MISSING.txt`.
+//! opened (missing, resolving outside the event folder through a link, or holding HEIC content
+//! not yet converted; see [`open_original`]) are skipped and listed in a final `MISSING.txt`.
 //!
 //! A converted (HEIC) photo is added as its JPEG copy from the data folder (see
 //! [`open_converted`]), named like its source with a `.jpg` extension
 //! (`ceremony/IMG_1234.jpg`); the HEIC itself is never read. A missing copy is listed in
-//! `MISSING.txt` under the source's path. A name that collides with another entry gets the
-//! photo id added, as for previews.
+//! `MISSING.txt` under the source's path. A name that collides with another entry (ignoring
+//! case) gets the photo id added, as for previews.
 //!
 //! Only photos shared with guests are included: the request is resolved with the shared-only
 //! query, and each entry is checked again just before its file is opened, so a photo the owner
@@ -153,21 +153,9 @@ async fn start(
             };
             // A path that could leave the folder is never used as an entry name either.
             let source = is_inside(&name).then_some(source);
-            // Two photos can share a preview name (`a.png`, `a.jpg`): keep entries unique.
-            let name = if names.insert(name.clone()) {
-                name
-            } else {
-                let seg = name.rfind('/').map_or(0, |i| i + 1);
-                let unique = match name[seg..].rfind('.') {
-                    Some(dot) if dot > 0 => {
-                        let (stem, ext) = name.split_at(seg + dot);
-                        format!("{stem}-{}{ext}", p.id)
-                    }
-                    _ => format!("{name}-{}", p.id),
-                };
-                names.insert(unique.clone());
-                unique
-            };
+            // Two photos can share a name (`a.png` and `a.jpg` as previews, or names differing only
+            // in case): keep entries unique.
+            let name = unique_name(&mut names, name, p.id);
             Item {
                 photo_id: p.id,
                 name,
@@ -239,6 +227,32 @@ fn zip_body(reader: DuplexStream, done: oneshot::Receiver<std::io::Result<()>>) 
     })
     .filter_map(std::future::ready);
     Body::from_stream(ReaderStream::with_capacity(reader, CHUNK).chain(outcome))
+}
+
+/// `name`, or `name` with the photo id (and, if that is taken too, a counter) added before its
+/// extension when an earlier entry already took it. `taken` holds lowercased names: Windows and
+/// macOS extract names that differ only in case (`IMG_1.jpg`, `IMG_1.JPG`) to the same file.
+fn unique_name(taken: &mut HashSet<String>, name: String, id: PhotoId) -> String {
+    if taken.insert(name.to_lowercase()) {
+        return name;
+    }
+    let seg = name.rfind('/').map_or(0, |i| i + 1);
+    let (stem, ext) = match name[seg..].rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(seg + dot),
+        _ => (name.as_str(), ""),
+    };
+    let mut n = 1u64;
+    loop {
+        let unique = if n == 1 {
+            format!("{stem}-{id}{ext}")
+        } else {
+            format!("{stem}-{id}-{n}{ext}")
+        };
+        if taken.insert(unique.to_lowercase()) {
+            return unique;
+        }
+        n += 1;
+    }
 }
 
 /// Comma-separated ids; anything unparseable is ignored, duplicates are dropped.
@@ -701,6 +715,27 @@ mod unit {
     fn ids_are_parsed_leniently() {
         assert_eq!(parse_ids("3, 1,x,,3,-2,1"), vec![3, 1, -2]);
         assert!(parse_ids("").is_empty());
+    }
+
+    /// Names differing only in case collide on Windows and macOS extraction, so they count as
+    /// taken; a suffixed name that is itself taken gets a further suffix.
+    #[test]
+    fn entry_names_are_unique_ignoring_case() {
+        let mut taken = HashSet::new();
+        let a = unique_name(&mut taken, "c/IMG_1234.JPG".into(), 5);
+        let b = unique_name(&mut taken, "c/IMG_1234.jpg".into(), 6);
+        assert_eq!(a, "c/IMG_1234.JPG");
+        assert_eq!(b, "c/IMG_1234-6.jpg");
+
+        let mut taken = HashSet::new();
+        let names: Vec<String> = [("a.jpg", 1), ("a-12.jpg", 2), ("a.jpg", 12), ("A.JPG", 12)]
+            .into_iter()
+            .map(|(n, id)| unique_name(&mut taken, n.into(), id))
+            .collect();
+        let lower: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        assert_eq!(lower.len(), names.len(), "{names:?}");
+        assert_eq!(names[0], "a.jpg");
+        assert_eq!(names[1], "a-12.jpg");
     }
 
     #[test]

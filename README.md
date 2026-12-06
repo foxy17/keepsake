@@ -496,7 +496,9 @@ in `data\cache\<event>\full\`. Guests see and download the JPEG, named like `IMG
 Keepsake never changes the files in your photo folder. The copies need disk space: plan for
 about twice the size of your HEIC files. Marking a HEIC photo "Not shared" works as for any
 other photo. Camera RAW files and AVIF photos are still skipped. A HEIC that can't be read
-is listed under the event's Indexing tab, like any other damaged file.
+is listed under the event's Indexing tab, like any other damaged file. Some HEIF files from
+other cameras (for example Canon .HIF photos shot in HDR) carry no ICC colour profile, so their
+JPEG copies can look flatter than they did on the camera.
 
 **"Face models are still loading" for a long time.**
 The first run downloads about 280 MB. Check the internet connection; the dashboard shows the

@@ -341,15 +341,19 @@ enum Scan {
 }
 
 /// `cache_dir` (thumbnails, previews and JPEG copies) is never listed, even inside the photo
-/// folder. A converted photo whose JPEG copy is missing is indexed again.
+/// folder. A converted photo whose JPEG copy is missing (or empty, as a crash can leave it on a
+/// filesystem that commits the rename before the data) is indexed again.
 fn scan(store: &pf_store::Store, event: EventId, cache_dir: &Path) -> Result<Scan> {
     let row = store.get_event(event)?.ok_or(Error::NotFound)?;
     let known = store.list_photo_files(event)?;
     let errors = store.list_index_errors(event)?;
     let indexed = u32::try_from(known.len()).unwrap_or(u32::MAX);
     let dir = PathBuf::from(&row.photo_dir);
-    let copy_missing =
-        |p: &PhotoFile| p.converted && !full_copy_path(cache_dir, event, p.id).is_file();
+    let copy_missing = |p: &PhotoFile| {
+        p.converted
+            && !std::fs::metadata(full_copy_path(cache_dir, event, p.id))
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+    };
     let Ok(scanned) = scan::diff(&dir, Some(cache_dir), &known, &errors, &copy_missing) else {
         return Ok(Scan::Refused {
             message: format!("Photo folder not found: {}", row.photo_dir),

@@ -231,9 +231,18 @@ fn decode(
 ) -> std::result::Result<(RgbImage, pf_imaging::Derivatives, Option<Vec<u8>>), Failure> {
     let photo = pf_imaging::decode_photo(&bytes, MAX_DECODE_PIXELS).map_err(Failure::Content)?;
     drop(bytes);
+    encode(photo)
+}
+
+/// The full JPEG copy (HEIC only) and the derivatives of a decoded photo.
+fn encode(
+    photo: pf_imaging::Photo,
+) -> std::result::Result<(RgbImage, pf_imaging::Derivatives, Option<Vec<u8>>), Failure> {
     let full = match &photo.heic {
+        // Encoding fails only for pixels JPEG cannot hold (a side over 65535 px), which no
+        // retry fixes: the file's fault, like a failed derivative.
         Some(meta) => {
-            Some(pf_imaging::encode_full_jpeg(&photo.image, meta).map_err(Failure::Environment)?)
+            Some(pf_imaging::encode_full_jpeg(&photo.image, meta).map_err(Failure::Content)?)
         }
         None => None,
     };
@@ -361,6 +370,8 @@ fn write_full_copy(path: &Path, bytes: &[u8], mtime_ms: i64) -> Result<()> {
         file.write_all(bytes)?;
         let mtime = UNIX_EPOCH + Duration::from_millis(u64::try_from(mtime_ms).unwrap_or(0));
         file.set_modified(mtime)?;
+        // On disk before the rename, so a crash cannot leave an empty or partial `<id>.jpg`.
+        file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, path)
     })();
@@ -406,4 +417,25 @@ fn unix_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// JPEG cannot hold a side over 65535 px. Encoding such a decoded HEIC fails the same way
+    /// every time, so it is the file's fault (recorded, skipped until it changes), not a
+    /// transient error retried on every scan.
+    #[test]
+    fn a_full_copy_that_cannot_be_encoded_is_a_content_failure() {
+        let photo = pf_imaging::Photo {
+            image: RgbImage::new(65_536, 1),
+            heic: Some(pf_imaging::HeicMeta::default()),
+        };
+        match encode(photo) {
+            Err(Failure::Content(_)) => {}
+            Err(Failure::Environment(e)) => panic!("environment failure: {e}"),
+            Ok(_) => panic!("a 65536 px wide JPEG was encoded"),
+        }
+    }
 }

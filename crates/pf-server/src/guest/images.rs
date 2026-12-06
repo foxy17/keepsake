@@ -93,8 +93,8 @@ pub(super) struct DownloadPath {
 /// The original (`originals`) or the preview JPEG (`previews`) as an attachment; logs
 /// `download`. For a converted (HEIC) photo the original is its JPEG copy, named `<stem>.jpg`
 /// ([`open_converted`]); the HEIC itself is never sent. An original or copy that is moved,
-/// deleted or resolves outside its folder (through a link) is 404 `file_missing`; see
-/// [`open_original`]. The guest page uses a plain
+/// deleted or resolves outside its folder (through a link), or an original whose content is
+/// HEIC though its row says otherwise, is 404 `file_missing`; see [`open_original`]. The guest page uses a plain
 /// link, so refusals (including session errors) are a small HTML page for browsers.
 pub(super) async fn download(
     State(state): State<AppState>,

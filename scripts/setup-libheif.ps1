@@ -44,6 +44,15 @@ if (-not (Test-Path (Join-Path $Root '.vcpkg-root'))) {
         throw "$Root exists, is not empty and is not a vcpkg root. Pass -Root with another folder."
     }
     Invoke-Native "git clone vcpkg $Tag" { git clone --depth 1 --branch $Tag https://github.com/microsoft/vcpkg $Root }
+} else {
+    # An existing root is used as it is; say so when it is not at the pinned tag.
+    $current = git -C $Root describe --tags --exact-match 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $current) { $current = $null }
+    $global:LASTEXITCODE = 0
+    if ($current -ne $Tag) {
+        $found = if ($current) { "tag $current" } else { 'no release tag' }
+        Write-Warning "$Root is at $found, not $Tag. The libheif version may differ from the tested one."
+    }
 }
 
 $vcpkg = Join-Path $Root 'vcpkg.exe'

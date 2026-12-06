@@ -1590,6 +1590,37 @@ async fn previews_mode_is_unchanged_for_converted_photos() {
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
 
+/// A photo indexed as a plain image whose file now holds HEIC (swapped in after indexing, and
+/// not yet rescanned) is never served: `file_missing` alone, listed in `MISSING.txt` in a zip.
+#[tokio::test]
+async fn unconverted_photo_whose_file_is_heic_is_not_served() {
+    const HEIC: &[u8] = include_bytes!("../../../pf-imaging/tests/fixtures/plain.heic");
+    assert!(pf_imaging::sniff_heic(HEIC));
+    let fx = fixture().await;
+    let id = fx
+        .app
+        .seed_photo(&fx.a, red_photo("sub/IMG_0002.jpg"), false);
+    std::fs::write(fx.app.photo_dir("alpha").join("sub/IMG_0002.jpg"), HEIC).unwrap();
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let resp = get(
+        &fx.app.local,
+        &format!("/e/alpha/api/photos/{id}/download"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(error_code(resp).await, "file_missing");
+
+    let r1 = fx.id(&fx.a, "r1.png");
+    let resp = post_zip(&fx.app.local, "alpha", Some(&cookie), &ids_csv(&[r1, id])).await;
+    let bytes = body_bytes(resp).await;
+    assert!(!contains(&bytes, &HEIC[..64]));
+    let entries = unzip(&bytes);
+    assert_eq!(names(&entries), ["r1.png", "MISSING.txt"]);
+    let missing = String::from_utf8(entries[1].1.clone()).unwrap();
+    assert!(missing.contains("sub/IMG_0002.jpg"), "{missing}");
+}
+
 /// The copy is reached only through its numeric path, checked like an original: a `full`
 /// folder (or, on Unix, a copy) that links out of the cache is refused.
 #[tokio::test]

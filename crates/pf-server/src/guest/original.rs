@@ -37,10 +37,41 @@ pub(super) struct Opened {
 /// `photo_dir`.
 ///
 /// `ErrorKind::InvalidInput` when `rel_path` itself could leave the folder (`..`, a root or a
-/// drive prefix); any other error when the file is missing, unreadable, not a regular file or
-/// resolves outside the folder.
+/// drive prefix); any other error when the file is missing, unreadable, not a regular file,
+/// resolves outside the folder, or holds HEIC content.
+///
+/// HEIC is only ever served as its JPEG copy. A photo indexed as a plain image whose file was
+/// later replaced by a HEIC (not yet rescanned) still has `converted = false`, so the content
+/// is sniffed here, on the opened handle, which is then rewound for the caller.
 pub(super) async fn open_original(photo_dir: &str, rel_path: &str) -> io::Result<Opened> {
-    open_under(PathBuf::from(photo_dir), rel_path.to_owned(), Exact::No).await
+    let mut opened = open_under(PathBuf::from(photo_dir), rel_path.to_owned(), Exact::No).await?;
+    if is_heic(&mut opened.file).await? {
+        tracing::warn!("{rel_path:?} not served: its content is HEIC");
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "HEIC content is served only as its JPEG copy",
+        ));
+    }
+    Ok(opened)
+}
+
+/// Bytes read from the start of an original to look for a HEIC `ftyp` box. Real ones are a few
+/// dozen bytes.
+const SNIFF_LEN: usize = 4096;
+
+/// Whether `file` starts with a HEIC `ftyp` box. Leaves the handle at the start.
+async fn is_heic(file: &mut tokio::fs::File) -> io::Result<bool> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut head = vec![0u8; SNIFF_LEN];
+    let mut filled = 0;
+    while filled < head.len() {
+        match file.read(&mut head[filled..]).await? {
+            0 => break,
+            n => filled += n,
+        }
+    }
+    file.seek(io::SeekFrom::Start(0)).await?;
+    Ok(pf_imaging::sniff_heic(&head[..filled]))
 }
 
 /// Opens the JPEG copy of converted photo `photo` of `event`
