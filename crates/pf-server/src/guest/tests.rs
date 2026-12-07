@@ -1428,6 +1428,24 @@ async fn converted_photo_downloads_as_jpeg() {
         log.iter()
             .any(|l| l.kind == LogKind::Download && l.detail["photo_id"] == id)
     );
+    // The log names the delivered JPEG, not the HEIC source.
+    assert!(
+        log.iter()
+            .any(|l| l.kind == LogKind::Download && l.detail["name"] == "IMG_0001.jpg")
+    );
+    // A view names the source file.
+    let resp = get(
+        &fx.app.local,
+        &format!("/e/alpha/api/photos/{id}/preview"),
+        Some(&cookie),
+    )
+    .await;
+    body_bytes(resp).await;
+    assert!(
+        fx.log(&fx.a)
+            .iter()
+            .any(|l| l.kind == LogKind::View && l.detail["name"] == "IMG_0001.HEIC")
+    );
 }
 
 #[tokio::test]
@@ -2022,10 +2040,13 @@ async fn views_downloads_and_zips_are_logged() {
         assert_eq!(l.guest_name.as_deref(), Some("Asha"));
         by_kind.entry(l.kind).or_default().push(l.detail.clone());
     }
-    assert_eq!(by_kind[&LogKind::View], vec![json!({"photo_id": r1})]);
+    assert_eq!(
+        by_kind[&LogKind::View],
+        vec![json!({"photo_id": r1, "name": "r1.png"})]
+    );
     assert_eq!(
         by_kind[&LogKind::Download],
-        vec![json!({"photo_id": r1, "mode": "originals"})]
+        vec![json!({"photo_id": r1, "mode": "originals", "name": "r1.png"})]
     );
     assert_eq!(
         by_kind[&LogKind::Zip],

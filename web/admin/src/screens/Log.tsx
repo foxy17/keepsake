@@ -6,8 +6,20 @@ import { formatTime, plural } from '../lib/format';
 const PAGE = 100;
 
 const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const field = (e: LogEntry, key: string): unknown =>
   e.detail && typeof e.detail === 'object' && !Array.isArray(e.detail) ? e.detail[key] : undefined;
+
+/**
+ * The photo a view or download names: its filename (the delivered `.jpg` for converted
+ * downloads), else `photo #id` for entries logged before names were recorded.
+ */
+function photoLabel(e: LogEntry): string {
+  const name = str(field(e, 'name'));
+  if (name) return name;
+  const id = num(field(e, 'photo_id'));
+  return id === null ? 'a photo' : `photo #${id}`;
+}
 
 /** What happened, in plain words. */
 export function describeEntry(e: LogEntry): string {
@@ -23,14 +35,10 @@ export function describeEntry(e: LogEntry): string {
       const n = num(field(e, 'matches'));
       return n === null ? 'Searched with a selfie' : `Searched with a selfie · ${plural(n, 'match', 'matches')}`;
     }
-    case 'view': {
-      const id = num(field(e, 'photo_id'));
-      return id === null ? 'Viewed a photo' : `Viewed photo #${id}`;
-    }
-    case 'download': {
-      const id = num(field(e, 'photo_id'));
-      return (id === null ? 'Downloaded a photo' : `Downloaded photo #${id}`) + smaller;
-    }
+    case 'view':
+      return `Viewed ${photoLabel(e)}`;
+    case 'download':
+      return `Downloaded ${photoLabel(e)}` + smaller;
     case 'zip': {
       const n = num(field(e, 'count'));
       return (n === null ? 'Downloaded a zip' : `Downloaded ${plural(n, 'photo')} as a zip`) + smaller;
@@ -146,36 +154,38 @@ export function Log() {
         ) : items.length === 0 ? (
           <p class="muted">Nothing here yet.</p>
         ) : (
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Event</th>
-                <th>Guest</th>
-                <th>What happened</th>
-                <th>Device</th>
-                <th>Where</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((e) => (
-                <tr key={e.id} data-testid="log-row" data-kind={e.kind} data-guest-id={e.guest_id ?? ''}>
-                  <td class="nowrap">{formatTime(e.ts)}</td>
-                  <td>{e.event_name}</td>
-                  <td>
-                    {e.guest_name ?? '—'}
-                    {e.contact && <div class="muted small">{e.contact}</div>}
-                  </td>
-                  <td class={e.kind === 'enter_failed' ? 'warn' : undefined}>{describeEntry(e)}</td>
-                  <td>{e.device}</td>
-                  <td>
-                    {e.country ?? '—'}
-                    {e.ip && <div class="muted small mono">{e.ip}</div>}
-                  </td>
+          <div class="table-scroll" role="region" aria-label="Access log entries" tabindex={0}>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Event</th>
+                  <th>Guest</th>
+                  <th>What happened</th>
+                  <th>Device</th>
+                  <th>Where</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((e) => (
+                  <tr key={e.id} data-testid="log-row" data-kind={e.kind} data-guest-id={e.guest_id ?? ''}>
+                    <td class="nowrap">{formatTime(e.ts)}</td>
+                    <td>{e.event_name}</td>
+                    <td>
+                      {e.guest_name ?? '—'}
+                      {e.contact && <div class="muted small">{e.contact}</div>}
+                    </td>
+                    <td class={e.kind === 'enter_failed' ? 'warn' : undefined}>{describeEntry(e)}</td>
+                    <td>{e.device}</td>
+                    <td>
+                      {e.country ?? '—'}
+                      {e.ip && <div class="muted small mono">{e.ip}</div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {next !== null && items && (
           <button class="btn wide ghost" onClick={more} disabled={loadingMore}>

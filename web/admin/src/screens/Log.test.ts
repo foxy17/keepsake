@@ -1,0 +1,37 @@
+import type { LogEntry, LogKind } from '@photofinder/shared';
+import { describe, expect, it } from 'vitest';
+import { describeEntry } from './Log';
+
+const entry = (kind: LogKind, detail: LogEntry['detail']): LogEntry => ({
+  id: 1,
+  ts: 0,
+  event_id: 1,
+  event_name: 'Alpha',
+  guest_id: 1,
+  guest_name: 'Ann',
+  contact: null,
+  kind,
+  detail,
+  ip: null,
+  country: null,
+  device: 'iPhone',
+});
+
+describe('describeEntry', () => {
+  it('names the photo in new view and download rows', () => {
+    expect(describeEntry(entry('view', { photo_id: 12, name: 'IMG_4103.HEIC' }))).toBe('Viewed IMG_4103.HEIC');
+    expect(describeEntry(entry('download', { photo_id: 12, mode: 'originals', name: 'IMG_4103.jpg' }))).toBe(
+      'Downloaded IMG_4103.jpg',
+    );
+    expect(describeEntry(entry('download', { photo_id: 12, mode: 'previews', name: 'IMG_4103.jpg' }))).toBe(
+      'Downloaded IMG_4103.jpg (smaller copy)',
+    );
+  });
+
+  it('falls back to the id for older rows', () => {
+    expect(describeEntry(entry('view', { photo_id: 12 }))).toBe('Viewed photo #12');
+    expect(describeEntry(entry('download', { photo_id: 12, mode: 'originals' }))).toBe('Downloaded photo #12');
+    expect(describeEntry(entry('view', {}))).toBe('Viewed a photo');
+    expect(describeEntry(entry('download', { name: '' }))).toBe('Downloaded a photo');
+  });
+});
