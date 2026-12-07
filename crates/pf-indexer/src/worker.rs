@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 use pf_core::config::{EMBED_DIM, MAX_DECODE_PIXELS};
 use pf_core::sources::is_upload;
 use pf_core::types::{AnalyzeOpts, EventId, PhotoId};
-use pf_core::{Error, FaceAnalyzer, InferenceGate, Result};
+use pf_core::{Error, FaceAnalyzer, FaceGrader, InferenceGate, Result};
 use pf_imaging::RgbImage;
 use pf_search::SearchRegistry;
 use pf_store::{IndexErrorRow, NewFace, NewPhoto, Store};
@@ -26,6 +26,7 @@ use tokio::sync::Notify;
 
 use crate::manager::JobCell;
 use crate::scan::{mtime_ms, source_path};
+use crate::signals::{face_signals, photo_signals};
 use crate::{FileEntry, cache_paths, full_copy_path};
 
 /// A one-way stop signal that async code can wait on.
@@ -86,12 +87,18 @@ pub(crate) struct RunCtx {
     pub gate: Arc<InferenceGate>,
     pub cache_dir: PathBuf,
     pub analyzer: Arc<dyn FaceAnalyzer>,
+    /// The extra models as they were when the run started; `None` when they are off.
+    pub grader: Option<Arc<dyn FaceGrader>>,
+    /// The event's background-face ratio: only main subjects are graded.
+    pub bg_face_ratio: f32,
     pub cancel: Arc<Cancel>,
     pub queue: Mutex<VecDeque<Work>>,
     pub job: JobCell,
     pub transient: Mutex<Transient>,
     /// The photo folder itself disappeared; the run stops.
     pub folder_lost: AtomicBool,
+    /// A photo was added to or removed from the event: bursts need regrouping.
+    pub changed: AtomicBool,
 }
 
 enum Step {
@@ -133,7 +140,8 @@ pub(crate) async fn run(ctx: Arc<RunCtx>) {
     }
 }
 
-/// Gate → read → decode + derivatives → gate → analyze → insert → cache files → registry.
+/// Gate → read → decode + derivatives → gate → analyze + signals → insert → cache files →
+/// registry.
 async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Failure> {
     // Cheap early yield so a selfie burst does not compete with full-size decodes.
     if !wait_gate(&ctx.gate, &ctx.cancel).await {
@@ -145,7 +153,12 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
         .map_err(Failure::Environment)?;
     // One decode feeds the full JPEG copy (HEIC only), the derivatives and face analysis.
     // A panic while decoding counts as a bad file, as a decode error does.
-    let (img, derivs, full) = blocking(move || Ok(decode(bytes)))
+    let Decoded {
+        img,
+        derivs,
+        full,
+        taken_at,
+    } = blocking(move || Ok(decode(bytes)))
         .await
         .map_err(Failure::Content)??;
 
@@ -156,16 +169,35 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
     }
 
     let analyzer = Arc::clone(&ctx.analyzer);
+    let grader = ctx.grader.clone();
+    let bg_face_ratio = ctx.bg_face_ratio;
+    let mtime_ms = work.file.mtime_ms;
     let (width, height) = img.dimensions();
-    let faces = blocking(move || analyzer.analyze(&img, &AnalyzeOpts::INDEX))
-        .await
-        .map_err(Failure::Environment)?;
-    if let Some(bad) = faces.iter().find(|f| f.embedding.len() != EMBED_DIM) {
-        return Err(Failure::Environment(Error::Inference(format!(
-            "embedding has {} values, expected {EMBED_DIM}",
-            bad.embedding.len()
-        ))));
-    }
+    let (faces, signals, analysis) = blocking(move || {
+        let faces = analyzer.analyze(&img, &AnalyzeOpts::INDEX)?;
+        if let Some(bad) = faces.iter().find(|f| f.embedding.len() != EMBED_DIM) {
+            return Err(Error::Inference(format!(
+                "embedding has {} values, expected {EMBED_DIM}",
+                bad.embedding.len()
+            )));
+        }
+        let boxes: Vec<_> = faces.iter().map(|f| f.bbox).collect();
+        let rel_sizes = pf_analysis::rel_sizes(&boxes);
+        let (signals, graded) =
+            face_signals(&img, &faces, &rel_sizes, grader.as_deref(), bg_face_ratio);
+        // The zip below pairs them up: a short list would silently drop faces.
+        if signals.len() != faces.len() {
+            return Err(Error::Inference(format!(
+                "{} face signals for {} faces",
+                signals.len(),
+                faces.len()
+            )));
+        }
+        let analysis = photo_signals(&img, taken_at, mtime_ms, graded);
+        Ok((faces, signals, analysis))
+    })
+    .await
+    .map_err(Failure::Environment)?;
 
     let ctx2 = Arc::clone(ctx);
     let work = work.clone();
@@ -173,11 +205,12 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
         let ctx = ctx2;
         let faces: Vec<NewFace> = faces
             .into_iter()
-            .map(|f| NewFace {
+            .zip(signals)
+            .map(|(f, s)| NewFace {
                 bbox: f.bbox,
                 det_score: f.det_score,
                 embedding: f.embedding,
-                signals: None,
+                signals: Some(s),
             })
             .collect();
         // Replaces the earlier row for this path (if any) in one transaction; the event cover
@@ -192,10 +225,11 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
                 height,
                 indexed_at: unix_secs(),
                 converted: full.is_some(),
-                analysis: None,
+                analysis: Some(analysis),
             },
             &faces,
         )?;
+        ctx.changed.store(true, Ordering::SeqCst);
         let full = full.map(|bytes| (bytes, work.file.mtime_ms));
         if let Err(err) = write_cache(&ctx.cache_dir, ctx.event, photo, &derivs, full.as_ref()) {
             // Roll back. The earlier version's row was replaced, so drop it everywhere too;
@@ -230,20 +264,26 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
     Ok(Step::Indexed)
 }
 
+/// A decoded photo with what was made from it.
+struct Decoded {
+    img: RgbImage,
+    derivs: pf_imaging::Derivatives,
+    /// The full JPEG copy of a HEIC.
+    full: Option<Vec<u8>>,
+    /// EXIF capture time.
+    taken_at: Option<i64>,
+}
+
 /// Decodes a photo once, then makes its full JPEG copy (HEIC only) and its derivatives from
 /// the same pixels. The source bytes are dropped before the encodes to keep the peak down.
-fn decode(
-    bytes: Vec<u8>,
-) -> std::result::Result<(RgbImage, pf_imaging::Derivatives, Option<Vec<u8>>), Failure> {
+fn decode(bytes: Vec<u8>) -> std::result::Result<Decoded, Failure> {
     let photo = pf_imaging::decode_photo(&bytes, MAX_DECODE_PIXELS).map_err(Failure::Content)?;
     drop(bytes);
     encode(photo)
 }
 
 /// The full JPEG copy (HEIC only) and the derivatives of a decoded photo.
-fn encode(
-    photo: pf_imaging::Photo,
-) -> std::result::Result<(RgbImage, pf_imaging::Derivatives, Option<Vec<u8>>), Failure> {
+fn encode(photo: pf_imaging::Photo) -> std::result::Result<Decoded, Failure> {
     let full = match &photo.heic {
         // Encoding fails only for pixels JPEG cannot hold (a side over 65535 px), which no
         // retry fixes: the file's fault, like a failed derivative.
@@ -253,7 +293,12 @@ fn encode(
         None => None,
     };
     let derivs = pf_imaging::make_derivatives(&photo.image).map_err(Failure::Content)?;
-    Ok((photo.image, derivs, full))
+    Ok(Decoded {
+        img: photo.image,
+        derivs,
+        full,
+        taken_at: photo.taken_at,
+    })
 }
 
 /// Waits for pending selfies; `false` if the run was cancelled meanwhile. An open gate wins.
@@ -293,6 +338,7 @@ async fn handle_failure(ctx: &Arc<RunCtx>, work: &Work, failure: Failure) -> boo
             // The file now holds something unusable: its earlier version leaves the index.
             if let Some(old) = old {
                 forget_photo(&ctx2, old)?;
+                ctx2.changed.store(true, Ordering::SeqCst);
             }
             ctx2.store.record_index_error(ctx2.event, row)
         })
@@ -438,6 +484,7 @@ mod tests {
         let photo = pf_imaging::Photo {
             image: RgbImage::new(65_536, 1),
             heic: Some(pf_imaging::HeicMeta::default()),
+            taken_at: None,
         };
         match encode(photo) {
             Err(Failure::Content(_)) => {}

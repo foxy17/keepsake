@@ -13,14 +13,20 @@
 //! is missing is indexed again on the next scan. Files a build without HEIC support recorded as
 //! errors ([`pf_imaging::HEIC_UNAVAILABLE`]) are retried once HEIC can be read.
 //!
+//! Indexing also runs the analysis stage on the decoded pixels (capture time, dHash, and per
+//! face landmarks, pose, size, blur and, with the extra models, eyes, quality and smile), and
+//! after every pass that changed the event's photos it regroups bursts ([`recompute_cleanup`]).
+//!
 //! [`IndexManager::rebuild`] makes an indexed event's thumbnails and previews again from its
 //! photo folder (no face detection, same photo ids), replacing each file atomically, then
 //! raises the event's derivative revision so guests' phones fetch the new files.
 
+mod cleanup;
 mod manager;
 mod progress;
 mod rebuild;
 mod scan;
+mod signals;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -32,6 +38,7 @@ use pf_core::{AnalyzerSlot, GraderSlot, InferenceGate, Result};
 use pf_search::{EventIndex, SearchRegistry};
 use pf_store::{IndexErrorRow, PhotoFile, Store};
 
+pub use cleanup::recompute_cleanup;
 pub use manager::IndexManager;
 
 /// Everything the indexer needs from the rest of the app.
@@ -47,13 +54,6 @@ pub struct IndexerDeps {
     pub uploads_dir: PathBuf,
     /// The extra models, when they are switched on and loaded.
     pub grader: GraderSlot,
-}
-
-/// Recomputes the event's bursts, photo scores, best frames and hidden flags from the stored
-/// signals. Blocking. A no-op for now; the analysis stage fills it.
-pub fn recompute_cleanup(store: &Store, event: EventId) -> Result<()> {
-    let _ = (store, event);
-    Ok(())
 }
 
 /// One image file found on disk, relative to the event's photo folder.
