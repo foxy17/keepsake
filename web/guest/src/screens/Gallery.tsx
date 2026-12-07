@@ -7,6 +7,7 @@ import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectBar } from '../components/SelectBar';
 import { Viewer } from '../components/Viewer';
 import { Selection } from '../lib/selection';
+import type { ThumbStore } from '../lib/thumbStore';
 import './Gallery.css';
 
 export const PAGE_SIZE = 60;
@@ -27,6 +28,8 @@ interface Props {
   onPage(page: GuestPage): void;
   /** The event's exclusion revision from the heartbeat; a change means the owner changed which photos are shared. */
   photosRev: PhotosRev | null;
+  /** Loads and keeps thumbnails in batches; null when the API has no batch route. */
+  store?: ThumbStore | null;
 }
 
 interface ListState {
@@ -74,7 +77,7 @@ function postZip(action: string, ids: number[]) {
   form.remove();
 }
 
-export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRev }: Props) {
+export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRev, store = null }: Props) {
   const phone = usePhoneLayout();
   const [menu, setMenu] = useState(false);
   useEffect(() => { if (!phone) setMenu(false); }, [phone]);
@@ -212,6 +215,9 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
       if (token !== request.current || now.scope !== scope || now.adjust !== adjust) return;
       const shared = new Set(ids);
       const kept = now.list.items.filter((p) => shared.has(p.id));
+      // A withdrawn photo's thumbnail does not stay on the phone.
+      const withdrawn = now.list.items.filter((p) => !shared.has(p.id)).map((p) => p.id);
+      if (withdrawn.length > 0) store?.evict(withdrawn);
       const openId = now.viewer !== null ? now.list.items[now.viewer]?.id : undefined;
       const at = openId !== undefined ? kept.findIndex((p) => p.id === openId) : -1;
       const viewer = openId !== undefined && at >= 0 ? at : null;
@@ -243,7 +249,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
       // The revision moved on while this ran: go again.
       if (applied && latestRev.current !== appliedRev.current) setStale(true);
     }
-  }, [api, scope, adjust, fetchPage]);
+  }, [api, scope, adjust, fetchPage, store]);
 
   // Sync once the list is loaded and no restart is under way (a restart brings fresh data anyway).
   useEffect(() => {
@@ -424,6 +430,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
           <PhotoGrid
             items={list.items}
             thumbUrl={api.thumbUrl}
+            store={store}
             selecting={selecting}
             selection={selection}
             hasMore={list.next !== null}
@@ -452,6 +459,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
           total={list.total}
           hasMore={list.next !== null}
           thumbUrl={api.thumbUrl}
+          store={store}
           previewUrl={api.previewUrl}
           downloadUrl={canDownload ? api.downloadUrl : null}
           onIndex={setViewer}

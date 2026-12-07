@@ -1,6 +1,8 @@
 import type { PhotoItem } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ThumbStore } from '../lib/thumbStore';
 import { RetryImg } from './RetryImg';
+import { Thumb } from './Thumb';
 
 export const SWIPE_PX = 50;
 
@@ -10,6 +12,8 @@ interface Props {
   total: number;
   hasMore: boolean;
   thumbUrl(id: number): string;
+  /** Where the grid's thumbnails are kept; the placeholder reuses the tile's. */
+  store?: ThumbStore | null;
   previewUrl(id: number): string;
   /** Null when downloads are disabled. */
   downloadUrl: ((id: number) => string) | null;
@@ -71,7 +75,7 @@ function trapTab(root: HTMLElement | null, back: boolean): boolean {
 }
 
 export function Viewer(props: Props) {
-  const { items, index, total, hasMore, thumbUrl, previewUrl, downloadUrl, onClose, onNeedMore } = props;
+  const { items, index, total, hasMore, thumbUrl, store, previewUrl, downloadUrl, onClose, onNeedMore } = props;
   const photo = items[index];
   const hasPrev = index > 0;
   const hasNext = index < items.length - 1;
@@ -209,9 +213,12 @@ export function Viewer(props: Props) {
         }}
       >
         <div class={`viewer-slide${dragX ? ' is-dragging' : ''}`} style={{ transform: `translateX(${dragX}px)` }}>
-          {!loaded && (
-            <RetryImg key={`t${photo.id}`} class="viewer-thumb" src={thumbUrl(photo.id)} alt="" aria-hidden="true" />
-          )}
+          {!loaded &&
+            (store ? (
+              <Thumb key={`t${photo.id}`} eager class="viewer-thumb" id={photo.id} store={store} alt="" aria-hidden="true" />
+            ) : (
+              <RetryImg key={`t${photo.id}`} class="viewer-thumb" src={thumbUrl(photo.id)} alt="" aria-hidden="true" />
+            ))}
           <RetryImg
             key={photo.id}
             class={`viewer-img${loaded ? ' is-loaded' : ''}`}

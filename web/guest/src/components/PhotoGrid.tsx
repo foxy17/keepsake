@@ -2,11 +2,15 @@ import type { PhotoItem } from '@photofinder/shared';
 import { useEffect, useRef } from 'preact/hooks';
 import { thumbQueue } from '../lib/loadQueue';
 import type { Selection } from '../lib/selection';
+import type { ThumbStore } from '../lib/thumbStore';
 import { RetryImg } from './RetryImg';
+import { Thumb } from './Thumb';
 
 interface Props {
   items: PhotoItem[];
   thumbUrl(id: number): string;
+  /** Loads thumbnails in batches; without one, each tile loads `thumbUrl` itself. */
+  store?: ThumbStore | null;
   selecting: boolean;
   selection: Selection;
   hasMore: boolean;
@@ -19,7 +23,7 @@ function markLoaded(e: Event) {
   (e.currentTarget as HTMLImageElement).classList.add('is-loaded');
 }
 
-export function PhotoGrid({ items, thumbUrl, selecting, selection, hasMore, onOpen, onToggle, onLoadMore }: Props) {
+export function PhotoGrid({ items, thumbUrl, store, selecting, selection, hasMore, onOpen, onToggle, onLoadMore }: Props) {
   const sentinel = useRef<HTMLDivElement>(null);
   const loadMore = useRef(onLoadMore);
   loadMore.current = onLoadMore;
@@ -55,8 +59,12 @@ export function PhotoGrid({ items, thumbUrl, selecting, selection, hasMore, onOp
               aria-label={`Photo ${i + 1}`}
               onClick={() => (selecting ? onToggle(p.id) : onOpen(i))}
             >
-              {/* Queued, not loading="lazy": a few at a time, so a page of tiles stays under the tunnel's request cap. */}
-              <RetryImg src={thumbUrl(p.id)} queue={thumbQueue} alt="" decoding="async" onLoad={markLoaded} />
+              {store ? (
+                <Thumb id={p.id} store={store} alt="" onLoad={markLoaded} />
+              ) : (
+                // Queued, not loading="lazy": a few at a time, so a page of tiles stays under the tunnel's request cap.
+                <RetryImg src={thumbUrl(p.id)} queue={thumbQueue} alt="" decoding="async" onLoad={markLoaded} />
+              )}
               {selecting && (
                 <span class="tile-check" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="16" height="16">
