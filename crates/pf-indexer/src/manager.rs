@@ -1,4 +1,5 @@
-//! `IndexManager`: one background job per event, with start/pause/resume and status.
+//! `IndexManager`: one background job per event, with start/pause/resume and status, and at
+//! most one thumbnail rebuild per event, never alongside that event's indexing job.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -7,13 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use parking_lot::Mutex;
-use pf_core::api::{IndexState, IndexStatus};
+use pf_core::api::{IndexState, IndexStatus, RebuildState, RebuildStatus};
 use pf_core::types::EventId;
 use pf_core::{Error, FaceAnalyzer, Result};
 use pf_store::PhotoFile;
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::progress::Progress;
+use crate::rebuild::{self, Rebuild, RebuildCell};
 use crate::scan::{self, Scanned};
 use crate::worker::{self, Cancel, RunCtx, Transient, Work, blocking, remove_cache_files};
 use crate::{IndexerDeps, ensure_index_loaded, full_copy_path};
@@ -38,10 +40,15 @@ enum Outcome {
     Failed(String),
 }
 
-/// Owns the background indexing jobs, at most one per event.
+/// Owns the background indexing jobs and thumbnail rebuilds, at most one of each per event.
+///
+/// Lock order: `jobs`, then `rebuilds`, then a single job or rebuild cell. Starting either kind
+/// of job checks the other while holding `jobs`, so two starts arriving together cannot both
+/// pass.
 pub struct IndexManager {
     deps: IndexerDeps,
     jobs: Mutex<HashMap<EventId, JobCell>>,
+    rebuilds: Mutex<HashMap<EventId, RebuildCell>>,
 }
 
 impl IndexManager {
@@ -49,12 +56,14 @@ impl IndexManager {
         Arc::new(Self {
             deps,
             jobs: Mutex::new(HashMap::new()),
+            rebuilds: Mutex::new(HashMap::new()),
         })
     }
 
     /// Starts a background scan + index of `event`; a no-op if one is already running.
     /// `Err(Invalid("models_not_ready"))` if the analyzer slot is empty, `Err(NotFound)` for an
-    /// unknown event.
+    /// unknown event, `Err(Invalid("rebuild_running"))` while the event's thumbnails are being
+    /// rebuilt.
     pub fn start(self: &Arc<Self>, event: EventId) -> Result<()> {
         let analyzer = self
             .deps
@@ -66,7 +75,14 @@ impl IndexManager {
             return Err(Error::NotFound);
         }
 
-        let cell = Arc::clone(self.jobs.lock().entry(event).or_insert_with(|| {
+        let mut jobs = self.jobs.lock();
+        if self
+            .rebuild_cell(event)
+            .is_some_and(|cell| cell.lock().running)
+        {
+            return Err(Error::Invalid("rebuild_running".into()));
+        }
+        let cell = Arc::clone(jobs.entry(event).or_insert_with(|| {
             Arc::new(Mutex::new(Job {
                 progress: Progress::scanning(Instant::now()),
                 running: false,
@@ -131,26 +147,83 @@ impl IndexManager {
         }
     }
 
-    /// Stops the event's job and waits for it to finish; call before deleting an event.
+    /// Stops the event's indexing job and thumbnail rebuild and waits for them to finish;
+    /// call before deleting an event.
     pub async fn forget(&self, event: EventId) {
-        let Some(cell) = self.jobs.lock().remove(&event) else {
-            return;
-        };
-        let handle = {
+        let index = self.jobs.lock().remove(&event).and_then(|cell| {
             let mut job = cell.lock();
             job.restart = false;
             job.cancel.cancel();
             job.handle.take()
-        };
-        if let Some(handle) = handle
-            && let Err(err) = handle.await
-        {
-            tracing::warn!("index job for event {event} ended abnormally: {err}");
+        });
+        let rebuild = self
+            .rebuilds
+            .lock()
+            .remove(&event)
+            .and_then(|cell| cell.lock().stop());
+        for (what, handle) in [("index job", index), ("thumbnail rebuild", rebuild)] {
+            if let Some(handle) = handle
+                && let Err(err) = handle.await
+            {
+                tracing::warn!("{what} for event {event} ended abnormally: {err}");
+            }
+        }
+    }
+
+    /// Starts rebuilding the event's thumbnails and previews in the background; a no-op if one
+    /// is already running. `Err(Invalid("indexing_running"))` while the event's indexing job is
+    /// running (or still winding down after a pause), `Err(NotFound)` for an unknown event.
+    pub fn rebuild(self: &Arc<Self>, event: EventId) -> Result<()> {
+        if self.deps.store.get_event(event)?.is_none() {
+            return Err(Error::NotFound);
+        }
+        let jobs = self.jobs.lock();
+        if jobs.get(&event).is_some_and(|cell| cell.lock().running) {
+            return Err(Error::Invalid("indexing_running".into()));
+        }
+        let cell = Arc::clone(
+            self.rebuilds
+                .lock()
+                .entry(event)
+                .or_insert_with(|| Arc::new(Mutex::new(Rebuild::new()))),
+        );
+        let mut current = cell.lock();
+        if !current.running {
+            rebuild::start(&mut current, &cell, &self.deps, event);
+        }
+        drop(current);
+        drop(jobs);
+        Ok(())
+    }
+
+    /// Asks a running rebuild to stop after the photos it is working on.
+    pub fn cancel_rebuild(&self, event: EventId) {
+        if let Some(cell) = self.rebuild_cell(event) {
+            cell.lock().cancel();
+        }
+    }
+
+    /// The live or final counts of the event's last rebuild; `Idle` with zeros if there was
+    /// none.
+    pub fn rebuild_status(&self, event: EventId) -> RebuildStatus {
+        match self.rebuild_cell(event) {
+            Some(cell) => cell.lock().status(),
+            None => RebuildStatus {
+                state: RebuildState::Idle,
+                total: 0,
+                done: 0,
+                skipped: 0,
+                message: None,
+            },
         }
     }
 
     fn job(&self, event: EventId) -> Option<JobCell> {
         self.jobs.lock().get(&event).cloned()
+    }
+
+    fn rebuild_cell(&self, event: EventId) -> Option<RebuildCell> {
+        self.rebuilds.lock().get(&event).cloned()
     }
 
     /// The job task: runs passes until one ends without a pending restart.

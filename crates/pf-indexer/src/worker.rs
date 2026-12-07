@@ -132,7 +132,7 @@ pub(crate) async fn run(ctx: Arc<RunCtx>) {
 /// Gate → read → decode + derivatives → gate → analyze → insert → cache files → registry.
 async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Failure> {
     // Cheap early yield so a selfie burst does not compete with full-size decodes.
-    if !wait_gate(ctx).await {
+    if !wait_gate(&ctx.gate, &ctx.cancel).await {
         return Ok(Step::Abandoned);
     }
     let path = abs_path(&ctx.dir, &work.file.rel_path);
@@ -147,7 +147,7 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
 
     // Selfies pre-empt indexing. A pause or forget while waiting drops the file untouched;
     // once the gate is open the current photo is always finished.
-    if !wait_gate(ctx).await {
+    if !wait_gate(&ctx.gate, &ctx.cancel).await {
         return Ok(Step::Abandoned);
     }
 
@@ -251,11 +251,11 @@ fn encode(
 }
 
 /// Waits for pending selfies; `false` if the run was cancelled meanwhile. An open gate wins.
-async fn wait_gate(ctx: &RunCtx) -> bool {
+pub(crate) async fn wait_gate(gate: &InferenceGate, cancel: &Cancel) -> bool {
     tokio::select! {
         biased;
-        () = ctx.gate.wait_idle() => true,
-        () = ctx.cancel.cancelled() => false,
+        () = gate.wait_idle() => true,
+        () = cancel.cancelled() => false,
     }
 }
 
@@ -383,7 +383,7 @@ fn write_full_copy(path: &Path, bytes: &[u8], mtime_ms: i64) -> Result<()> {
 }
 
 /// `<id>.jpg.tmp` next to `<id>.jpg`.
-fn tmp_path(path: &Path) -> PathBuf {
+pub(crate) fn tmp_path(path: &Path) -> PathBuf {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     PathBuf::from(tmp)
