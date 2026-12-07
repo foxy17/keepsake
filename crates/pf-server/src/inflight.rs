@@ -7,8 +7,15 @@
 //! in flight, so the remaining slots stay free for pages and API calls. In that mode a guest may
 //! also stream only one zip at a time ([`InFlight::try_zip`]). A named tunnel, a reverse proxy,
 //! the LAN and the local listener are never limited.
+//!
+//! cloudflared connects to the public listener from loopback, so only requests whose TCP peer is
+//! loopback are counted or limited (see [`TunnelBudget`]). LAN guests reaching the public port
+//! directly (`--bind 0.0.0.0`) bypass all of it. The peer comes from the connection, never from
+//! a header.
 
 use std::collections::HashSet;
+use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,8 +23,10 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes, HttpBody};
-use axum::extract::{Request, State};
-use axum::http::Method;
+use axum::extract::connect_info::MockConnectInfo;
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::http::request::Parts;
+use axum::http::{Extensions, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http_body::{Frame, SizeHint};
@@ -26,6 +35,7 @@ use pf_core::types::GuestId;
 use pf_tunnel::TunnelState;
 
 use crate::config::Surface;
+use crate::counting::is_guest_path;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -192,18 +202,39 @@ pub fn is_deferrable(method: &Method, path: &str) -> bool {
     }
 }
 
-/// Guest traffic: the guest page and API (`/e/...`) and the guest assets (`/_g/...`), as in
-/// the byte counter.
-fn is_guest_path(path: &str) -> bool {
-    path.starts_with("/e/") || path.starts_with("/_g/")
+/// Whether tunnel budget mode applies to this request: it came through the built-in quick tunnel
+/// ([`budget_applies`] to its `Surface`, and its TCP peer is loopback).
+pub struct TunnelBudget(pub bool);
+
+impl FromRequestParts<AppState> for TunnelBudget {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Infallible> {
+        let surface = parts.extensions.get::<Surface>().copied();
+        let applies = surface.is_some_and(|s| budget_applies(state, s));
+        Ok(Self(applies && loopback_peer(&parts.extensions)))
+    }
 }
 
-/// Middleware for the public listener: counts guest requests until their response body is
-/// done, and in tunnel budget mode answers image requests 429 `busy` (retry in 1 to 3 s) while
-/// [`TUNNEL_INFLIGHT_SOFT`] or more are in flight, without running the handler.
+/// Whether the request's TCP peer is loopback, as cloudflared's connections to the public
+/// listener are. Read from the connection (`ConnectInfo`), never from a header. A request without
+/// connection info (only test routers that set none) counts as loopback, as in
+/// [`crate::ClientInfo`].
+fn loopback_peer(extensions: &Extensions) -> bool {
+    let peer = extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0)
+        .or_else(|| extensions.get::<MockConnectInfo<SocketAddr>>().map(|c| c.0));
+    peer.is_none_or(|addr| addr.ip().to_canonical().is_loopback())
+}
+
+/// Middleware for the public listener: counts guest requests from a loopback peer (the tunnel)
+/// until their response body is done, and in tunnel budget mode answers their image requests 429
+/// `busy` (retry in 1 to 3 s) while [`TUNNEL_INFLIGHT_SOFT`] or more are in flight, without
+/// running the handler. Requests from other peers pass straight through.
 pub async fn admit(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    if !is_guest_path(path) {
+    if !is_guest_path(path) || !loopback_peer(req.extensions()) {
         return next.run(req).await;
     }
     let inflight = &state.inflight;
@@ -429,6 +460,49 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK, "local listener");
         let resp = get_with(&app.public, &thumb, &cookie).await;
         assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS, "public");
+    }
+
+    /// `--bind 0.0.0.0`: a LAN guest reaches the public port directly, not through cloudflared.
+    #[tokio::test]
+    async fn lan_guests_are_neither_counted_nor_limited() {
+        let (app, cookie, id) = alpha().await;
+        start_tunnel(&app).await;
+        let _guards = hold(&app, TUNNEL_INFLIGHT_SOFT);
+        let lan = crate::router::build_router(app.state.clone(), Surface::Public).layer(
+            MockConnectInfo(SocketAddr::from(([192, 168, 1, 20], 50_000))),
+        );
+        let thumb = format!("/e/alpha/api/photos/{id}/thumb");
+        let resp = get_with(&lan, &thumb, &cookie).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            app.state.inflight.current(),
+            TUNNEL_INFLIGHT_SOFT,
+            "not counted while its body is unsent"
+        );
+        drop(resp);
+        // The same request through the tunnel (loopback peer) is turned away.
+        assert_busy(get_with(&app.public, &thumb, &cookie).await, "tunnel").await;
+    }
+
+    #[test]
+    fn only_loopback_peers_are_tunnel_traffic() {
+        let with_peer = |addr: SocketAddr| {
+            let mut ext = Extensions::new();
+            ext.insert(ConnectInfo(addr));
+            loopback_peer(&ext)
+        };
+        assert!(with_peer(SocketAddr::from(([127, 0, 0, 1], 1))));
+        assert!(with_peer("[::1]:1".parse().unwrap()));
+        assert!(with_peer("[::ffff:127.0.0.1]:1".parse().unwrap()));
+        assert!(!with_peer(SocketAddr::from(([192, 168, 1, 20], 1))));
+        assert!(!with_peer("[fe80::1]:1".parse().unwrap()));
+        // The real connection wins over a test mock.
+        let mut ext = Extensions::new();
+        ext.insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 5], 1))));
+        ext.insert(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+        assert!(!loopback_peer(&ext));
+        // Only test routers that set no connection info get here.
+        assert!(loopback_peer(&Extensions::new()), "no connection info");
     }
 
     #[test]

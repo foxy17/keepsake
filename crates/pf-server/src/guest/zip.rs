@@ -22,9 +22,10 @@
 //! The guest page submits this route as a plain HTML form, so refusals are shown to browsers
 //! (`Accept: text/html`) as a short HTML page instead of JSON.
 //!
-//! In tunnel budget mode ([`budget_applies`]) a guest may stream one zip at a time: a second one
-//! is refused 429 `busy` until the first ends or its client goes away. There is no limit across
-//! guests, and none outside that mode.
+//! In tunnel budget mode, for requests that came through the quick tunnel ([`TunnelBudget`]), a
+//! guest may stream one zip at a time: a second one is refused 429 `busy` until the first ends
+//! or its client goes away. There is no limit across guests, and none for LAN guests or outside
+//! that mode.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -32,12 +33,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use axum::Form;
 use axum::body::Body;
 use axum::extract::rejection::FormRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
-use axum::{Extension, Form};
 use futures_util::StreamExt;
 use pf_core::api::{DownloadMode, LogKind};
 use pf_core::types::{EventId, PhotoId};
@@ -52,9 +53,8 @@ use super::original::{Opened, open_converted, open_original};
 use super::{SlugPath, invalid, is_inside, log, log_entry, may_open, page_or_json, with_jpg_ext};
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
-use crate::config::Surface;
 use crate::error::{ApiError, ApiResult, db};
-use crate::inflight::budget_applies;
+use crate::inflight::TunnelBudget;
 use crate::state::AppState;
 
 /// Pipe and read buffer size.
@@ -91,22 +91,23 @@ enum Source {
 pub(super) async fn zip(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
-    Extension(surface): Extension<Surface>,
+    TunnelBudget(one_per_guest): TunnelBudget,
     headers: HeaderMap,
     session: Result<GuestSession, ApiError>,
     client: ClientInfo,
     form: Result<Form<ZipForm>, FormRejection>,
 ) -> Response {
     let result = match session {
-        Ok(session) => start(state, surface, session, client, form).await,
+        Ok(session) => start(state, one_per_guest, session, client, form).await,
         Err(e) => Err(e),
     };
     page_or_json(result, &headers, &slug)
 }
 
+/// `one_per_guest`: tunnel budget mode, where a guest may stream one zip at a time.
 async fn start(
     state: AppState,
-    surface: Surface,
+    one_per_guest: bool,
     session: GuestSession,
     client: ClientInfo,
     form: Result<Form<ZipForm>, FormRejection>,
@@ -116,7 +117,7 @@ async fn start(
         return Err(downloads_disabled());
     }
     // Held by the producer task, so it is released when the stream ends or the client leaves.
-    let permit = if budget_applies(&state, surface) {
+    let permit = if one_per_guest {
         let permit = state.inflight.try_zip(session.guest.id).ok_or_else(|| {
             ApiError::busy(
                 "Your download is already running. Wait for it to finish, then try again.",
@@ -916,10 +917,12 @@ mod unit {
 /// One zip per guest in tunnel budget mode.
 #[cfg(test)]
 mod limit_tests {
+    use std::net::SocketAddr;
     use std::time::{Duration, Instant};
 
     use axum::Router;
     use axum::body::Body;
+    use axum::extract::connect_info::MockConnectInfo;
     use axum::http::{Request, StatusCode, header};
     use axum::response::Response;
 
@@ -982,6 +985,11 @@ mod limit_tests {
         assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
         let ct = second.headers()[header::CONTENT_TYPE].to_str().unwrap();
         assert!(ct.starts_with("text/html"), "{ct}");
+        assert_eq!(
+            second.headers()[header::RETRY_AFTER],
+            "30",
+            "on the page too"
+        );
         let page = String::from_utf8(body_bytes(second).await.to_vec()).unwrap();
         assert!(page.contains("Your download is already running"), "{page}");
 
@@ -1027,6 +1035,22 @@ mod limit_tests {
         let cookie = app.guest_cookie("zips", "Asha").await;
         let first = post_zip(&app.public, &cookie, &ids, true).await;
         let second = post_zip(&app.public, &cookie, &ids, true).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(second.status(), StatusCode::OK);
+    }
+
+    /// A LAN guest on the public port (`--bind 0.0.0.0`) does not use the tunnel.
+    #[tokio::test]
+    async fn zip_limit_is_off_for_lan_guests() {
+        let (app, ids) = zips().await;
+        start_tunnel(&app).await;
+        let lan =
+            crate::router::build_router(app.state.clone(), crate::config::Surface::Public).layer(
+                MockConnectInfo(SocketAddr::from(([192, 168, 1, 20], 50_000))),
+            );
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        let first = post_zip(&lan, &cookie, &ids, true).await;
+        let second = post_zip(&lan, &cookie, &ids, true).await;
         assert_eq!(first.status(), StatusCode::OK);
         assert_eq!(second.status(), StatusCode::OK);
     }

@@ -17,7 +17,7 @@ use pf_services::BandwidthMeter;
 use crate::state::AppState;
 
 /// Guest traffic: the guest page and API (`/e/...`) and the guest assets (`/_g/...`).
-fn is_guest_path(path: &str) -> bool {
+pub(crate) fn is_guest_path(path: &str) -> bool {
     path.starts_with("/e/") || path.starts_with("/_g/")
 }
 

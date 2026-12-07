@@ -330,7 +330,8 @@ fn escape_html(s: &str) -> String {
     out
 }
 
-/// The refusal as a small page with a link back to the gallery; same status code.
+/// The refusal as a small page with a link back to the gallery; same status code and
+/// `Retry-After`.
 fn html_error(slug: &str, e: &ApiError) -> Response {
     let mut back = String::from("/e/");
     for b in slug.bytes() {
@@ -358,6 +359,9 @@ fn html_error(slug: &str, e: &ApiError) -> Response {
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(secs) = e.retry_after_secs() {
+        headers.insert(header::RETRY_AFTER, HeaderValue::from(secs));
+    }
     resp
 }
 

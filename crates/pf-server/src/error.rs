@@ -50,6 +50,11 @@ impl ApiError {
         &self.message
     }
 
+    /// The retry delay in seconds, if any (sent as `Retry-After`).
+    pub fn retry_after_secs(&self) -> Option<u32> {
+        self.retry_after
+    }
+
     /// 401 `unauthorized`.
     pub fn unauthorized() -> Self {
         Self::new(
