@@ -3,6 +3,7 @@ import type {
   EventAdmin,
   ExclusionResult,
   FaceAnalysis,
+  FamilySummary,
   GlobalSettings,
   GuestAdmin,
   GuestPage,
@@ -10,10 +11,14 @@ import type {
   IndexStatus,
   LogEntry,
   LogKind,
+  MergeSuggestion,
   ModelsStatus,
+  PersonFace,
+  PersonSummary,
   PhotoAnalysis,
   PhotoFolder,
   RebuildStatus,
+  ShareLink,
   TunnelStatus,
   UploadAdmin,
 } from '@photofinder/shared';
@@ -27,7 +32,9 @@ export const EXTRA_MODELS_BYTES = 5_030_888 + 7_272_678 + 16_049_834;
  * An in-memory AdminApi for tests and `npm run dev:mock`. Deterministic: models are ready, the
  * tunnel is stopped, and indexing (or a thumbnail rebuild, or the photo analysis) advances one
  * step per status call while running. Event 1 has guest uploads switched on with four waiting,
- * photos not analysed yet, and bursts of three among its first photos (see `burstOf`).
+ * photos not analysed yet, and bursts of three among its first photos (see `burstOf`). Event 1
+ * also has ten people (two of the couple, one hidden), two merge suggestions, three families
+ * (suggested, accepted, dismissed) and one person link; a regroup runs for two `people` calls.
  * Any method can be replaced through `overrides` (and spied on with `vi.spyOn`).
  */
 export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
@@ -314,6 +321,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     };
     if (burst) p.burst_id = burst.first + 1;
     if (burst && i % 10 === 2) p.hidden = true;
+    if (p.hidden && unhiddenOf(eventId).has(p.id)) p.unhidden = true;
     return p;
   };
   const photoMatches = (p: AdminPhoto, filter: string) => {
@@ -332,6 +340,14 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         return false;
     }
   };
+  /** Photo ids the owner showed to guests again although they are hidden shots, per event. */
+  const unhidden = new Map<number, Set<number>>();
+  const unhiddenOf = (eventId: number) => {
+    let set = unhidden.get(eventId);
+    if (!set) unhidden.set(eventId, (set = new Set()));
+    return set;
+  };
+
   /** A score in 0..1 for photo i, stable across calls. */
   const scoreOf = (i: number) => 0.45 + ((i * 37) % 50) / 100;
   const allPhotos = (eventId: number): AdminPhoto[] =>
@@ -353,6 +369,140 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     if (coverCleared) e.cover_photo_id = null;
     e.excluded_count = set.size;
     return { changed, excluded_count: set.size, cover_cleared: coverCleared };
+  }
+
+  // ---- people (event 1)
+
+  /** A person of the mock: the summary's fields plus where their faces are. */
+  interface MockPerson {
+    id: number;
+    name: string | null;
+    hidden: boolean;
+    is_couple: boolean;
+    pinned: boolean;
+    /** The person's faces by face id: the photo, and whether the face is a main subject there. */
+    faces: Map<number, { photo: number; main: boolean }>;
+  }
+  const PEOPLE_SEED: [string | null, boolean, boolean][] = [
+    // name, is_couple, hidden
+    ['Asha', true, false],
+    ['Rohan', true, false],
+    ['Priya', false, false],
+    ['Kabir', false, false],
+    [null, false, false],
+    [null, false, false],
+    ['Meera Aunty', false, false],
+    [null, false, false],
+    [null, false, false],
+    ['Photographer', false, true],
+  ];
+  const people = new Map<number, MockPerson[]>([[1, []], [2, []]]);
+  PEOPLE_SEED.forEach(([name, couple, hidden], k) => {
+    const id = k + 1;
+    // The couple are main subjects in four photos of ten, everyone else in one; one more slice
+    // of photos has them in the background.
+    // A face's id is its photo id times 100 plus the person it was first grouped into.
+    const share = couple ? 4 : 1;
+    const faces = new Map<number, { photo: number; main: boolean }>();
+    for (let photoId = 1; photoId <= 300; photoId++) {
+      const slot = (photoId * 31 + id * 17) % 10;
+      if (slot <= share) faces.set(photoId * 100 + id, { photo: photoId, main: slot < share });
+    }
+    people.get(1)!.push({ id, name, hidden, is_couple: couple, pinned: name !== null || couple || hidden, faces });
+  });
+  let nextPersonId = PEOPLE_SEED.length + 1;
+  const suggestions = new Map<number, MergeSuggestion[]>([
+    [
+      1,
+      [
+        { a: 5, b: 6, score: 0.41 },
+        { a: 8, b: 9, score: 0.38 },
+      ],
+    ],
+  ]);
+  const families = new Map<number, FamilySummary[]>([
+    [
+      1,
+      [
+        { id: 1, name: null, status: 'suggested', person_ids: [3, 4, 5] },
+        { id: 2, name: 'The Kapoors', status: 'accepted', person_ids: [7, 8] },
+        { id: 3, name: null, status: 'dismissed', person_ids: [6, 9] },
+      ],
+    ],
+  ]);
+  const links = new Map<number, ShareLink[]>();
+  let nextLinkId = 1;
+  const ungrouped = new Map<number, number>([[1, 37]]);
+  const regroupTicks = new Map<number, number>();
+
+  const peopleOf = (eventId: number) => {
+    eventById(eventId);
+    let list = people.get(eventId);
+    if (!list) people.set(eventId, (list = []));
+    return list;
+  };
+  const personById = (eventId: number, personId: number) => {
+    const p = peopleOf(eventId).find((x) => x.id === personId);
+    if (!p) throw new ApiError(404, 'not_found', 'not found');
+    return p;
+  };
+  const facesOf = (p: MockPerson): PersonFace[] =>
+    [...p.faces].map(([face_id, f]) => ({ face_id, photo_id: f.photo })).sort((a, b) => a.photo_id - b.photo_id || a.face_id - b.face_id);
+  /** Photo ids where the person is a main subject (`main`) or has any face. */
+  const photosOf = (p: MockPerson, main: boolean) =>
+    new Set([...p.faces.values()].filter((f) => f.main || !main).map((f) => f.photo));
+  const summary = (p: MockPerson): PersonSummary => {
+    const faces = facesOf(p);
+    return {
+      id: p.id,
+      name: p.name,
+      photo_count: photosOf(p, true).size,
+      face_count: faces.length,
+      hidden: p.hidden,
+      is_couple: p.is_couple,
+      pinned: p.pinned,
+      cover_face_id: faces.length > 0 ? faces[0].face_id : null,
+    };
+  };
+  /** People who are main subjects of the photo. */
+  const mainCount = (eventId: number, photoId: number) =>
+    peopleOf(eventId).filter((p) => [...p.faces.values()].some((f) => f.main && f.photo === photoId)).length;
+  const linkLabel = (eventId: number, l: ShareLink) => {
+    if (l.kind === 'person') return peopleOf(eventId).find((p) => p.id === l.target_id)?.name ?? 'Photos picked for you';
+    return families.get(eventId)?.find((f) => f.id === l.target_id)?.name ?? 'Family photos';
+  };
+  const linksOf = (eventId: number) => {
+    let list = links.get(eventId);
+    if (!list) links.set(eventId, (list = []));
+    for (const l of list) l.label = linkLabel(eventId, l);
+    return list;
+  };
+  const peopleList = (eventId: number) => {
+    const ticks = regroupTicks.get(eventId) ?? 0;
+    if (ticks > 0) regroupTicks.set(eventId, ticks - 1);
+    return {
+      people: peopleOf(eventId).map(summary),
+      suggestions: clone(suggestions.get(eventId) ?? []),
+      families: clone(families.get(eventId) ?? []),
+      regrouping: ticks > 0,
+      ungrouped_faces: ungrouped.get(eventId) ?? 0,
+    };
+  };
+  const newToken = () => `mock${String(nextLinkId).padStart(4, '0')}${'x'.repeat(28)}`;
+  /** A link made at load: Priya's, visited by two guests. */
+  {
+    const l: ShareLink = {
+      id: nextLinkId,
+      kind: 'person',
+      target_id: 3,
+      label: '',
+      path: `/e/asha-rohan/?k=${newToken()}`,
+      created_at: t0 - 7200,
+      revoked: false,
+      visits: 2,
+    };
+    nextLinkId++;
+    links.set(1, [l]);
   }
 
   const base: AdminApi = {
@@ -741,6 +891,157 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       if (!dest.trim() || /missing|nowhere/i.test(dest)) throw new ApiError(422, 'folder_not_found', 'folder not found');
       const copied = id === 1 ? uploads.filter((u) => u.status === 'approved').length : 0;
       return { copied, skipped: 0, dest: dest.trim() };
+    },
+    async people(id) {
+      return peopleList(id);
+    },
+    async regroupPeople(id) {
+      if (!eventById(id).features.people_enabled) {
+        throw new ApiError(409, 'people_off', 'People are turned off for this event.');
+      }
+      regroupTicks.set(id, 3);
+      return peopleList(id);
+    },
+    async patchPerson(id, personId, patch) {
+      const p = personById(id, personId);
+      if (patch.name !== undefined) p.name = patch.name?.trim() ? patch.name.trim().slice(0, 80) : null;
+      if (patch.hidden !== undefined) p.hidden = patch.hidden;
+      if (patch.is_couple !== undefined) p.is_couple = patch.is_couple;
+      p.pinned = true;
+      return summary(p);
+    },
+    async personPhotos(id, personId, { group = 'any', with: others = [], mainOnly = true, offset = 0, limit = 60 } = {}) {
+      const p = personById(id, personId);
+      const withMain = others.map((o) => photosOf(personById(id, o), true));
+      const ids = [...photosOf(p, mainOnly)]
+        .sort((a, b) => a - b)
+        .filter((photoId) => {
+          const n = mainCount(id, photoId);
+          if (group === 'alone' && n !== 1) return false;
+          if (group === 'with_others' && (n < 2 || n > 4)) return false;
+          if (group === 'group' && n < 5) return false;
+          return withMain.every((set) => set.has(photoId));
+        });
+      const all = allPhotos(id).filter((ph) => ids.includes(ph.id));
+      return { items: all.slice(offset, offset + limit), total: all.length, next_offset: offset + limit < all.length ? offset + limit : null };
+    },
+    async personFaces(id, personId, { offset = 0, limit = 60 } = {}) {
+      const faces = facesOf(personById(id, personId));
+      return { items: faces.slice(offset, offset + limit), total: faces.length, next_offset: offset + limit < faces.length ? offset + limit : null };
+    },
+    async mergePeople(id, into, from) {
+      if (from.length === 0 || from.includes(into)) throw new ApiError(422, 'invalid', 'Choose other people to merge.');
+      const target = personById(id, into);
+      const others = from.map((f) => personById(id, f));
+      for (const o of others) for (const [fid, f] of o.faces) target.faces.set(fid, f);
+      target.pinned = true;
+      const gone = new Set(from);
+      people.set(id, peopleOf(id).filter((p) => !gone.has(p.id)));
+      suggestions.set(id, (suggestions.get(id) ?? []).filter((x) => !gone.has(x.a) && !gone.has(x.b)));
+      for (const f of families.get(id) ?? []) {
+        f.person_ids = [...new Set(f.person_ids.map((pid) => (gone.has(pid) ? into : pid)))].sort((a, b) => a - b);
+      }
+      for (const l of linksOf(id)) if (l.kind === 'person' && gone.has(l.target_id)) l.target_id = into;
+      return summary(target);
+    },
+    async splitFaces(id, body) {
+      if (body.to === 'person' && body.person_id == null) throw new ApiError(422, 'invalid', 'Choose who these faces are.');
+      const list = peopleOf(id);
+      const owners = body.face_ids.map((fid) => {
+        const owner = list.find((p) => p.faces.has(fid));
+        if (!owner) throw new ApiError(422, 'invalid', 'That face is not in any person.');
+        if (body.to === 'person' && owner.id === body.person_id) throw new ApiError(422, 'invalid', 'Those faces are already that person.');
+        return owner;
+      });
+      const moved = new Map<number, { photo: number; main: boolean }>();
+      body.face_ids.forEach((fid, k) => {
+        moved.set(fid, owners[k].faces.get(fid)!);
+        owners[k].faces.delete(fid);
+        owners[k].pinned = true;
+      });
+      let target: MockPerson | null = null;
+      if (body.to === 'new') {
+        target = { id: nextPersonId++, name: null, hidden: false, is_couple: false, pinned: true, faces: new Map() };
+        list.push(target);
+      } else if (body.to === 'person') {
+        target = personById(id, body.person_id!);
+        target.pinned = true;
+      } else {
+        ungrouped.set(id, (ungrouped.get(id) ?? 0) + moved.size);
+      }
+      if (target) for (const [fid, f] of moved) target.faces.set(fid, f);
+      return { person_id: target?.id ?? null };
+    },
+    async markDistinct(id, a, b) {
+      personById(id, a);
+      personById(id, b);
+      const [lo, hi] = a < b ? [a, b] : [b, a];
+      suggestions.set(id, (suggestions.get(id) ?? []).filter((x) => x.a !== lo || x.b !== hi));
+    },
+    async patchFamily(id, familyId, patch) {
+      eventById(id);
+      const f = (families.get(id) ?? []).find((x) => x.id === familyId);
+      if (!f) throw new ApiError(404, 'not_found', 'not found');
+      if (patch.status !== undefined) f.status = patch.status;
+      if (patch.name !== undefined) f.name = patch.name?.trim() ? patch.name.trim().slice(0, 80) : null;
+      if (f.status === 'accepted') for (const pid of f.person_ids) personById(id, pid).pinned = true;
+      return clone(f);
+    },
+    faceCropUrl(id, faceId) {
+      // Faces first grouped into one person share a colour; the photo id shifts it a little.
+      const hue = ((faceId % 100) * 67 + id * 30 + (Math.floor(faceId / 100) % 7) * 4) % 360;
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">` +
+        `<rect width="160" height="160" fill="hsl(${hue} 40% 82%)"/>` +
+        `<ellipse cx="80" cy="74" rx="40" ry="50" fill="hsl(${hue} 35% 58%)"/>` +
+        `<rect x="34" y="126" width="92" height="40" rx="20" fill="hsl(${hue} 35% 48%)"/></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    },
+    async links(id) {
+      eventById(id);
+      return clone(linksOf(id));
+    },
+    async createLink(id, body) {
+      const e = eventById(id);
+      if (!e.features.person_links) throw new ApiError(409, 'links_off', 'Person links are turned off for this event.');
+      if (body.kind === 'person') personById(id, body.target_id).pinned = true;
+      else {
+        const f = (families.get(id) ?? []).find((x) => x.id === body.target_id);
+        if (!f) throw new ApiError(404, 'not_found', 'not found');
+        if (f.status !== 'accepted') throw new ApiError(409, 'family_not_accepted', 'Accept this family before sharing it.');
+      }
+      const l: ShareLink = {
+        id: nextLinkId,
+        kind: body.kind,
+        target_id: body.target_id,
+        label: '',
+        path: `/e/${e.slug}/?k=${newToken()}`,
+        created_at: now(),
+        revoked: false,
+        visits: 0,
+      };
+      nextLinkId++;
+      linksOf(id).push(l);
+      l.label = linkLabel(id, l);
+      return clone(l);
+    },
+    async revokeLink(id, linkId) {
+      const l = linksOf(id).find((x) => x.id === linkId);
+      if (!l) throw new ApiError(404, 'not_found', 'not found');
+      l.revoked = true;
+      return clone(l);
+    },
+    async setUnhidden(id, photoIds, value) {
+      const set = unhiddenOf(id);
+      const photos = allPhotos(id);
+      let changed = 0;
+      for (const pid of photoIds) {
+        if (!photos.some((p) => p.id === pid && p.hidden) || set.has(pid) === value) continue;
+        if (value) set.add(pid);
+        else set.delete(pid);
+        changed++;
+      }
+      return { changed };
     },
   };
   return { ...base, ...overrides };

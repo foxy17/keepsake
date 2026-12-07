@@ -2017,6 +2017,7 @@ dependencies = [
  "pf-analysis",
  "pf-core",
  "pf-imaging",
+ "pf-people",
  "pf-search",
  "pf-store",
  "tempfile",
@@ -2042,6 +2043,7 @@ dependencies = [
 name = "pf-people"
 version = "0.1.0"
 dependencies = [
+ "pf-analysis",
  "pf-core",
 ]
 

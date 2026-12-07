@@ -2,6 +2,7 @@ import type {
   ApiErrorBody,
   EnterRequest,
   EventPublic,
+  FamilyInfo,
   GuestPage,
   GuestSessionInfo,
   GuestUploads,
@@ -29,13 +30,30 @@ export interface UploadOptions {
   onProgress?: (sent: number, total: number) => void;
 }
 
+/** One page of a photo list (`GET /photos`). `showHidden` lists hidden shots too, marked `hidden`. */
+export interface PhotosRequest {
+  scope: Scope;
+  offset: number;
+  limit: number;
+  adjust: number;
+  showHidden?: boolean;
+}
+
 export interface GuestApi {
-  event(): Promise<EventPublic>;
+  /** `linkToken`: the `k` of a person or family link; the answer then says whether it is live (`link_ok`). */
+  event(linkToken?: string): Promise<EventPublic>;
   enter(req: EnterRequest): Promise<GuestSessionInfo>;
-  uploadSelfie(jpeg: Blob): Promise<SelfieTicket>;
+  /** `member`: the photo is of a family member, not the guest. */
+  uploadSelfie(jpeg: Blob, opts?: { member?: boolean }): Promise<SelfieTicket>;
   selfieStatus(ticket: string): Promise<SelfieStatus>;
-  photos(q: { scope: Scope; offset: number; limit: number; adjust: number }): Promise<PhotoPage>;
-  photoIds(scope: Scope, adjust: number): Promise<PhotoIds>;
+  photos(q: PhotosRequest): Promise<PhotoPage>;
+  photoIds(scope: Scope, adjust: number, showHidden?: boolean): Promise<PhotoIds>;
+  /** How many family members the guest added, and how many they may. */
+  family(): Promise<FamilyInfo>;
+  /** Forgets every family member the guest added. */
+  clearFamily(): Promise<FamilyInfo>;
+  /** Takes a photo out of the guest's own matches (`notMe: false` puts it back). */
+  notMe(photoId: number, notMe: boolean): Promise<void>;
   /** Resolves to the event's exclusion revision (`X-Exclusion-Rev`), or null when the server sent none. */
   heartbeat(page: GuestPage): Promise<number | null>;
   thumbUrl(id: number): string;
@@ -206,22 +224,36 @@ export function httpGuestApi(slug: string): GuestApi {
   let rev = 0;
   const imageQuery = () => (rev > 0 ? `?v=${rev}` : '');
   return {
-    event: async () => {
-      const ev = await get<EventPublic>(`${base}/event`);
+    event: async (linkToken) => {
+      const ev = await get<EventPublic>(`${base}/event${linkToken ? `?${new URLSearchParams({ k: linkToken })}` : ''}`);
       rev = ev.derivative_rev ?? 0;
       return ev;
     },
     enter: (req) => withRetry(() => json(`${base}/enter`, post(req)), isOverloaded),
-    uploadSelfie: (jpeg) => {
+    uploadSelfie: (jpeg, opts) => {
       const form = new FormData();
       form.append('selfie', jpeg, 'selfie.jpg');
-      return withRetry(() => json(`${base}/selfie`, { method: 'POST', body: form }), isOverloaded);
+      const url = `${base}/selfie${opts?.member ? '?member=1' : ''}`;
+      return withRetry(() => json(url, { method: 'POST', body: form }), isOverloaded);
     },
     // The selfie screen polls every second and backs off on its own.
     selfieStatus: (ticket) => json(`${base}/selfie/${encodeURIComponent(ticket)}`),
-    photos: ({ scope, offset, limit, adjust }) =>
-      get(`${base}/photos?${new URLSearchParams({ scope, offset: `${offset}`, limit: `${limit}`, adjust: `${adjust}` })}`),
-    photoIds: (scope, adjust) => get(`${base}/photo-ids?${new URLSearchParams({ scope, adjust: `${adjust}` })}`),
+    photos: ({ scope, offset, limit, adjust, showHidden }) => {
+      const q = new URLSearchParams({ scope, offset: `${offset}`, limit: `${limit}`, adjust: `${adjust}` });
+      if (showHidden !== undefined) q.set('show_hidden', `${showHidden}`);
+      return get(`${base}/photos?${q}`);
+    },
+    photoIds: (scope, adjust, showHidden) => {
+      const q = new URLSearchParams({ scope, adjust: `${adjust}` });
+      if (showHidden !== undefined) q.set('show_hidden', `${showHidden}`);
+      return get(`${base}/photo-ids?${q}`);
+    },
+    family: () => get(`${base}/family`),
+    // Both writes say the same thing twice over, so a retry after a dropped connection is safe.
+    clearFamily: () => withRetry(() => json(`${base}/family/clear`, { method: 'POST' })),
+    notMe: async (photoId, notMe) => {
+      await withRetry(() => call(`${base}/not-me`, post({ photo_id: photoId, not_me: notMe })));
+    },
     heartbeat: async (page) => {
       const res = await call(`${base}/heartbeat`, post({ page }));
       const header = res.headers.get('X-Exclusion-Rev');
@@ -249,6 +281,8 @@ export const DOWNLOADS_OFF = 'Downloads have been turned off for this event.';
 export const RETAKE = 'Something interrupted the search. Please take your selfie again.';
 
 export const BUSY = 'Lots of guests are here right now. Please try again in a moment.';
+/** A person or family link that was revoked, is unknown, or whose sharing was turned off. */
+export const LINK_GONE = 'This link is no longer active. Ask the hosts for a new one.';
 
 /**
  * The wrong-password limit is shared by everyone on the same Wi-Fi or mobile network, so the
@@ -293,6 +327,14 @@ export function errorMessage(e: unknown): string {
       return "This photo isn't available to download right now.";
     case 'no_selfie':
       return RETAKE;
+    case 'link_gone':
+      return LINK_GONE;
+    case 'family_off':
+      return 'Adding family members is turned off for this album.';
+    case 'no_family':
+      return 'Add a family member to see these photos.';
+    case 'family_full':
+      return 'You have added as many family members as this album allows.';
     case 'name_required':
       return 'Please enter your name.';
     case 'contact_required':

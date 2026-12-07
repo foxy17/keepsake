@@ -119,3 +119,39 @@ pub const UPLOAD_MAX_MB_LIMIT: u32 = 90;
 pub const UPLOAD_BODY_HARD_MAX: usize = 96_000_000;
 /// Uploads being received at once, server-wide. Each holds one tunnel slot for its whole transfer.
 pub const UPLOADS_IN_FLIGHT_MAX: usize = 4;
+
+// ---------------------------------------------------------------- people (phase 2)
+
+/// Two faces closer than this cosine may be one person: [Strict, Normal, Loose].
+pub const PEOPLE_COS: [f32; 3] = [0.50, 0.45, 0.40];
+pub const PEOPLE_KNN: usize = 30;
+/// A good face starts a person when this many good faces, itself included, are within the threshold.
+pub const PEOPLE_MIN_CORE: usize = 3;
+/// A face may start a person ("seed") only at or above these.
+pub const SEED_MIN_DET: f32 = 0.70;
+/// Box short side, in pixels.
+pub const SEED_MIN_FACE_PX: f32 = 80.0;
+pub const SEED_MAX_YAW: f32 = 0.25;
+pub const SEED_MIN_BLUR: f32 = 40.0;
+/// Only when quality was measured.
+pub const SEED_MIN_QUALITY: f32 = 0.35;
+/// A face may join a person ("attach") only at or above these; below, it stays ungrouped.
+pub const ATTACH_MIN_DET: f32 = 0.50;
+/// Distance between the eyes, in pixels.
+pub const ATTACH_MIN_EYE_PX: f32 = 10.0;
+/// Two people whose centres are within the threshold minus this are suggested as one.
+pub const MERGE_SUGGEST_BELOW: f32 = 0.08;
+/// A correction finds its face again in a re-indexed photo at or above this cosine.
+pub const PIN_REATTACH_MIN: f32 = 0.60;
+/// Faces remembered per correction.
+pub const PIN_FACES_PER_ACTION: usize = 20;
+/// Photos with more people than this say nothing about families.
+pub const FAMILY_MAX_PEOPLE_IN_PHOTO: usize = 12;
+/// Two people are family candidates once their shared-photo weight reaches this.
+pub const FAMILY_MIN_WEIGHT: f32 = 1.5;
+/// Family members a guest may add.
+pub const FAMILY_MEMBERS_MAX: usize = 6;
+/// "Group" on a person's page: this many main subjects or more. "With others": 2 up to this minus 1.
+pub const GROUP_MIN_FACES: u32 = 5;
+/// Random bytes of a person or family link's token.
+pub const LINK_TOKEN_BYTES: usize = 24;

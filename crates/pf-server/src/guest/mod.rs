@@ -32,10 +32,14 @@ use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
 
+mod collapse;
 mod enter;
 mod event;
+mod family;
 mod heartbeat;
 mod images;
+mod link;
+mod not_me;
 mod original;
 mod photos;
 mod selfie;
@@ -71,6 +75,9 @@ pub fn router() -> Router<AppState> {
         .route("/photos/{id}/download", get(images::download))
         .route("/zip", post(zip::zip))
         .route("/heartbeat", post(heartbeat::heartbeat))
+        .route("/family", get(family::info))
+        .route("/family/clear", post(family::clear))
+        .route("/not-me", post(not_me::set))
         .route(
             "/uploads",
             get(uploads::info)

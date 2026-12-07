@@ -8,6 +8,7 @@ const drawings = {
   photos: <><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.3"/><path d="m4 17 5-4 3 2 4-5 5 6"/></>,
   sharing: <><path d="M12 15V3m-4 4 4-4 4 4M7 10H5v10h14V10h-2"/></>,
   guests: <><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m0-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5"/></>,
+  people: <><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8m8 0h2.5A1.5 1.5 0 0 1 20 5.5V8m0 8v2.5a1.5 1.5 0 0 1-1.5 1.5H16m-8 0H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="10" r="2.6"/><path d="M7.8 16.5a4.6 4.6 0 0 1 8.4 0"/></>,
   mine: <><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="12" cy="9" r="2.8"/><path d="M6.5 18a5.6 5.6 0 0 1 11 0"/></>,
   select: <><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="m7.5 12 3 3 6-6"/></>,
   more: <g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>,

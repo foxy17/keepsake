@@ -22,6 +22,9 @@ pub struct EventRow {
     /// Goes up by one each time the event's thumbnails and previews are rebuilt.
     pub derivative_rev: u32,
     pub features: EventFeatures,
+    /// Goes up with every correction of the event's people; a regroup that started on an older
+    /// value throws its result away.
+    pub people_rev: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,6 +165,8 @@ pub struct NewGuest {
     pub country: Option<String>,
     pub user_agent: Option<String>,
     pub now: i64,
+    /// The person or family link the guest came in through.
+    pub link_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +182,8 @@ pub struct GuestRow {
     pub created_at: i64,
     pub last_seen: i64,
     pub revoked_at: Option<i64>,
+    /// The person or family link the guest came in through.
+    pub link_id: Option<i64>,
 }
 
 /// A guest with access-log counts; `downloads` counts both `download` and `zip` rows.

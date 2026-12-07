@@ -16,7 +16,7 @@ const EVENT_COLS: &str = "id, slug, name, photo_dir, password_hash, password_ver
      status, match_threshold, allow_all_photos, download_mode, require_contact, created_at, theme, \
      derivative_rev, expires_at, downloads_until, people_enabled, people_strictness, \
      bg_face_ratio, guest_family, person_links, cleanup, cleanup_strictness, uploads_enabled, \
-     upload_max_count, upload_max_mb, uploads_until";
+     upload_max_count, upload_max_mb, uploads_until, people_rev";
 
 /// The settings columns of [`EVENT_COLS`], from index 15 on.
 fn features_from_row(r: &Row<'_>) -> rusqlite::Result<EventFeatures> {
@@ -114,6 +114,7 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
         },
         derivative_rev: r.get(14)?,
         features: features_from_row(r)?,
+        people_rev: r.get(28)?,
     })
 }
 
@@ -184,7 +185,9 @@ impl Store {
     }
 
     /// Applies the `Some` fields of `u`. A new password hash bumps `password_version`, which
-    /// invalidates guest sessions created under the old password. Unknown id is `NotFound`.
+    /// invalidates guest sessions created under the old password. A change of `cleanup` or
+    /// `cleanup_strictness` adds one to `exclusion_rev`, so open guest pages reload their lists
+    /// on their next heartbeat. Unknown id is `NotFound`.
     pub fn update_event(&self, id: EventId, u: EventUpdate) -> Result<EventRow> {
         let mut conn = self.conn();
         let tx = conn.transaction().db()?;
@@ -234,8 +237,16 @@ impl Store {
         if let Some(theme) = u.theme {
             ev.theme = theme;
         }
+        let cleanup_before = (ev.features.cleanup, ev.features.cleanup_strictness);
         if let Some(p) = u.features {
             apply_features(&mut ev.features, p);
+        }
+        if (ev.features.cleanup, ev.features.cleanup_strictness) != cleanup_before {
+            tx.execute(
+                "UPDATE events SET exclusion_rev = exclusion_rev + 1 WHERE id = ?1",
+                [id],
+            )
+            .db()?;
         }
         tx.execute(
             "UPDATE events SET name = ?2, photo_dir = ?3, password_hash = ?4, password_version = ?5,
@@ -344,8 +355,22 @@ impl Store {
             .ok_or(Error::NotFound)
     }
 
-    /// Goes up by one whenever the event's set of excluded photos changes; `0` for an unknown
-    /// event. Guests' open pages poll it to drop photos the owner stopped sharing.
+    /// Adds one to the event's `exclusion_rev`, so open guest pages reload their lists on their
+    /// next heartbeat (for a change that alters guest lists without changing exclusions, such as
+    /// recomputed hidden shots). An unknown event is a no-op.
+    pub fn bump_exclusion_rev(&self, id: EventId) -> Result<()> {
+        self.conn()
+            .execute(
+                "UPDATE events SET exclusion_rev = exclusion_rev + 1 WHERE id = ?1",
+                [id],
+            )
+            .db()?;
+        Ok(())
+    }
+
+    /// Goes up by one whenever the event's set of excluded photos changes, or anything else
+    /// that changes what guest lists show (cleanup settings, recomputed hidden shots); `0` for an
+    /// unknown event. Guests' open pages poll it to drop photos the owner stopped sharing.
     pub fn exclusion_rev(&self, id: EventId) -> Result<i64> {
         let rev: Option<i64> = self
             .conn()

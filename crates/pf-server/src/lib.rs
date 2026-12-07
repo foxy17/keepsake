@@ -11,6 +11,7 @@ pub mod config;
 pub mod counting;
 pub mod error;
 pub mod expiry;
+pub mod faces;
 pub mod guest;
 pub mod guest_mem;
 pub mod inflight;

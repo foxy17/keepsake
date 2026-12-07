@@ -318,6 +318,7 @@ fn add_guest(store: &Store, event_id: i64, name: &str, contact: Option<&str>) ->
             country: Some("IN".into()),
             user_agent: Some(IPHONE_UA.into()),
             now: now(),
+            link_id: None,
         })
         .unwrap()
         .id
@@ -712,6 +713,53 @@ async fn every_route_requires_admin_session() {
             format!("/events/{id}/uploads/export"),
             Some(json!({"dest": ev.photo_dir})),
         ),
+        ("GET", format!("/events/{id}/people"), None),
+        ("POST", format!("/events/{id}/people/regroup"), None),
+        (
+            "PATCH",
+            format!("/events/{id}/people/1"),
+            Some(json!({"name": "Hacked"})),
+        ),
+        ("GET", format!("/events/{id}/people/1/photos"), None),
+        (
+            "GET",
+            format!("/events/{id}/people/1/photos?group=alone&with=2,3&main_only=true"),
+            None,
+        ),
+        ("GET", format!("/events/{id}/people/1/faces"), None),
+        (
+            "POST",
+            format!("/events/{id}/people/merge"),
+            Some(json!({"into": 1, "from": [2]})),
+        ),
+        (
+            "POST",
+            format!("/events/{id}/people/split"),
+            Some(json!({"face_ids": [1], "to": "new"})),
+        ),
+        (
+            "POST",
+            format!("/events/{id}/people/distinct"),
+            Some(json!({"a": 1, "b": 2})),
+        ),
+        (
+            "PATCH",
+            format!("/events/{id}/families/1"),
+            Some(json!({"status": "accepted"})),
+        ),
+        ("GET", format!("/events/{id}/faces/1/crop"), None),
+        ("GET", format!("/events/{id}/links"), None),
+        (
+            "POST",
+            format!("/events/{id}/links"),
+            Some(json!({"kind": "person", "target_id": 1})),
+        ),
+        ("POST", format!("/events/{id}/links/1/revoke"), None),
+        (
+            "POST",
+            format!("/events/{id}/photos/unhide"),
+            Some(json!({"photo_ids": [pid], "unhidden": true})),
+        ),
     ];
 
     // A guest token signed under the admin cookie name, an expired session, a tampered cookie.
@@ -729,6 +777,7 @@ async fn every_route_requires_admin_session() {
                 country: None,
                 user_agent: None,
                 now: now(),
+                link_id: None,
             })
             .unwrap();
         app.sign_cookie(Cookie::build((ADMIN_COOKIE, token)).path("/admin").build())

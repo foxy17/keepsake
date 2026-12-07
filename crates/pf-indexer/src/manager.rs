@@ -377,6 +377,18 @@ impl IndexManager {
         }
     }
 
+    /// Regroups the event's people in the background. While one runs, another call asks for one
+    /// more run after it. A no-op for now; the regroup job fills it.
+    pub fn regroup(self: &Arc<Self>, event: EventId) {
+        let _ = event;
+    }
+
+    /// Whether a regroup of the event's people is running or waiting to run.
+    pub fn regrouping(&self, event: EventId) -> bool {
+        let _ = event;
+        false
+    }
+
     /// The extra models as they are now (a snapshot for one run).
     fn grader(&self) -> Option<Arc<dyn FaceGrader>> {
         match self.deps.grader.read() {
@@ -387,7 +399,7 @@ impl IndexManager {
 
     /// Regroups the event's bursts on the blocking pool. A failure is logged and changes
     /// nothing else: the next run tries again.
-    async fn regroup(&self, event: EventId) {
+    async fn regroup_bursts(&self, event: EventId) {
         let store = self.deps.store.clone();
         if let Err(err) = blocking(move || recompute_cleanup(&store, event)).await {
             tracing::warn!("could not regroup the bursts of event {event}: {err}");
@@ -583,7 +595,7 @@ impl IndexManager {
             }
         }
         if changed {
-            self.regroup(event).await;
+            self.regroup_bursts(event).await;
         }
         if let Some(outcome) = stopped {
             return outcome;

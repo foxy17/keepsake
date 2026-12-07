@@ -274,8 +274,15 @@ pub(crate) async fn patch(
         })?;
     if regroup {
         // Bursts and hidden flags follow the new settings before the reply; a failure leaves
-        // the old ones in place and does not undo the save.
-        if let Err(e) = db(&state, move |s| pf_indexer::recompute_cleanup(s, id)).await {
+        // the old ones in place and does not undo the save. Once they are in place, open guest
+        // pages reload their lists on their next heartbeat (the store already bumped the
+        // revision for a strictness change, but a page may have reloaded before the recompute).
+        let recomputed = db(&state, move |s| {
+            pf_indexer::recompute_cleanup(s, id)?;
+            s.bump_exclusion_rev(id)
+        })
+        .await;
+        if let Err(e) = recomputed {
             tracing::warn!("event {id}: could not recompute cleanup: {e}");
         }
     }
@@ -368,6 +375,7 @@ pub(crate) async fn photos(
                 excluded: p.excluded,
                 burst_id: p.burst_id,
                 hidden: p.auto_hidden.then_some(true),
+                unhidden: None,
             })
             .collect(),
         total,
@@ -615,6 +623,27 @@ mod tests {
         // An empty patch keeps everything.
         assert_accepted(&app, &cookie, id, json!({})).await;
         assert_eq!(stored(&app, id), after);
+    }
+
+    /// Guests' open pages reload their lists when `exclusion_rev` moves (`X-Exclusion-Rev`).
+    #[tokio::test]
+    async fn changing_the_background_ratio_bumps_the_list_revision() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let id = app.seed_event("Alpha", "pw", &[]).await.id;
+        let rev = || app.state.store.exclusion_rev(id).unwrap();
+        let start = rev();
+        assert_accepted(&app, &cookie, id, json!({"bg_face_ratio": 0.5})).await;
+        assert_eq!(rev(), start + 1, "the ratio changed");
+        assert_accepted(&app, &cookie, id, json!({"bg_face_ratio": 0.5})).await;
+        assert_eq!(rev(), start + 1, "the same ratio again");
+        let others = json!({"uploads_enabled": true, "people_strictness": "loose"});
+        assert_accepted(&app, &cookie, id, others).await;
+        assert_eq!(rev(), start + 1, "other features");
+        // Once with the saved setting (the store) and once more when the recomputed hidden
+        // flags are in place, so a page that reloaded in between reloads again.
+        assert_accepted(&app, &cookie, id, json!({"cleanup_strictness": "loose"})).await;
+        assert_eq!(rev(), start + 3, "the cleanup strictness changed");
     }
 
     async fn delete_event(app: &TestApp, cookie: &str, id: i64) -> StatusCode {

@@ -31,6 +31,7 @@ fn guest(s: &Store, event_id: EventId, name: &str, token: u8) -> GuestId {
         country: None,
         user_agent: None,
         now: 1,
+        link_id: None,
     })
     .expect("guest")
     .id
