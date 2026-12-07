@@ -245,6 +245,60 @@ describe('createUploadQueue', () => {
   });
 });
 
+describe('setLimits', () => {
+  it('a fresh allowance lifts a limit stop once the queue is idle', async () => {
+    const f = fakeApi();
+    const q = createUploadQueue(f.api, { ...LIMITS, remaining: 5, limit: 5 });
+    q.add([jpeg('a.jpg'), jpeg('b.jpg')]);
+    await flush();
+    // Not while a file is on its way.
+    expect(q.setLimits({ ...LIMITS, remaining: 3, limit: 5 })).toBe(false);
+    f.calls[0].reject(new ApiError(409, 'upload_limit', 'You have added the most photos this album allows (5).'));
+    await flush();
+    q.add([jpeg('c.jpg')]);
+    await flush();
+    expect(q.items[2]).toMatchObject({ state: 'failed', error: 'This album allows 5 photos per guest.' });
+    const seen = vi.fn();
+    q.subscribe(seen);
+
+    // The host rejected two of this guest's photos meanwhile.
+    expect(q.setLimits({ ...LIMITS, remaining: 2, limit: 5 })).toBe(true);
+    expect(q.stopped).toBeNull();
+    expect(seen).toHaveBeenCalled();
+    q.add([jpeg('d.jpg'), jpeg('e.jpg'), jpeg('f.jpg')]);
+    await flush();
+    expect(q.items.slice(3).map((i) => [i.name, i.state])).toEqual([
+      ['d.jpg', 'sending'],
+      ['e.jpg', 'waiting'],
+      ['f.jpg', 'failed'],
+    ]);
+    expect(f.calls.map((c) => c.name)).toEqual(['a.jpg', 'd.jpg']);
+  });
+
+  it('keeps a session or closed stop', async () => {
+    for (const [status, code] of [
+      [403, 'uploads_closed'],
+      [403, 'uploads_off'],
+      [401, 'unauthorized'],
+      [410, 'event_expired'],
+    ] as const) {
+      const f = fakeApi();
+      const q = createUploadQueue(f.api, LIMITS);
+      q.add([jpeg('a.jpg')]);
+      await flush();
+      const err = new ApiError(status, code, 'stopped');
+      f.calls[0].reject(err);
+      await flush();
+      q.setLimits({ ...LIMITS, remaining: 4 });
+      expect(q.stopped).toBe(err);
+      // The allowance itself is fresh: the next file is tried again.
+      q.add([jpeg('b.jpg')]);
+      await flush();
+      expect(f.calls.map((c) => c.name)).toEqual(['a.jpg', 'b.jpg']);
+    }
+  });
+});
+
 describe('uploadErrorMessage', () => {
   it('prefers the server message and falls back to plain text', () => {
     expect(uploadErrorMessage(new ApiError(413, 'too_large', 'That photo is larger than 40 MB.'))).toBe(

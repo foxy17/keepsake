@@ -29,6 +29,19 @@ export interface UploadQueue {
   subscribe(listener: () => void): () => void;
   /** Stops after the file being sent; files still waiting, or still being looked at, are dropped. */
   cancel(): void;
+  /**
+   * The server's allowance read again (`GET /uploads`). Taken only while nothing is being sent,
+   * waiting or looked at, so no file already counted is counted twice; then a stop for
+   * `upload_limit` is lifted (the host may have rejected some photos). A stop because the album
+   * closed or the session ended stays. Returns whether it was taken.
+   */
+  setLimits(limits: UploadLimits): boolean;
+}
+
+export interface UploadLimits {
+  maxBytes: number;
+  remaining: number;
+  limit: number;
 }
 
 /** Tries of one file after the server said it was busy. */
@@ -96,9 +109,10 @@ const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(reso
 
 export function createUploadQueue(
   api: Pick<GuestApi, 'uploadPhoto'>,
-  limits: { maxBytes: number; remaining: number; limit: number },
+  initial: UploadLimits,
   sleep: (ms: number) => Promise<void> = realSleep,
 ): UploadQueue {
+  let limits = { ...initial };
   let items: UploadItem[] = [];
   const files = new Map<number, File>();
   const listeners = new Set<() => void>();
@@ -110,6 +124,7 @@ export function createUploadQueue(
   // Files are looked at before they join the list; `epoch` moves on a cancel so those are dropped.
   let checking: Promise<void> = Promise.resolve();
   let epoch = 0;
+  let looking = 0;
 
   const notify = () => {
     for (const l of [...listeners]) l();
@@ -118,7 +133,7 @@ export function createUploadQueue(
     items = items.map((i) => (i.id === id ? { ...i, ...patch } : i));
     notify();
   };
-  const mb = Math.round(limits.maxBytes / (1024 * 1024));
+  const mb = () => Math.round(limits.maxBytes / (1024 * 1024));
 
   async function send(item: UploadItem, file: File): Promise<void> {
     update(item.id, { state: 'sending', sent: 0, total: file.size });
@@ -181,9 +196,10 @@ export function createUploadQueue(
     add(list) {
       const asked = epoch;
       const looks = list.map((file) => isJpegOrPng(file));
+      looking += 1;
       // Chained, so files join in the order they were added even if one batch reads faster.
       checking = checking.then(async () => {
-        const kinds = await Promise.all(looks);
+        const kinds = await Promise.all(looks).finally(() => (looking -= 1));
         if (asked !== epoch) return;
         const added: UploadItem[] = [];
         list.forEach((file, n) => {
@@ -193,7 +209,7 @@ export function createUploadQueue(
             item.error = WRONG_TYPE;
           } else if (file.size > limits.maxBytes) {
             item.state = 'failed';
-            item.error = `That photo is larger than ${mb} MB.`;
+            item.error = `That photo is larger than ${mb()} MB.`;
           } else if (free <= 0) {
             item.state = 'failed';
             item.error = `This album allows ${limits.limit} photos per guest.`;
@@ -209,6 +225,14 @@ export function createUploadQueue(
         notify();
         void run();
       });
+    },
+    setLimits(next) {
+      if (running || looking > 0 || items.some((i) => i.state === 'waiting' || i.state === 'sending')) return false;
+      limits = { ...next };
+      free = Math.max(0, next.remaining);
+      if (stopped instanceof ApiError && stopped.code === 'upload_limit') stopped = null;
+      notify();
+      return true;
     },
     subscribe(listener) {
       listeners.add(listener);

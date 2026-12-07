@@ -76,10 +76,15 @@ export function UploadSheet({ api, onClose, onSessionError, holder }: UploadShee
     api.uploads().then(
       (i) => {
         if (!live) return;
+        const limits = { maxBytes: i.max_bytes, remaining: Math.max(0, i.limit - i.used), limit: i.limit };
         if (!slot.current) {
-          slot.current = createUploadQueue(api, { maxBytes: i.max_bytes, remaining: Math.max(0, i.limit - i.used), limit: i.limit });
+          slot.current = createUploadQueue(api, limits);
           // Subscribed before the picker is on screen, so no change is missed.
           watch(slot.current);
+        } else {
+          // A kept queue with nothing on its way takes the server's count now: the host may have
+          // rejected some photos since a limit stop. Taken only when idle, so nothing counts twice.
+          slot.current.setLimits(limits);
         }
         setDoneAtRead(slot.current.items.filter((it) => it.state === 'done').length);
         setInfo(i);

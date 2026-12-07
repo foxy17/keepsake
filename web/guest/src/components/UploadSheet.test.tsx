@@ -2,6 +2,7 @@ import type { GuestUploads, UploadReceipt } from '@photofinder/shared';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { ApiError, type GuestApi, type UploadOptions } from '../api';
 import { mockGuestApi } from '../mock';
+import type { UploadQueue } from '../lib/uploadQueue';
 import { itemText, UploadSheet } from './UploadSheet';
 
 const INFO: GuestUploads = { open: true, used: 3, limit: 50, max_bytes: 40 * 1024 * 1024 };
@@ -108,6 +109,32 @@ describe('UploadSheet', () => {
     const item = { id: 1, name: 'a.jpg', state: 'sending' as const, sent: 0, total: 10 };
     expect(itemText({ ...item, retrying: true })).toBe('Waiting for a turn');
     expect(itemText({ ...item, sent: 5 })).toBe('50%');
+  });
+
+  it('reopened after the limit, takes the allowance the server gives now', async () => {
+    const holder: { current: UploadQueue | null } = { current: null };
+    let used = 4;
+    const uploadPhoto = vi.fn(async (_f: Blob, name: string) => {
+      if (name === 'a.jpg') throw new ApiError(409, 'upload_limit', 'You have added the most photos this album allows (5).');
+      used += 1;
+      return { id: 9, used, limit: 5 };
+    });
+    const api = mockGuestApi({ uploads: async () => ({ ...INFO, used, limit: 5 }), uploadPhoto });
+    render(<UploadSheet api={api} holder={holder} onClose={() => {}} onSessionError={() => false} />);
+    await screen.findByTestId('upload-allowance');
+    choose([jpeg('a.jpg')]);
+    await waitFor(() => expect(screen.getByTestId('upload-item').dataset.state).toBe('failed'));
+    cleanup();
+
+    // The host rejected one of this guest's photos meanwhile.
+    used = 3;
+    render(<UploadSheet api={api} holder={holder} onClose={() => {}} onSessionError={() => false} />);
+    await waitFor(() => expect(screen.getByTestId('upload-allowance').textContent).toMatch(/^3 of 5 added\./));
+    expect((screen.getByTestId('upload-file') as HTMLInputElement).disabled).toBe(false);
+    choose([jpeg('b.jpg')]);
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getAllByTestId('upload-item').map((r) => r.dataset.state)).toEqual(['failed', 'done']));
+    expect(screen.getByTestId('upload-allowance').textContent).toMatch(/^4 of 5 added\./);
   });
 
   it('Done stops the files still waiting and closes', async () => {
