@@ -90,14 +90,19 @@ A8  Events → Sample Engagement → Settings tab: untick 'Show the "All photos"
     download icon. Set "Downloads" back to "Original photos (full quality)".
 
 ## X. Choosing what guests see (guest window open on "All photos")
-X1  Guest window: right-click the first photo in "All photos" and choose "Open image in new tab". Keep that tab (its address ends
-    in /api/photos/<n>/thumb). Dashboard: Events → Sample Engagement → Photos tab. Expect: a grid of thumbnails, "293 photos",
+X1  Guest window: press F12, right-click the first photo in "All photos" and choose "Inspect". In the Elements panel the
+    `<button>` just above the highlighted `<img>` carries `data-photo-id="<n>"`: note n. (The image's own address is a `blob:`
+    address, which is no use here.) Close DevTools, open a new tab in the same private window and type the guest page's address
+    followed by `api/photos/<n>/thumb`, for example http://localhost:8471/e/sample-engagement/api/photos/<n>/thumb (on the public
+    link, its origin instead). Expect: that photo's thumbnail. Keep that tab.
+    Dashboard: Events → Sample Engagement → Photos tab. Expect: a grid of thumbnails, "293 photos",
     a filter ("All photos"), a folder list with `distractors (100, 0 not shared)` and `group (1, 0 not shared)`.
 X2  Click the share toggle in the corner of the first thumbnail. Expect: it dims with a "Not shared" badge, the line reads
     "293 photos · 1 not shared", and "1 photo is no longer shared." Do NOT reload the guest window: within 20 s the first
     photo disappears from "All photos" and the count reads "292 photos".
-X3  Reload the image tab from X1 with Ctrl+F5. Expect: `{"error":"not_found","message":"Not found.",...}`. Change the number in
-    its address to 99999999: exactly the same text. (A plain F5 may show the copy the browser saved earlier; that is expected.)
+X3  Reload the thumbnail tab from X1 (the address you typed, ending in /api/photos/<n>/thumb) with Ctrl+F5.
+    Expect: `{"error":"not_found","message":"Not found.",...}`. Change the number in its address to 99999999: exactly the same
+    text. (A plain F5 may show the copy the browser saved earlier; that is expected.)
 X4  Dashboard: click the 2nd thumbnail, then Shift+click the 5th. Expect: "4 selected". Click "Don't share selected (4)".
     Expect: "293 photos · 5 not shared". Set the filter to "Not shared": exactly 5 thumbnails. Click "Select all on this page",
     then "Share selected again (5)". Expect: "Every photo is shared with guests." and "293 photos". Set the filter back to "All photos".
@@ -111,6 +116,30 @@ X7  Settings tab → Cover photo: the picker shows no photo from `distractors`. 
     that same photo to not shared. Expect: the status line ends "The cover photo was one of them, so this event has no cover now."
     Open the guest link in a second private window: no cover image above the event name. Toggle the photo back to shared.
 X8  Leave `distractors` not shared for A13.
+
+## T. Tunnel budget (guest window on the public link from A5, which is still running)
+T1  Guest window: press F12. On the Application tab, open "Cache storage" and delete every `keepsake-thumbs-v1:…` entry
+    (right-click > Delete), so the page has no thumbnails stored. Switch to the Network tab, type `thumbs` in its filter box
+    and reload the page (F5). Expect: the first screen of photos arrives with one `thumbs?ids=…` request, and the grid fills in.
+T2  Reload again (F5). Expect: the grid fills in with no `thumbs?ids=` request at all (the thumbnails come from the browser's
+    own store).
+T3  Change the Network filter to `preview` and click a photo. Expect: one `preview` request, then a second one (the next photo,
+    fetched in the background) that starts only after the first has finished: in the Waterfall column its bar begins where the
+    first one's ends. Close the photo and DevTools.
+T4  Dashboard: click "Live now". Expect: a "Free link load" card reading `n of 200 requests` (n is small, often 0) above
+    "Highest in the last minute: m."
+
+## R. Rebuild thumbnails (guest window still open)
+R1  Find the event's number: `Get-ChildItem C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data\cache` (the newest folder).
+    Record the thumbnails' total size:
+    `(Get-ChildItem C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data\cache\<n>\thumb | Measure-Object Length -Sum).Sum`
+R2  Dashboard: Events → Sample Engagement → Indexing tab, click "Rebuild thumbnails", then "Rebuild" in the
+    "Rebuild thumbnails?" dialog. Expect: a line "Rebuilding thumbnails… n of 293" that counts up and ends at
+    "Thumbnails rebuilt · 293 photos". While it runs, use the guest window: scroll "All photos", open a photo and close it.
+    Expect: the photos keep showing and nothing in the guest window breaks.
+R3  Guest window: press F12, open the Network tab and reload the page (F5). Expect: the `thumbs?ids=…` requests end in `&v=1`,
+    and clicking a photo requests `…/preview?v=1`. Close the photo and DevTools.
+R4  Run the R1 size command again. Expect: a smaller total than in R1.
 
 A9  Guests tab: click "Revoke" on the "Smoke Tester" row (it then shows "Revoked"). Reload the guest window.
     Expect: the name and password page.

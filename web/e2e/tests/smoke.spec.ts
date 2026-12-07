@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type BrowserContext, type Page, devices, expect, test } from '@playwright/test';
+import { type BrowserContext, type Page, type Request, devices, expect, test } from '@playwright/test';
 
 // One story, in order: the owner sets up and indexes, a guest finds their photos, the owner
 // sees and controls the guest. Every test builds on the ones before it.
@@ -66,6 +66,37 @@ async function reloadsGrid(page: Page, want: { scope: 'mine' | 'all'; adjust?: n
   await action();
   expect((await answered).ok()).toBe(true);
   await gridSettled(page);
+}
+
+/** Tile images that have shown their thumbnail. */
+const loadedThumbs = (page: Page) => page.locator('[data-testid="photo-tile"] img.is-loaded');
+const isBatchRequest = (url: string) => url.includes('/api/thumbs?ids=');
+const isSingleThumbRequest = (url: string) => /\/photos\/\d+\/thumb/.test(url);
+
+/** Records the URL of every request the page makes, until `stop` is called. */
+function recordRequests(page: Page): { urls: string[]; stop(): void } {
+  const urls: string[] = [];
+  const add = (r: Request) => void urls.push(r.url());
+  page.on('request', add);
+  return { urls, stop: () => page.off('request', add) };
+}
+
+/**
+ * Tiles within the grid's 300 px load margin of the screen whose thumbnail has not loaded yet or
+ * is not yet kept on the device (the Cache API, keyed by the single-thumbnail address).
+ */
+function thumbsPending(page: Page): Promise<number> {
+  return page.evaluate(async (api) => {
+    const margin = 300;
+    let pending = 0;
+    for (const tile of document.querySelectorAll<HTMLElement>('[data-testid="photo-tile"]')) {
+      const box = tile.getBoundingClientRect();
+      if (box.bottom < -margin || box.top > window.innerHeight + margin) continue;
+      const shown = tile.querySelector('img')?.classList.contains('is-loaded');
+      if (!shown || !(await caches.match(`${api}/photos/${tile.dataset.photoId}/thumb`))) pending++;
+    }
+    return pending;
+  }, `/e/${SLUG}/api`);
 }
 
 /** The number in the guest's "<n> photos" line. */
@@ -202,9 +233,9 @@ test('guest: selfie upload finds photos', async () => {
   const seen = await guest.evaluate(() => (window as unknown as { __selfieStatus?: string[] }).__selfieStatus ?? []);
   expect(seen).toContain('Finding your photos…');
 
-  // Thumbnails load through the guest page's small request queue, only near the screen.
+  // Thumbnails arrive in batches, only near the screen, and each tile shows its copy from memory.
   await expect(tiles(guest).first().locator('img')).toHaveClass(/is-loaded/);
-  await expect(tiles(guest).first().locator('img')).toHaveAttribute('src', /\/photos\/\d+\/thumb$/);
+  await expect(tiles(guest).first().locator('img')).toHaveAttribute('src', /^blob:/);
   await expect
     .poll(() => guest.locator('[data-testid="photo-tile"] img.is-loaded').count())
     .toBeGreaterThanOrEqual(12);
@@ -247,6 +278,35 @@ test('guest: all photos tab pages', async () => {
   await guest.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(tiles(guest)).toHaveCount(120);
   await expect(guest.getByTestId('photo-count')).toHaveText(`${PHOTO_TOTAL} photos`);
+});
+
+test('guest: thumbnails travel in batches and are kept on the device', async () => {
+  /** Reloads at the top of the page, then lets "Your photos" and "All photos" load their first screen. */
+  const visit = async () => {
+    await guest.evaluate(() => window.scrollTo(0, 0));
+    await guest.reload();
+    await expect(guest.getByTestId('tab-mine')).toHaveAttribute('aria-selected', 'true');
+    await gridSettled(guest);
+    await expect.poll(() => thumbsPending(guest)).toBe(0);
+    await reloadsGrid(guest, { scope: 'all' }, () => guest.getByTestId('tab-all').click());
+    await expect.poll(() => loadedThumbs(guest).count()).toBeGreaterThanOrEqual(12);
+    // Loaded and stored, so the next visit can take every one of them from the device.
+    await expect.poll(() => thumbsPending(guest)).toBe(0);
+  };
+
+  const requests = recordRequests(guest);
+  try {
+    await visit();
+    expect(requests.urls.filter(isBatchRequest).length, 'thumbnail batch requests').toBeLessThanOrEqual(3);
+    expect(requests.urls.filter(isSingleThumbRequest), 'single-thumbnail requests').toEqual([]);
+
+    requests.urls.length = 0;
+    await visit();
+    expect(requests.urls.filter(isBatchRequest), 'batch requests on a return visit').toEqual([]);
+    expect(requests.urls.filter(isSingleThumbRequest), 'single-thumbnail requests on a return visit').toEqual([]);
+  } finally {
+    requests.stop();
+  }
 });
 
 test('guest: viewer and single download', async () => {
@@ -381,6 +441,17 @@ test('admin: a photo marked not shared leaves the guest gallery and comes back',
   await expect(guest.getByTestId('photo-count')).toHaveText(`${PHOTO_TOTAL - 1} photos`);
   await expect(tiles(guest).first()).toHaveAttribute('data-photo-id', String(second));
 
+  // A batch reports it absent (length 0), and a batch with an absent photo is not cached.
+  // Wire format: `KST1`, count (u16), then records of id (u64), length (u32) and the JPEG, big-endian.
+  const batch = await guest.request.get(`${api}/thumbs?ids=${first},${second}`);
+  expect(batch.status()).toBe(200);
+  expect(batch.headers()['cache-control']).toBe('private, no-store');
+  const body = await batch.body();
+  expect(body.subarray(0, 4).toString('latin1')).toBe('KST1');
+  expect(body.readUInt16BE(4)).toBe(2);
+  expect(Number(body.readBigUInt64BE(6))).toBe(first);
+  expect(body.readUInt32BE(14), 'length of the excluded photo').toBe(0);
+
   // By id, the server answers exactly as for a photo that never existed.
   for (const route of ['thumb', 'preview', 'download']) {
     const gone = await guest.request.get(`${api}/photos/${first}/${route}`);
@@ -499,6 +570,39 @@ test('public port never serves admin', async () => {
   }
 });
 
+test('guest: a phone asks for the phone cover', async ({ browser }) => {
+  const list = await admin.request.get(`/admin/api/events/${eventId}/photos?offset=0&limit=1`);
+  expect(list.ok()).toBe(true);
+  const cover: number = (await list.json()).items[0].id;
+  expect((await admin.request.patch(`/admin/api/events/${eventId}`, { data: { cover_photo_id: cover } })).ok()).toBe(true);
+
+  /** Opens the landing page in a fresh window of this size; returns the query of every cover request and the cover's width. */
+  const landing = async (width: number, height: number) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, baseURL: GUEST });
+    try {
+      const page = await ctx.newPage();
+      const requests = recordRequests(page);
+      await page.goto(`/e/${SLUG}/`);
+      const img = page.getByTestId('cover').locator('img');
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBeGreaterThan(0);
+      const naturalWidth = await img.evaluate((el: HTMLImageElement) => el.naturalWidth);
+      const queries = requests.urls.map((u) => new URL(u)).filter((u) => u.pathname === `/e/${SLUG}/api/cover`).map((u) => u.search);
+      return { queries, naturalWidth };
+    } finally {
+      await ctx.close();
+    }
+  };
+
+  const phone = await landing(390, 844);
+  expect(phone.queries).toContain('?size=phone');
+  expect(phone.queries, 'the full-size cover on a phone').not.toContain('');
+  expect(phone.naturalWidth).toBeLessThanOrEqual(720);
+
+  const computer = await landing(1280, 800);
+  expect(computer.queries).toContain('');
+  expect(computer.queries, 'the phone cover on a computer').not.toContain('?size=phone');
+});
+
 /** For a tunnel-only run: the admin and the event exist even when the story above did not run. */
 async function ensureAdminAndEvent(): Promise<number> {
   const req = admin.request;
@@ -546,4 +650,54 @@ test('@tunnel admin: start public link serves the guest page', async () => {
     await admin.getByTestId('tunnel-stop').click();
     await expect(admin.getByTestId('tunnel-start')).toBeVisible({ timeout: 30_000 });
   }
+});
+
+// Last: from here on image addresses carry `?v=1`, which the tests above do not expect.
+test('admin: rebuilding thumbnails keeps the gallery up and refreshes phones', async () => {
+  test.setTimeout(10 * 60_000);
+  // The guest was signed out above: back in, with the gallery open.
+  await guest.goto(`/e/${SLUG}/`);
+  await guest.getByTestId('enter-name').fill(GUEST_NAME);
+  await guest.getByTestId('enter-password').fill(EVENT_PASSWORD);
+  await guest.getByTestId('enter-submit').click();
+  await guest.getByTestId('selfie-file').setInputFiles(SELFIE);
+  await expect(guest.getByTestId('tab-mine')).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
+  await gridSettled(guest);
+  await expect.poll(() => loadedThumbs(guest).count()).toBeGreaterThanOrEqual(12);
+
+  await admin.goto(eventUrl(eventId!));
+  await admin.getByTestId('tab-indexing').click();
+  await admin.getByTestId('rebuild-start').click();
+  await admin.getByTestId('rebuild-confirm').click();
+  const progress = admin.getByTestId('rebuild-status');
+  await expect(progress).toBeVisible();
+  // Until it ends, the open gallery keeps showing its thumbnails.
+  const deadline = Date.now() + 8 * 60_000;
+  for (;;) {
+    const line = (await progress.textContent()) ?? '';
+    if (line.startsWith('Thumbnails rebuilt')) break;
+    expect(line).not.toMatch(/^Rebuild (stopped|cancelled)/);
+    expect(await loadedThumbs(guest).count(), 'loaded guest tiles during the rebuild').toBeGreaterThanOrEqual(12);
+    expect(Date.now(), 'the rebuild finished in time').toBeLessThan(deadline);
+    await admin.waitForTimeout(500);
+  }
+  expect(await loadedThumbs(guest).count(), 'loaded guest tiles after the rebuild').toBeGreaterThanOrEqual(12);
+
+  const api = `/e/${SLUG}/api`;
+  expect((await (await guest.request.get(`${api}/event`)).json()).derivative_rev).toBe(1);
+
+  // After a reload the page asks for the new copies, not the ones it has stored.
+  const batch = guest.waitForRequest((r) => isBatchRequest(r.url()) && r.url().includes('&v=1'));
+  await guest.reload();
+  await batch;
+  await gridSettled(guest);
+  await expect.poll(() => loadedThumbs(guest).count()).toBeGreaterThanOrEqual(12);
+
+  const preview = guest.waitForRequest((r) => r.url().includes('/preview?v=1'));
+  await tiles(guest).first().click();
+  await preview;
+  const viewer = guest.getByTestId('viewer');
+  await expect(viewer.locator('img.viewer-img')).toHaveAttribute('src', /\/photos\/\d+\/preview\?v=1$/);
+  await guest.getByTestId('viewer-close').click();
+  await expect(viewer).toHaveCount(0);
 });
