@@ -91,8 +91,12 @@ pub fn face_crop(img: &RgbImage, bbox: &BBox) -> Option<RgbImage> {
     ))
 }
 
-/// Softmax probability of Happiness (index 4) over the 8 emotion logits.
+/// Softmax probability of Happiness (index 4) over the 8 emotion logits. NaN if `logits` is
+/// not exactly 8 values.
 pub fn happiness(logits: &[f32]) -> f32 {
+    if logits.len() != EMOTIONS {
+        return f32::NAN;
+    }
     let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let exp: Vec<f32> = logits.iter().map(|v| (v - max).exp()).collect();
     exp[HAPPINESS] / exp.iter().sum::<f32>()

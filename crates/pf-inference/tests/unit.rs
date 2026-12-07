@@ -349,3 +349,30 @@ fn extras_present_checks_sizes() {
     assert!(!extras_present(&dir));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn eye_ratio_is_nan_when_an_eye_point_is_not_finite() {
+    for bad in [f32::NAN, f32::INFINITY] {
+        for i in [*LEFT_EYE.start(), *RIGHT_EYE.end()] {
+            let mut pts = synthetic_106();
+            pts[i][1] = bad;
+            let r = eye_ratio(&pts);
+            assert!(r.is_nan(), "point {i} = {bad}: ratio {r}");
+        }
+    }
+    // A bad point outside the eye ranges does not matter.
+    let mut pts = synthetic_106();
+    pts[0] = [f32::NAN, f32::NAN];
+    assert!(eye_ratio(&pts).is_finite());
+}
+
+#[test]
+fn happiness_is_a_softmax_and_never_panics() {
+    use pf_inference::smile::happiness;
+    let h = happiness(&[0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0]);
+    let want = 2f32.exp() / (2f32.exp() + 7.0);
+    assert!((h - want).abs() < 1e-6, "{h} vs {want}");
+    assert!(happiness(&[]).is_nan());
+    assert!(happiness(&[1.0; 4]).is_nan());
+    assert!(happiness(&[1.0; 10]).is_nan());
+}

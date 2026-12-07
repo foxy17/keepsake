@@ -118,8 +118,15 @@ impl Landmark106 {
 ///
 /// Each eye's points are rotated by minus the angle of the line between the two eyes'
 /// centroids, then measured by their bounding extent (0.0 when the width is 0). The order of
-/// the points inside a range does not matter.
+/// the points inside a range does not matter. NaN if any point of either range is not finite.
 pub fn eye_ratio(points: &[[f32; 2]; 106]) -> f32 {
+    // A bad model output must never read as "closed": NaN becomes `None` in the grader.
+    let finite = LEFT_EYE
+        .chain(RIGHT_EYE)
+        .all(|i| points[i].iter().all(|v| v.is_finite()));
+    if !finite {
+        return f32::NAN;
+    }
     let centroid = |range: RangeInclusive<usize>| {
         let n = range.clone().count() as f64;
         let (sx, sy) = range.fold((0.0f64, 0.0f64), |(x, y), i| {

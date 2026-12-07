@@ -450,6 +450,10 @@ fn open_eyes_read_as_open() {
         .filter(|g| g.eye_ratio.unwrap() >= EYE_OPEN_ABOVE)
         .count();
     eprintln!("{open} of 40 read as open (eye_ratio >= {EYE_OPEN_ABOVE})");
+    // Measured 2026-12-08: exactly 32 of 40 (the bar), open eyes from 0.22 up, the closest
+    // misses at 0.210 (two) and 0.203; the two lowest (0.122, 0.158) are a real wink and squint.
+    // A failure here most likely means the ratios drifted a little around EYE_OPEN_ABOVE (crop
+    // or model change), not that the eye ranges are wrong; check the_eye_ranges_are_the_eyes.
     assert!(open >= 32, "only {open} of 40 read as open");
 }
 
