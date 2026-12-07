@@ -2,6 +2,7 @@ import type { GuestAdmin } from '@photofinder/shared';
 import { useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { formatAgo, formatTime } from '../lib/format';
+import { Where } from './Where';
 
 /** Guests tab: everyone who entered this event, with a sign-out button per guest. */
 export function GuestsTable({ eventId }: { eventId: number }) {
@@ -70,9 +71,8 @@ export function GuestsTable({ eventId }: { eventId: number }) {
                     {g.contact && <div class="muted small">{g.contact}</div>}
                   </td>
                   <td>{g.device}</td>
-                  <td>
-                    {g.country ?? '—'}
-                    {g.ip && <div class="muted small mono">{g.ip}</div>}
+                  <td class="nowrap">
+                    <Where country={g.country} ip={g.ip} />
                   </td>
                   <td class="nowrap">{formatTime(g.first_seen)}</td>
                   <td class="nowrap">{formatAgo(g.last_seen, now)}</td>

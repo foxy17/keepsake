@@ -1,6 +1,7 @@
 import type { GuestPage } from '@photofinder/shared';
 import { errorText, useApi, usePoll } from '../api';
 import { formatAgo, formatRate } from '../lib/format';
+import { Where } from '../components/Where';
 
 export const PAGE_LABEL: Record<GuestPage, string> = {
   landing: 'Entering the password',
@@ -73,7 +74,9 @@ export function Live() {
                         </td>
                         <td>{g.event_name}</td>
                         <td>{g.device}</td>
-                        <td>{g.country ?? '—'}</td>
+                        <td class="nowrap">
+                          <Where country={g.country} />
+                        </td>
                         <td>{PAGE_LABEL[g.page] ?? g.page}</td>
                         <td class="nowrap">{formatAgo(g.last_seen, now)}</td>
                       </tr>

@@ -31,11 +31,13 @@ interface Props {
   onSessionError: SessionErrorHandler;
   onDone(): void;
   onBack?: () => void;
+  /** The event's name, shown above the heading so the guest knows where they are. */
+  eventName?: string;
 }
 
 type Camera = 'starting' | 'live' | 'off';
 
-export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
+export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const [camera, setCamera] = useState<Camera>('starting');
   const [status, setStatus] = useState<string | null>(null);
@@ -185,23 +187,32 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
     </p>
   );
 
+  const eventLine = eventName && (
+    <p class="selfie-event" data-testid="selfie-event">
+      {eventName}
+    </p>
+  );
+
   // No camera: a photo from the device is the only way in, so lead with it instead of an empty frame.
   if (noCamera) {
     return (
-      <main class="selfie">
+      <main class="selfie is-no-camera">
         <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
-        <h1 class="selfie-title">Choose a photo of yourself</h1>
-        <p class="selfie-sub">
-          Choose a clear photo with just your face. Your selfie is only used to find you and is never stored.
-        </p>
-        <div class="selfie-actions is-first">{chooseButton}</div>
-        {errorAlert}
-        {(still || working) && (
-          <div class={`frame${working ? ' is-working' : ''}`}>
-            {still && <img class="frame-still" src={still} alt="" />}
-            {working && <FrameStatus status={status} />}
-          </div>
-        )}
+        <div class="selfie-body">
+          {eventLine}
+          <h1 class="selfie-title">Choose a photo of yourself</h1>
+          <p class="selfie-sub">
+            Choose a clear photo with just your face. Your selfie is only used to find you and is never stored.
+          </p>
+          <div class="selfie-actions is-first">{chooseButton}</div>
+          {errorAlert}
+          {(still || working) && (
+            <div class={`frame${working ? ' is-working' : ''}`}>
+              {still && <img class="frame-still" src={still} alt="" />}
+              {working && <FrameStatus status={status} />}
+            </div>
+          )}
+        </div>
       </main>
     );
   }
@@ -209,6 +220,7 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
   return (
     <main class="selfie">
       <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
+      {eventLine}
       <h1 class="selfie-title">Take a selfie to find your photos</h1>
       <p class="selfie-sub">Face the camera in good light. Your selfie is only used to find you and is never stored.</p>
 

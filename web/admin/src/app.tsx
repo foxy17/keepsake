@@ -1,5 +1,5 @@
 import { APP_NAME, type ModelsStatus } from '@photofinder/shared';
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { type AdminApi, ApiContext, ModelsContext, errorText, guardApi, useApi, usePoll } from './api';
 import { ModelsBanner } from './components/ModelsBanner';
 import { type Route, hrefFor, useRoute } from './router';
@@ -67,10 +67,24 @@ function Shell({ version, onLogout }: { version: string; onLogout: () => void })
   const api = useApi();
   const models = usePoll<ModelsStatus>(() => api.models(), (m) => (m?.state === 'ready' ? null : 1000), [api]);
   const active = route.name === 'event' ? 'events' : route.name;
+  const topbar = useRef<HTMLElement>(null);
+
+  // The sticky top bar changes height when it wraps (phones, larger text). Publish its height so
+  // `scroll-padding-top` keeps focused and scrolled-to controls out from under it.
+  useEffect(() => {
+    const el = topbar.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty('--topbar-h', `${el.offsetHeight}px`);
+    set();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   return (
     <ModelsContext.Provider value={models.data ?? null}>
-      <header class="topbar">
+      <header class="topbar" ref={topbar}>
         <div class="topbar-inner">
           <a class="brand" href="#/events">
             <span class="brand-mark" aria-hidden="true" />

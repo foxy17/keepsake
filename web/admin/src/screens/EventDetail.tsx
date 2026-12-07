@@ -1,5 +1,5 @@
 import type { EventAdmin } from '@photofinder/shared';
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, errorText, useApi, usePoll } from '../api';
 import { EventSettings } from '../components/EventSettings';
 import { GuestsTable } from '../components/GuestsTable';
@@ -30,6 +30,35 @@ export function EventDetail({ id }: { id: number }) {
   const api = useApi();
   const ev = usePoll(() => api.event(id), () => null, [api, id]);
   const [tab, setTab] = useState<Tab>('indexing');
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const loaded = !!ev.data;
+
+  // On a phone the tab strip scrolls sideways: fade the side that has more tabs, and keep the
+  // active tab in view (scrolling only the strip, never the page).
+  useEffect(() => {
+    const strip = tabsRef.current;
+    if (!strip) return;
+    const active = strip.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (active) {
+      const pad = 16;
+      if (active.offsetLeft - pad < strip.scrollLeft) strip.scrollLeft = active.offsetLeft - pad;
+      else if (active.offsetLeft + active.offsetWidth + pad > strip.scrollLeft + strip.clientWidth)
+        strip.scrollLeft = active.offsetLeft + active.offsetWidth + pad - strip.clientWidth;
+    }
+    const update = () => {
+      const max = strip.scrollWidth - strip.clientWidth;
+      strip.classList.toggle('more-left', strip.scrollLeft > 1);
+      strip.classList.toggle('more-right', strip.scrollLeft < max - 1);
+    };
+    update();
+    strip.addEventListener('scroll', update, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(strip);
+    return () => {
+      strip.removeEventListener('scroll', update);
+      ro?.disconnect();
+    };
+  }, [tab, loaded]);
 
   if (ev.error && !ev.data) {
     const gone = ev.error instanceof ApiError && ev.error.status === 404;
@@ -70,7 +99,7 @@ export function EventDetail({ id }: { id: number }) {
           </details>
         </div>
       </div>
-      <div class="tabs" role="tablist" aria-label="Event sections">
+      <div class="tabs" role="tablist" aria-label="Event sections" ref={tabsRef}>
         {TABS.map((t) => (
           <button
             key={t.id}

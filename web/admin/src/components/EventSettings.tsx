@@ -50,7 +50,7 @@ export function SaveNote({ fb, k }: { fb: SaveFeedback | null; k: string }) {
 
 type Patch = (p: EventPatch, key: string, ok: string) => Promise<boolean>;
 
-/** Settings tab: details, guest access, matching, cover, password, delete. */
+/** Event settings tab: details, guest access, matching, cover, password, delete. */
 export function EventSettings({ event, onChange }: { event: EventAdmin; onChange: (ev: EventAdmin) => void }) {
   const api = useApi();
   const { fb, show } = useSaveFeedback();

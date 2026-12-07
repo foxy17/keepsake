@@ -158,6 +158,7 @@ export function App({ api }: { api: GuestApi | null }) {
     return (
       <Selfie
         api={guestApi}
+        eventName={ev.name}
         onSessionError={onSessionError}
         onBack={hasSelfie ? () => setView({ kind: 'gallery' }) : undefined}
         onDone={() => {

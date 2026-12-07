@@ -2,6 +2,7 @@ import type { LogEntry } from '@photofinder/shared';
 import { useEffect, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { formatTime, plural } from '../lib/format';
+import { Where } from '../components/Where';
 
 const PAGE = 100;
 
@@ -177,9 +178,8 @@ export function Log() {
                     </td>
                     <td class={e.kind === 'enter_failed' ? 'warn' : undefined}>{describeEntry(e)}</td>
                     <td>{e.device}</td>
-                    <td>
-                      {e.country ?? '—'}
-                      {e.ip && <div class="muted small mono">{e.ip}</div>}
+                    <td class="nowrap">
+                      <Where country={e.country} ip={e.ip} />
                     </td>
                   </tr>
                 ))}

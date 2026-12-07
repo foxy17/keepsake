@@ -12,3 +12,37 @@
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--surface);
 }
+
+/* The event's name above the heading, like the notice screens. */
+.selfie-event {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.selfie-event + .selfie-title {
+  margin-top: 6px;
+}
+.selfie-title {
+  text-wrap: balance;
+}
+
+/* No camera: the heading, note and picker sit centred in the screen, as the camera screen fills it. */
+.selfie.is-no-camera {
+  max-width: 560px;
+}
+.selfie.is-no-camera .selfie-body {
+  margin-block: auto;
+  padding-bottom: 6vh;
+}
+.selfie.is-no-camera .selfie-sub {
+  max-width: 380px;
+}
+.selfie.is-no-camera .selfie-actions {
+  max-width: 396px;
+  width: 100%;
+  margin-inline: auto;
+}

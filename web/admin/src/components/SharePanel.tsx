@@ -142,7 +142,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
           </p>
         )}
         {event.status === 'closed' && (
-          <p class="note">This event is closed, so guests who open the link will see that it's closed. Change it under Settings.</p>
+          <p class="note">This event is closed, so guests who open the link will see that it's closed. Change it in Event settings.</p>
         )}
 
         {running && (

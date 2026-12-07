@@ -74,7 +74,7 @@ async function photoCount(page: Page): Promise<number> {
   return Number((await page.getByTestId('photo-count').textContent())!.match(/\d+/)![0]);
 }
 
-/** Opens the event's Settings tab in the dashboard. */
+/** Opens the event's Event settings tab in the dashboard. */
 async function eventSettings() {
   await admin.goto(eventUrl(eventId!));
   await admin.getByTestId('tab-settings').click();

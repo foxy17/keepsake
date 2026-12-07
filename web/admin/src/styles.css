@@ -16,6 +16,11 @@
   box-sizing: border-box;
 }
 
+/* Keep focused or scrolled-to controls clear of the sticky top bar (height set from app.tsx). */
+html {
+  scroll-padding-top: calc(var(--topbar-h, 61px) + var(--space-3));
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -243,11 +248,11 @@ form.card > h2 + .field {
   display: block;
   margin: 0 0 var(--space-4);
 }
-.field > label {
+.field > label:not(.check) {
   display: block;
 }
 .field > span,
-.field > label > span {
+.field > label:not(.check) > span {
   display: block;
   font-weight: 560;
   font-size: var(--text-small);
@@ -556,6 +561,19 @@ small.error {
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   scroll-padding-inline: var(--space-4);
+}
+/* More tabs off to one side: fade that edge so the strip reads as scrollable. */
+.tabs.more-right {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent);
+}
+.tabs.more-left {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 72px), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 72px), transparent);
+}
+.tabs.more-left.more-right {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 72px, #000 calc(100% - 72px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 72px, #000 calc(100% - 72px), transparent);
 }
 .tab {
   flex: none;
@@ -990,9 +1008,14 @@ small.error {
 .table tr:last-child td {
   border-bottom: 0;
 }
-.table .num {
+.table .num,
+.table th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+/* The heading's trailing letter-spacing would push it left of the digits below it. */
+.table th.num {
+  padding-right: calc(10px - 0.04em);
 }
 .table.compact td {
   padding: 6px 10px;

@@ -168,6 +168,12 @@ function NumberField(props: {
   onCommit: (v: number, restore: () => void) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  // What the person typed while it isn't saved, so an invalid value stays on screen next to its error.
+  const [draft, setDraft] = useState<string | null>(null);
+  const valid = (raw: string) => {
+    const v = Number(raw);
+    return raw.trim() !== '' && Number.isInteger(v) && v >= props.min && v <= props.max;
+  };
   return (
     <div class="field">
       <label>
@@ -177,15 +183,23 @@ function NumberField(props: {
           data-testid={props.testid}
           min={props.min}
           max={props.max}
-          value={props.value}
+          value={draft ?? props.value}
+          aria-invalid={error ? true : undefined}
+          onInput={(e) => {
+            const raw = e.currentTarget.value;
+            setDraft(raw);
+            // Clear the error as soon as the value is fixed, without waiting for the field to lose focus.
+            if (error && valid(raw)) setError(null);
+          }}
           onChange={(e) => {
             const el = e.currentTarget;
-            const v = Number(el.value);
-            if (!Number.isInteger(v) || v < props.min || v > props.max) {
+            if (!valid(el.value)) {
               setError(`Use a whole number from ${props.min} to ${props.max}.`);
               return;
             }
+            const v = Number(el.value);
             setError(null);
+            setDraft(null);
             const was = props.value;
             if (v !== was) props.onCommit(v, () => (el.value = String(was)));
           }}

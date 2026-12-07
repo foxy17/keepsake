@@ -225,7 +225,7 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
         </div>
       </div>
       {blocked && (
-        <p class="note" id="index-start-reason" data-testid="index-start-reason">
+        <p class="note index-start-reason" id="index-start-reason" data-testid="index-start-reason">
           {notReadyReason(models)}
         </p>
       )}
@@ -265,7 +265,7 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
         <div class="index-errors-wrap">
           <button
             type="button"
-            class="link warn"
+            class="link warn index-errors-toggle"
             data-testid="index-errors-toggle"
             aria-expanded={showErrors}
             aria-controls="index-errors-panel"

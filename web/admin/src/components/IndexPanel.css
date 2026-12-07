@@ -51,9 +51,12 @@
 .index-error-details summary {
   cursor: pointer;
   color: var(--accent);
+  /* Stays a list item so the disclosure triangle shows; the padding makes a 44px target. */
+  padding: var(--space-3) 0;
+  box-sizing: border-box;
   min-height: var(--target);
-  display: inline-flex;
-  align-items: center;
+  width: fit-content;
+  max-width: 100%;
 }
 .index-error-details p + p {
   margin-top: var(--space-1);
@@ -63,3 +66,33 @@
   overflow-wrap: anywhere;
 }
 
+
+/* "N files skipped": a button (aria-expanded) drawn like a native <summary>, triangle included. */
+.link.index-errors-toggle {
+  text-decoration: none;
+}
+.index-errors-toggle::before {
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-right: var(--space-2);
+  vertical-align: 0.1em;
+  border-style: solid;
+  border-width: 0.3em 0 0.3em 0.45em;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 0.15s ease;
+}
+.index-errors-toggle[aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .index-errors-toggle::before {
+    transition: none;
+  }
+}
+
+/* Why Start is disabled: a hint just under the button, clear of the status line. */
+.note.index-start-reason {
+  margin: var(--space-2) 0 var(--space-4);
+}

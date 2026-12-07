@@ -719,4 +719,20 @@ describe('guests, live, log, settings', () => {
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ port: 8500 }));
     expect((await screen.findByTestId('setting-saved')).textContent).toBe(`Port saved. Restart ${APP_NAME} to apply it.`);
   });
+
+  it('clears the port error once the value is valid again', async () => {
+    const api = mockAdminApi();
+    show(api, '#/settings');
+    const port = (await screen.findByTestId('settings-port')) as HTMLInputElement;
+    const original = port.value;
+    fireEvent.input(port, { target: { value: '80' } });
+    fireEvent.change(port, { target: { value: '80' } });
+    expect(await screen.findByText('Use a whole number from 1024 to 65534.')).toBeTruthy();
+    expect(port.value).toBe('80');
+    // Typing the original value back: no save is needed, but the error must go.
+    fireEvent.input(port, { target: { value: original } });
+    await waitFor(() => expect(screen.queryByText('Use a whole number from 1024 to 65534.')).toBeNull());
+    fireEvent.change(port, { target: { value: original } });
+    expect(screen.queryByText('Use a whole number from 1024 to 65534.')).toBeNull();
+  });
 });
