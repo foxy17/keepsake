@@ -3,8 +3,7 @@
 /// The product name. The only place it is spelled in Rust; the web copy is
 /// `web/shared/src/brand.ts` (a contract test keeps the two equal).
 pub const APP_NAME: &str = "Keepsake";
-pub const APP_TAGLINE: &str =
-    "Wedding and engagement photos, shared so every guest gets their own.";
+pub const APP_TAGLINE: &str = "Wedding photos, shared with every guest.";
 
 pub const EMBED_DIM: usize = 512;
 pub const THUMB_LONG_EDGE: u32 = 400;
