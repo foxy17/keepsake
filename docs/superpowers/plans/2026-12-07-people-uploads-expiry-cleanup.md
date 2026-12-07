@@ -22,7 +22,7 @@
 - Guests never get a list of people or faces. No guest route returns a person id, a person name (except the label of the link they entered through) or a face crop.
 - No new per-photo guest request. Burst and hidden data ride in `GET /photos`. Uploads are capped at `UPLOADS_IN_FLIGHT_MAX = 4` server-wide and one per guest.
 - Guest uploads are JPEG and PNG only, decided by content. Guest bytes never reach libheif: uploads are decoded only with `pf_imaging::decode_oriented`.
-- The upload route's body limit is `UPLOAD_BODY_HARD_MAX` (96 MiB, under Cloudflare's 100 MB). Every other route keeps `MAX_REQUEST_BYTES` (12 MB).
+- The upload route's body limit is `UPLOAD_BODY_HARD_MAX` (96,000,000 bytes, under Cloudflare's 100 MB). Every other route keeps `MAX_REQUEST_BYTES` (12 MB).
 - Nothing biometric is written to disk for guests: selfie and family-member embeddings live only in `GuestMemory`. "Not me" stores photo ids.
 - No model or crate under AGPL or with a commercial-only licence. Every downloaded model has its licence recorded in `THIRD-PARTY-NOTICES.md`. Immich's algorithm is reimplemented from its documentation, never copied (its code is AGPL).
 - Tier 3 models, aesthetic ranking, video, automatic naming and any cloud service are out.
@@ -233,7 +233,7 @@ pub const UPLOAD_MAX_COUNT_LIMIT: u32 = 500;
 pub const UPLOAD_MAX_MB_DEFAULT: u32 = 40;
 pub const UPLOAD_MAX_MB_LIMIT: u32 = 90;
 /// Body limit of the upload route. Cloudflare's free plan refuses bodies over 100 MB.
-pub const UPLOAD_BODY_HARD_MAX: usize = 96 * 1024 * 1024;
+pub const UPLOAD_BODY_HARD_MAX: usize = 96_000_000;
 /// Uploads being received at once, server-wide. Each holds one tunnel slot for its whole transfer.
 pub const UPLOADS_IN_FLIGHT_MAX: usize = 4;
 ```
