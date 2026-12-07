@@ -38,6 +38,9 @@ pub(crate) async fn command(
                     "indexing_running",
                     "Wait for indexing to finish, or pause it, before rebuilding thumbnails.",
                 ),
+                pf_core::Error::Invalid(code) if code == "analysis_running" => {
+                    super::analysis::analysis_running()
+                }
                 other => ApiError::from(other),
             })?;
         }

@@ -32,15 +32,16 @@ const RENAME_RETRIES: u32 = 3;
 const RENAME_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 /// One event's rebuild: the counts of the current or last run and the handle of its task.
+/// The backfill (`crate::analyse`) keeps its runs in the same cell type.
 pub(crate) struct Rebuild {
-    state: RebuildState,
-    total: u32,
-    done: u32,
-    skipped: u32,
-    message: Option<String>,
+    pub(crate) state: RebuildState,
+    pub(crate) total: u32,
+    pub(crate) done: u32,
+    pub(crate) skipped: u32,
+    pub(crate) message: Option<String>,
     /// A run's task exists and has not reached its final state yet.
     pub running: bool,
-    cancel: Arc<Cancel>,
+    pub(crate) cancel: Arc<Cancel>,
     pub handle: Option<JoinHandle<()>>,
 }
 
@@ -83,7 +84,7 @@ impl Rebuild {
         }
     }
 
-    fn finish(&mut self, state: RebuildState, message: Option<String>) {
+    pub(crate) fn finish(&mut self, state: RebuildState, message: Option<String>) {
         self.state = state;
         self.message = message.filter(|_| state == RebuildState::Error);
         self.running = false;

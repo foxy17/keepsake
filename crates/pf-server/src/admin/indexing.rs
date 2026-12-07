@@ -57,6 +57,9 @@ pub(crate) async fn command(
                     "rebuild_running",
                     "Thumbnails are being rebuilt. Wait for that to finish, or cancel it.",
                 ),
+                pf_core::Error::Invalid(code) if code == "analysis_running" => {
+                    super::analysis::analysis_running()
+                }
                 other => ApiError::from(other),
             })?;
         }

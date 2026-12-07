@@ -1,14 +1,18 @@
 //! Analysis signals of photos and faces: what burst grouping reads back, and the bursts, scores
-//! and hidden flags it writes.
+//! and hidden flags it writes; what the backfill reads and fills in; one photo's analysis for
+//! the dashboard.
 //!
-//! `insert_photo` writes a photo's and its faces' signals; a face "has signals" when its `lm`
-//! column is set (the analysis stage writes all of a face's signal columns together).
+//! `insert_photo` writes a photo's and its faces' signals, and `set_analysis` fills them in on
+//! existing rows; a face "has signals" when its `lm` column is set (the analysis stage writes
+//! all of a face's signal columns together).
 
 use pf_core::Result;
-use pf_core::types::{BBox, EventId, FaceExtras, FaceId, FaceSignals, PhotoId};
+use pf_core::config::ANALYSIS_VERSION;
+use pf_core::types::{BBox, EventId, FaceExtras, FaceId, FaceSignals, PhotoId, PhotoSignals};
 use rusqlite::{OptionalExtension, Row, params};
 
-use crate::{DbResultExt, Store, bad_column};
+use crate::photos::{PHOTO_COLS, photo_from_row};
+use crate::{DbResultExt, PhotoFile, PhotoRow, Store, bad_column};
 
 /// One analysed face, as burst grouping needs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +62,22 @@ pub struct AnalysisState {
     pub auto_hidden: bool,
 }
 
+/// One photo's analysis as stored, for the dashboard.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhotoAnalysisRow {
+    pub photo: PhotoRow,
+    /// `None` = not analysed (below `ANALYSIS_VERSION`).
+    pub signals: Option<PhotoSignals>,
+    pub score: Option<f32>,
+    pub auto_hidden: bool,
+    /// Face id, box in pixels, detection score, signals (`None` = not analysed), in face id
+    /// order.
+    pub faces: Vec<(FaceId, BBox, f32, Option<FaceSignals>)>,
+    /// The burst's frames in capture order: photo id, score, best, hidden. Empty when the
+    /// photo is in no burst.
+    pub burst: Vec<(PhotoId, Option<f32>, bool, bool)>,
+}
+
 /// Raw little-endian `f32`s, as embeddings and landmarks are stored.
 fn floats(r: &Row<'_>, col: usize) -> rusqlite::Result<Vec<f32>> {
     let blob = r.get_ref(col)?.as_blob().map_err(|e| {
@@ -83,39 +103,58 @@ fn signal(r: &Row<'_>, col: usize) -> rusqlite::Result<f32> {
     Ok(real(r, col)?.unwrap_or(f32::NAN))
 }
 
-/// `(photo id, face)` from a row of the `faces` query in [`Store::cleanup_inputs`].
-fn face_from_row(r: &Row<'_>) -> rusqlite::Result<(PhotoId, CleanupFace)> {
-    let lm = floats(r, 7)?;
+/// The box in columns `col..col + 4` (`x, y, w, h`).
+fn bbox(r: &Row<'_>, col: usize) -> rusqlite::Result<BBox> {
+    Ok(BBox {
+        x: r.get::<_, f64>(col)? as f32,
+        y: r.get::<_, f64>(col + 1)? as f32,
+        w: r.get::<_, f64>(col + 2)? as f32,
+        h: r.get::<_, f64>(col + 3)? as f32,
+    })
+}
+
+/// The signal columns `lm, emb_norm, rel_size, blur, roll, yaw, pitch, eye_ratio, quality,
+/// smile`, starting at `col` with `lm` (which must be set).
+fn signals_at(r: &Row<'_>, col: usize) -> rusqlite::Result<FaceSignals> {
+    let lm = floats(r, col)?;
     let landmarks: [f32; 10] = lm
         .as_slice()
         .try_into()
-        .map_err(|_| bad_column(7, format!("{} landmark values, expected 10", lm.len())))?;
-    let landmarks = [0, 1, 2, 3, 4].map(|i| [landmarks[2 * i], landmarks[2 * i + 1]]);
+        .map_err(|_| bad_column(col, format!("{} landmark values, expected 10", lm.len())))?;
+    Ok(FaceSignals {
+        landmarks: [0, 1, 2, 3, 4].map(|i| [landmarks[2 * i], landmarks[2 * i + 1]]),
+        norm: signal(r, col + 1)?,
+        rel_size: signal(r, col + 2)?,
+        blur: signal(r, col + 3)?,
+        roll: signal(r, col + 4)?,
+        yaw: signal(r, col + 5)?,
+        pitch: signal(r, col + 6)?,
+        extras: FaceExtras {
+            eye_ratio: real(r, col + 7)?,
+            quality: real(r, col + 8)?,
+            smile: real(r, col + 9)?,
+        },
+    })
+}
+
+/// `(photo id, face)` from a row of the `faces` query in [`Store::cleanup_inputs`].
+fn face_from_row(r: &Row<'_>) -> rusqlite::Result<(PhotoId, CleanupFace)> {
     let face = CleanupFace {
         face_id: r.get(0)?,
-        bbox: BBox {
-            x: r.get::<_, f64>(2)? as f32,
-            y: r.get::<_, f64>(3)? as f32,
-            w: r.get::<_, f64>(4)? as f32,
-            h: r.get::<_, f64>(5)? as f32,
-        },
+        bbox: bbox(r, 2)?,
         embedding: floats(r, 6)?,
-        signals: FaceSignals {
-            landmarks,
-            norm: signal(r, 8)?,
-            rel_size: signal(r, 9)?,
-            blur: signal(r, 10)?,
-            roll: signal(r, 11)?,
-            yaw: signal(r, 12)?,
-            pitch: signal(r, 13)?,
-            extras: FaceExtras {
-                eye_ratio: real(r, 14)?,
-                quality: real(r, 15)?,
-                smile: real(r, 16)?,
-            },
-        },
+        signals: signals_at(r, 7)?,
     };
     Ok((r.get(1)?, face))
+}
+
+/// Landmarks as stored: ten little-endian `f32`s.
+fn encode_landmarks(landmarks: &[[f32; 2]; 5]) -> Vec<u8> {
+    landmarks
+        .as_flattened()
+        .iter()
+        .flat_map(|f| f.to_le_bytes())
+        .collect()
 }
 
 impl Store {
@@ -211,5 +250,194 @@ impl Store {
             )
             .optional()
             .db()
+    }
+
+    /// Photos whose `analysis_ver` is below `ANALYSIS_VERSION`, plus, when `want_graded`,
+    /// analysed photos with `graded = 0`; in id order.
+    pub fn photos_to_analyse(&self, event: EventId, want_graded: bool) -> Result<Vec<PhotoFile>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, rel_path, file_size, mtime_ms, converted FROM photos
+                 WHERE event_id = ?1 AND (analysis_ver < ?2 OR (?3 AND graded = 0))
+                 ORDER BY id",
+            )
+            .db()?;
+        let rows = stmt
+            .query_map(params![event, ANALYSIS_VERSION, want_graded], |r| {
+                Ok(PhotoFile {
+                    id: r.get(0)?,
+                    rel_path: r.get(1)?,
+                    file_size: r.get::<_, i64>(2)? as u64,
+                    mtime_ms: r.get(3)?,
+                    converted: r.get(4)?,
+                })
+            })
+            .db()?;
+        rows.collect::<rusqlite::Result<_>>().db()
+    }
+
+    /// The photo's faces as stored, in face id order: id and box in pixels.
+    pub fn stored_faces(&self, photo: PhotoId) -> Result<Vec<(FaceId, BBox)>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT id, x, y, w, h FROM faces WHERE photo_id = ?1 ORDER BY id")
+            .db()?;
+        let rows = stmt
+            .query_map([photo], |r| Ok((r.get(0)?, bbox(r, 1)?)))
+            .db()?;
+        rows.collect::<rusqlite::Result<_>>().db()
+    }
+
+    /// One transaction: the photo's signals and `analysis_ver`, and the listed faces' signals.
+    /// Faces not listed keep what they have; a listed face of another photo is left alone.
+    /// Never touches ids, boxes or embeddings. A value that is not a finite number is stored as
+    /// NULL, as `insert_photo` does.
+    pub fn set_analysis(
+        &self,
+        photo: PhotoId,
+        signals: PhotoSignals,
+        faces: &[(FaceId, FaceSignals)],
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        tx.execute(
+            "UPDATE photos SET taken_at = ?2, taken_exif = ?3, dhash = ?4, analysis_ver = ?5,
+                 graded = ?6
+             WHERE id = ?1",
+            params![
+                photo,
+                signals.taken_at,
+                signals.taken_exif,
+                signals.dhash as i64,
+                ANALYSIS_VERSION,
+                signals.graded
+            ],
+        )
+        .db()?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "UPDATE faces SET lm = ?3, emb_norm = ?4, rel_size = ?5, blur = ?6, roll = ?7,
+                         yaw = ?8, pitch = ?9, eye_ratio = ?10, quality = ?11, smile = ?12
+                     WHERE id = ?1 AND photo_id = ?2",
+                )
+                .db()?;
+            let num = |v: f32| Some(f64::from(v)).filter(|v| v.is_finite());
+            let opt = |v: Option<f32>| v.and_then(num);
+            for (face, s) in faces {
+                stmt.execute(params![
+                    face,
+                    photo,
+                    encode_landmarks(&s.landmarks),
+                    num(s.norm),
+                    num(s.rel_size),
+                    num(s.blur),
+                    num(s.roll),
+                    num(s.yaw),
+                    num(s.pitch),
+                    opt(s.extras.eye_ratio),
+                    opt(s.extras.quality),
+                    opt(s.extras.smile)
+                ])
+                .db()?;
+            }
+        }
+        tx.commit().db()
+    }
+
+    /// The columns `PhotoAnalysis` needs, with the photo's faces and the frames of its burst.
+    /// `None` when the photo is not one of this event's. All reads happen in one transaction,
+    /// so a concurrent burst recompute is seen whole or not at all.
+    pub fn photo_analysis(
+        &self,
+        event: EventId,
+        photo: PhotoId,
+    ) -> Result<Option<PhotoAnalysisRow>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        let Some(row) = tx
+            .query_row(
+                &format!("SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1 AND id = ?2"),
+                [event, photo],
+                photo_from_row,
+            )
+            .optional()
+            .db()?
+        else {
+            return Ok(None);
+        };
+        let (signals, score, auto_hidden) = tx
+            .query_row(
+                "SELECT taken_at, taken_exif, dhash, analysis_ver, graded, photo_score,
+                     auto_hidden
+                 FROM photos WHERE id = ?1",
+                [photo],
+                |r| {
+                    let taken_at: Option<i64> = r.get(0)?;
+                    let dhash: Option<i64> = r.get(2)?;
+                    let analysis_ver: u32 = r.get(3)?;
+                    let signals = match (taken_at, dhash) {
+                        (Some(taken_at), Some(dhash)) if analysis_ver >= ANALYSIS_VERSION => {
+                            Some(PhotoSignals {
+                                taken_at,
+                                taken_exif: r.get(1)?,
+                                dhash: dhash as u64,
+                                graded: r.get(4)?,
+                            })
+                        }
+                        _ => None,
+                    };
+                    Ok((signals, real(r, 5)?, r.get::<_, bool>(6)?))
+                },
+            )
+            .db()?;
+        let faces = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, x, y, w, h, det_score, lm, emb_norm, rel_size, blur, roll, yaw,
+                         pitch, eye_ratio, quality, smile
+                     FROM faces WHERE photo_id = ?1 ORDER BY id",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map([photo], |r| {
+                    let signals = match r.get_ref(6)? {
+                        rusqlite::types::ValueRef::Null => None,
+                        _ => Some(signals_at(r, 6)?),
+                    };
+                    Ok((r.get(0)?, bbox(r, 1)?, r.get::<_, f64>(5)? as f32, signals))
+                })
+                .db()?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().db()?
+        };
+        let burst = match row.burst_id {
+            None => Vec::new(),
+            Some(burst_id) => {
+                // The order `plan_cleanup` finds bursts in.
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT id, photo_score, burst_best, auto_hidden FROM photos
+                         WHERE event_id = ?1 AND burst_id = ?2
+                         ORDER BY taken_at, rel_path, id",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map([event, burst_id], |r| {
+                        Ok((r.get(0)?, real(r, 1)?, r.get(2)?, r.get(3)?))
+                    })
+                    .db()?;
+                rows.collect::<rusqlite::Result<Vec<_>>>().db()?
+            }
+        };
+        tx.commit().db()?;
+        Ok(Some(PhotoAnalysisRow {
+            photo: row,
+            signals,
+            score,
+            auto_hidden,
+            faces,
+            burst,
+        }))
     }
 }

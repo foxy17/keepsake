@@ -1,5 +1,6 @@
-//! `IndexManager`: one background job per event, with start/pause/resume and status, and at
-//! most one thumbnail rebuild per event, never alongside that event's indexing job.
+//! `IndexManager`: one background job per event, with start/pause/resume and status, at most
+//! one thumbnail rebuild and at most one backfill ("Analyse photos") per event, and never two
+//! of these three running on one event at once.
 //!
 //! A job indexes two sources: the event's photo folder (read-only), and the guest uploads the
 //! owner approved, which live in the data folder and are stored under `UPLOAD_PREFIX`
@@ -24,6 +25,7 @@ use pf_core::{Error, FaceAnalyzer, FaceGrader, Result};
 use pf_store::{IndexErrorRow, PhotoFile};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::analyse;
 use crate::progress::Progress;
 use crate::rebuild::{self, Rebuild, RebuildCell};
 use crate::scan::{self, Scanned};
@@ -56,15 +58,18 @@ enum Outcome {
     Failed(String),
 }
 
-/// Owns the background indexing jobs and thumbnail rebuilds, at most one of each per event.
+/// Owns the background indexing jobs, thumbnail rebuilds and backfills, at most one of each
+/// per event, and at most one of the three running on an event at a time.
 ///
-/// Lock order: `waiters`, then `jobs`, then `rebuilds`, then a single job or rebuild cell.
-/// Starting either kind of job checks the other while holding `jobs`, so two starts arriving
-/// together cannot both pass.
+/// Lock order: `waiters`, then `jobs`, then `rebuilds`, then `analyses`, then a single job,
+/// rebuild or backfill cell. Starting any kind of job checks the others while holding `jobs`,
+/// so two starts arriving together cannot both pass.
 pub struct IndexManager {
     deps: IndexerDeps,
     jobs: Mutex<HashMap<EventId, JobCell>>,
     rebuilds: Mutex<HashMap<EventId, RebuildCell>>,
+    /// The backfills; same cell type as the rebuilds.
+    analyses: Mutex<HashMap<EventId, RebuildCell>>,
     /// At most one task per event waiting to start indexing (`start_when_free`).
     waiters: Mutex<HashMap<EventId, JoinHandle<()>>>,
 }
@@ -75,6 +80,7 @@ impl IndexManager {
             deps,
             jobs: Mutex::new(HashMap::new()),
             rebuilds: Mutex::new(HashMap::new()),
+            analyses: Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
         })
     }
@@ -82,7 +88,7 @@ impl IndexManager {
     /// Starts a background scan + index of `event`; a no-op if one is already running.
     /// `Err(Invalid("models_not_ready"))` if the analyzer slot is empty, `Err(NotFound)` for an
     /// unknown event, `Err(Invalid("rebuild_running"))` while the event's thumbnails are being
-    /// rebuilt.
+    /// rebuilt, `Err(Invalid("analysis_running"))` while its photos are being analysed.
     pub fn start(self: &Arc<Self>, event: EventId) -> Result<()> {
         self.launch(event, false)
     }
@@ -106,6 +112,9 @@ impl IndexManager {
             .is_some_and(|cell| cell.lock().running)
         {
             return Err(Error::Invalid("rebuild_running".into()));
+        }
+        if self.running_analysis(event) {
+            return Err(Error::Invalid("analysis_running".into()));
         }
         let cell = Arc::clone(jobs.entry(event).or_insert_with(|| {
             Arc::new(Mutex::new(Job {
@@ -141,10 +150,10 @@ impl IndexManager {
     }
 
     /// Indexes `event` as soon as nothing else is running on it: starts now, or asks a running
-    /// indexing job for one more pass, or waits for a rebuild (or another job that refuses
-    /// indexing with `*_running`) to end, trying again every [`WAIT_RETRY`]. One waiter per
-    /// event. Without models, or for an unknown event, the request is logged and dropped: the
-    /// next manual start picks the files up.
+    /// indexing job for one more pass, or waits for a rebuild or a backfill (any job that
+    /// refuses indexing with `*_running`) to end, trying again every [`WAIT_RETRY`]. One waiter
+    /// per event. Without models, or for an unknown event, the request is logged and dropped:
+    /// the next manual start picks the files up.
     pub fn start_when_free(self: &Arc<Self>, event: EventId) {
         match self.launch(event, true) {
             Ok(()) => {}
@@ -221,8 +230,8 @@ impl IndexManager {
         }
     }
 
-    /// Stops the event's indexing job and thumbnail rebuild and waits for them to finish;
-    /// call before deleting an event.
+    /// Stops the event's indexing job, thumbnail rebuild and backfill and waits for them to
+    /// finish; call before deleting an event.
     pub async fn forget(&self, event: EventId) {
         // The waiter first: once it is gone no new job can appear.
         let waiter = self.waiters.lock().remove(&event);
@@ -245,7 +254,16 @@ impl IndexManager {
             .lock()
             .remove(&event)
             .and_then(|cell| cell.lock().stop());
-        for (what, handle) in [("index job", index), ("thumbnail rebuild", rebuild)] {
+        let analysis = self
+            .analyses
+            .lock()
+            .remove(&event)
+            .and_then(|cell| cell.lock().stop());
+        for (what, handle) in [
+            ("index job", index),
+            ("thumbnail rebuild", rebuild),
+            ("backfill", analysis),
+        ] {
             if let Some(handle) = handle
                 && let Err(err) = handle.await
             {
@@ -256,7 +274,8 @@ impl IndexManager {
 
     /// Starts rebuilding the event's thumbnails and previews in the background; a no-op if one
     /// is already running. `Err(Invalid("indexing_running"))` while the event's indexing job is
-    /// running (or still winding down after a pause), `Err(NotFound)` for an unknown event.
+    /// running (or still winding down after a pause), `Err(Invalid("analysis_running"))` while
+    /// its photos are being analysed, `Err(NotFound)` for an unknown event.
     pub fn rebuild(self: &Arc<Self>, event: EventId) -> Result<()> {
         if self.deps.store.get_event(event)?.is_none() {
             return Err(Error::NotFound);
@@ -265,9 +284,12 @@ impl IndexManager {
         if jobs.get(&event).is_some_and(|cell| cell.lock().running) {
             return Err(Error::Invalid("indexing_running".into()));
         }
+        let mut rebuilds = self.rebuilds.lock();
+        if self.running_analysis(event) {
+            return Err(Error::Invalid("analysis_running".into()));
+        }
         let cell = Arc::clone(
-            self.rebuilds
-                .lock()
+            rebuilds
                 .entry(event)
                 .or_insert_with(|| Arc::new(Mutex::new(Rebuild::new()))),
         );
@@ -276,8 +298,67 @@ impl IndexManager {
             rebuild::start(&mut current, &cell, &self.deps, event);
         }
         drop(current);
+        drop(rebuilds);
         drop(jobs);
         Ok(())
+    }
+
+    /// Starts the backfill ("Analyse photos") of the event in the background; a no-op if one is
+    /// already running. `Err(Invalid("models_not_ready"))` if the analyzer slot is empty,
+    /// `Err(NotFound)` for an unknown event, `Err(Invalid("indexing_running"))` while the
+    /// event's indexing job is running (or still winding down after a pause),
+    /// `Err(Invalid("rebuild_running"))` while its thumbnails are being rebuilt. The extra
+    /// models are taken as they are now: when they are loaded, photos that were analysed
+    /// without them are analysed again.
+    pub fn analyse(self: &Arc<Self>, event: EventId) -> Result<()> {
+        let analyzer = self
+            .deps
+            .analyzer
+            .get()
+            .cloned()
+            .ok_or_else(|| Error::Invalid("models_not_ready".into()))?;
+        if self.deps.store.get_event(event)?.is_none() {
+            return Err(Error::NotFound);
+        }
+        let grader = self.grader();
+        let jobs = self.jobs.lock();
+        if jobs.get(&event).is_some_and(|cell| cell.lock().running) {
+            return Err(Error::Invalid("indexing_running".into()));
+        }
+        let rebuilds = self.rebuilds.lock();
+        if rebuilds.get(&event).is_some_and(|cell| cell.lock().running) {
+            return Err(Error::Invalid("rebuild_running".into()));
+        }
+        let cell = Arc::clone(
+            self.analyses
+                .lock()
+                .entry(event)
+                .or_insert_with(|| Arc::new(Mutex::new(Rebuild::new()))),
+        );
+        let mut current = cell.lock();
+        if !current.running {
+            analyse::start(&mut current, &cell, &self.deps, event, analyzer, grader);
+        }
+        drop(current);
+        drop(rebuilds);
+        drop(jobs);
+        Ok(())
+    }
+
+    /// Asks a running backfill to stop after the photos it is working on.
+    pub fn cancel_analysis(&self, event: EventId) {
+        if let Some(cell) = self.analysis_cell(event) {
+            cell.lock().cancel();
+        }
+    }
+
+    /// The live or final counts of the event's last backfill; `Idle` with zeros if there was
+    /// none.
+    pub fn analysis_status(&self, event: EventId) -> RebuildStatus {
+        match self.analysis_cell(event) {
+            Some(cell) => cell.lock().status(),
+            None => idle_status(),
+        }
     }
 
     /// Asks a running rebuild to stop after the photos it is working on.
@@ -292,13 +373,7 @@ impl IndexManager {
     pub fn rebuild_status(&self, event: EventId) -> RebuildStatus {
         match self.rebuild_cell(event) {
             Some(cell) => cell.lock().status(),
-            None => RebuildStatus {
-                state: RebuildState::Idle,
-                total: 0,
-                done: 0,
-                skipped: 0,
-                message: None,
-            },
+            None => idle_status(),
         }
     }
 
@@ -325,6 +400,16 @@ impl IndexManager {
 
     fn rebuild_cell(&self, event: EventId) -> Option<RebuildCell> {
         self.rebuilds.lock().get(&event).cloned()
+    }
+
+    fn analysis_cell(&self, event: EventId) -> Option<RebuildCell> {
+        self.analyses.lock().get(&event).cloned()
+    }
+
+    /// A backfill of `event` is running. Takes `analyses`, then its cell.
+    fn running_analysis(&self, event: EventId) -> bool {
+        self.analysis_cell(event)
+            .is_some_and(|cell| cell.lock().running)
     }
 
     /// The job task: runs passes until one ends without a pending restart.
@@ -531,6 +616,17 @@ impl IndexManager {
         } else {
             Outcome::Failed(problems.join(". "))
         }
+    }
+}
+
+/// The status of a rebuild or backfill that never ran.
+fn idle_status() -> RebuildStatus {
+    RebuildStatus {
+        state: RebuildState::Idle,
+        total: 0,
+        done: 0,
+        skipped: 0,
+        message: None,
     }
 }
 

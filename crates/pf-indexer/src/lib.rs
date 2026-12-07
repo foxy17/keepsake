@@ -17,10 +17,20 @@
 //! face landmarks, pose, size, blur and, with the extra models, eyes, quality and smile), and
 //! after every pass that changed the event's photos it regroups bursts ([`recompute_cleanup`]).
 //!
-//! [`IndexManager::rebuild`] makes an indexed event's thumbnails and previews again from its
-//! photo folder (no face detection, same photo ids), replacing each file atomically, then
-//! raises the event's derivative revision so guests' phones fetch the new files.
+//! An event's photos come from two sources: its photo folder (read-only), and the guest uploads
+//! the owner approved, which live in the data folder under `.keepsake-uploads/`
+//! (`pf_core::sources`). Indexing, the rebuild and the backfill all read from both.
+//!
+//! [`IndexManager::rebuild`] makes an indexed event's thumbnails and previews again from their
+//! sources (no face detection, same photo ids), replacing each file atomically, then raises the
+//! event's derivative revision so guests' phones fetch the new files.
+//!
+//! [`IndexManager::analyse`] (the backfill) fills in the analysis signals of photos indexed
+//! before the analysis stage, or without the extra models: it decodes each source again and
+//! gives each new detection's signals to the stored face it overlaps, never adding or removing
+//! a photo or a face and never changing an id, a box or an embedding.
 
+mod analyse;
 mod cleanup;
 mod manager;
 mod progress;
