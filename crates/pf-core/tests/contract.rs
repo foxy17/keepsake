@@ -208,6 +208,10 @@ fn optional_fields_are_omitted_when_absent() {
         download_mode: DownloadMode::Originals,
         session: None,
         derivative_rev: None,
+        expires_at: None,
+        expired: None,
+        downloads_closed: None,
+        uploads_open: None,
     };
     assert!(
         json(&event).get("derivative_rev").is_none(),
@@ -243,4 +247,129 @@ fn rebuild_contract_json() {
     };
     let back: RebuildStatus = serde_json::from_value(json(&s)).unwrap();
     assert_eq!(back, s);
+}
+
+#[test]
+fn feature_defaults_match_the_spec() {
+    let d = EventFeatures::default();
+    assert_eq!(
+        d,
+        EventFeatures {
+            expires_at: None,
+            downloads_until: None,
+            people_enabled: true,
+            people_strictness: Strictness::Normal,
+            bg_face_ratio: 0.33,
+            guest_family: true,
+            person_links: true,
+            cleanup: CleanupMode::Collapse,
+            cleanup_strictness: Strictness::Normal,
+            uploads_enabled: false,
+            upload_max_count: 50,
+            upload_max_mb: 40,
+            uploads_until: None,
+        }
+    );
+    let text = serde_json::to_string(&d).unwrap();
+    for part in [
+        r#""cleanup":"collapse""#,
+        r#""people_strictness":"normal""#,
+        r#""uploads_enabled":false"#,
+        r#""upload_max_count":50"#,
+        r#""upload_max_mb":40"#,
+        r#""bg_face_ratio":0.33"#,
+        r#""expires_at":null"#,
+        r#""downloads_until":null"#,
+        r#""uploads_until":null"#,
+    ] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+}
+
+#[test]
+fn feature_defaults_are_the_same_in_rust_and_web() {
+    let web = include_str!("../../../web/shared/src/features.ts");
+    // Through the JSON text, so an f32 prints as written (0.33, not 0.33000001...).
+    let text = serde_json::to_string(&EventFeatures::default()).unwrap();
+    let fields: serde_json::Map<String, Value> = serde_json::from_str(&text).unwrap();
+    assert_eq!(fields.len(), 13);
+    for (name, value) in &fields {
+        let line = format!("{name}: {value}");
+        assert!(web.contains(&line), "{line} in {web}");
+    }
+}
+
+#[test]
+fn feature_patch_tells_null_from_absent() {
+    let p: EventFeaturesPatch = serde_json::from_str(r#"{"expires_at":null}"#).unwrap();
+    assert_eq!(p.expires_at, Some(None));
+    let p: EventFeaturesPatch = serde_json::from_str("{}").unwrap();
+    assert_eq!(p.expires_at, None);
+    let p: EventFeaturesPatch = serde_json::from_str(r#"{"expires_at":5}"#).unwrap();
+    assert_eq!(p.expires_at, Some(Some(5)));
+}
+
+#[test]
+fn new_optional_fields_are_omitted() {
+    let event = EventPublic {
+        slug: "party".into(),
+        name: "Party".into(),
+        has_cover: false,
+        theme: Theme::Ledger,
+        status: EventStatus::Open,
+        require_contact: false,
+        allow_all_photos: true,
+        download_mode: DownloadMode::Originals,
+        session: None,
+        derivative_rev: Some(1),
+        expires_at: None,
+        expired: None,
+        downloads_closed: None,
+        uploads_open: None,
+    };
+    let v = json(&event);
+    for key in ["expires_at", "expired", "downloads_closed", "uploads_open"] {
+        assert!(v.get(key).is_none(), "{key} in {v}");
+    }
+    let models = ModelsStatus {
+        state: ModelsState::Ready,
+        files: vec![],
+        provider: None,
+        error: None,
+        extras: None,
+    };
+    assert!(json(&models).get("extras").is_none(), "{}", json(&models));
+}
+
+#[test]
+fn strictness_and_limits() {
+    assert_eq!(Strictness::Strict.idx(), 0);
+    assert_eq!(Strictness::Normal.idx(), 1);
+    assert_eq!(Strictness::Loose.idx(), 2);
+    const { assert!(UPLOAD_BODY_HARD_MAX < 100_000_000) };
+    const { assert!((UPLOAD_MAX_MB_LIMIT as usize) * 1024 * 1024 < UPLOAD_BODY_HARD_MAX) };
+    let (s, l) = (Strictness::Strict.idx(), Strictness::Loose.idx());
+    assert!(BURST_DHASH_MAX[s] < BURST_DHASH_MAX[1] && BURST_DHASH_MAX[1] < BURST_DHASH_MAX[l]);
+    assert!(
+        BLUR_SEVERE_BELOW[s] < BLUR_SEVERE_BELOW[1] && BLUR_SEVERE_BELOW[1] < BLUR_SEVERE_BELOW[l]
+    );
+    assert!(HIDE_MARGIN[s] > HIDE_MARGIN[1] && HIDE_MARGIN[1] > HIDE_MARGIN[l]);
+    const { assert!(EYE_CLOSED_BELOW < EYE_OPEN_ABOVE) };
+}
+
+#[test]
+fn upload_prefix_is_a_hidden_folder() {
+    assert!(UPLOAD_PREFIX.starts_with('.'), "{UPLOAD_PREFIX}");
+    assert!(UPLOAD_PREFIX.ends_with('/'), "{UPLOAD_PREFIX}");
+}
+
+#[test]
+fn new_enum_wire_names() {
+    assert_eq!(json(&CleanupMode::CollapseHide), json!("collapse_hide"));
+    assert_eq!(json(&Strictness::Loose), json!("loose"));
+    assert_eq!(json(&EyeState::Unknown), json!("unknown"));
+    assert_eq!(json(&PhotoFilter::InBurst), json!("in_burst"));
+    assert_eq!(json(&PhotoFilter::Hidden), json!("hidden"));
+    assert_eq!(json(&UploadStatus::Rejected), json!("rejected"));
+    assert_eq!(json(&LogKind::Upload), json!("upload"));
 }

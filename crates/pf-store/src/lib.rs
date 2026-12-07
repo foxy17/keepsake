@@ -3,12 +3,14 @@
 //! [`Store`] is a cheap `Clone` handle around one connection behind a mutex. Every method is
 //! synchronous; async callers wrap calls in `tokio::task::spawn_blocking`.
 
+mod analysis;
 mod events;
 mod guests;
 mod log;
 mod photos;
 mod rows;
 mod settings;
+mod uploads;
 
 use std::fmt;
 use std::path::Path;
@@ -16,11 +18,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::{Mutex, MutexGuard};
-use pf_core::api::{DownloadMode, EventStatus, LogKind};
+use pf_core::api::{CleanupMode, DownloadMode, EventStatus, LogKind, Strictness};
 use pf_core::{Error, Result};
 use rusqlite::Connection;
 
+// `analysis` and `uploads` are filled by later tasks; their re-exports are already in place.
+#[allow(unused_imports)]
+pub use analysis::*;
 pub use rows::*;
+#[allow(unused_imports)]
+pub use uploads::*;
 
 /// Schema migrations; entry `i` moves `PRAGMA user_version` from `i` to `i + 1`. They run with
 /// `foreign_keys` off, so a migration may rebuild a table without cascading deletes.
@@ -31,6 +38,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004_heic.sql"),
     include_str!("../migrations/005_event_theme.sql"),
     include_str!("../migrations/006_derivative_rev.sql"),
+    include_str!("../migrations/007_event_settings.sql"),
+    include_str!("../migrations/008_analysis.sql"),
+    include_str!("../migrations/009_uploads.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
@@ -190,6 +200,7 @@ pub(crate) fn log_kind_str(k: LogKind) -> &'static str {
         LogKind::View => "view",
         LogKind::Download => "download",
         LogKind::Zip => "zip",
+        LogKind::Upload => "upload",
     }
 }
 
@@ -201,6 +212,41 @@ pub(crate) fn parse_log_kind(s: &str) -> Option<LogKind> {
         "view" => LogKind::View,
         "download" => LogKind::Download,
         "zip" => LogKind::Zip,
+        "upload" => LogKind::Upload,
+        _ => return None,
+    })
+}
+
+pub(crate) fn strictness_str(s: Strictness) -> &'static str {
+    match s {
+        Strictness::Strict => "strict",
+        Strictness::Normal => "normal",
+        Strictness::Loose => "loose",
+    }
+}
+
+pub(crate) fn parse_strictness(s: &str) -> Option<Strictness> {
+    Some(match s {
+        "strict" => Strictness::Strict,
+        "normal" => Strictness::Normal,
+        "loose" => Strictness::Loose,
+        _ => return None,
+    })
+}
+
+pub(crate) fn cleanup_str(m: CleanupMode) -> &'static str {
+    match m {
+        CleanupMode::Off => "off",
+        CleanupMode::Collapse => "collapse",
+        CleanupMode::CollapseHide => "collapse_hide",
+    }
+}
+
+pub(crate) fn parse_cleanup(s: &str) -> Option<CleanupMode> {
+    Some(match s {
+        "off" => CleanupMode::Off,
+        "collapse" => CleanupMode::Collapse,
+        "collapse_hide" => CleanupMode::CollapseHide,
         _ => return None,
     })
 }
@@ -230,9 +276,22 @@ mod tests {
             LogKind::View,
             LogKind::Download,
             LogKind::Zip,
+            LogKind::Upload,
         ] {
             assert_eq!(serde_json::to_value(k).unwrap(), log_kind_str(k));
             assert_eq!(parse_log_kind(log_kind_str(k)), Some(k));
+        }
+        for s in [Strictness::Strict, Strictness::Normal, Strictness::Loose] {
+            assert_eq!(serde_json::to_value(s).unwrap(), strictness_str(s));
+            assert_eq!(parse_strictness(strictness_str(s)), Some(s));
+        }
+        for m in [
+            CleanupMode::Off,
+            CleanupMode::Collapse,
+            CleanupMode::CollapseHide,
+        ] {
+            assert_eq!(serde_json::to_value(m).unwrap(), cleanup_str(m));
+            assert_eq!(parse_cleanup(cleanup_str(m)), Some(m));
         }
     }
 
@@ -387,6 +446,7 @@ mod tests {
                     height: 10,
                     indexed_at: 1,
                     converted: false,
+                    analysis: None,
                 },
                 &[],
             )

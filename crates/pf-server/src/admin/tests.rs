@@ -261,6 +261,8 @@ fn swap_indexer(app: &mut TestApp, analyzer: Option<Arc<dyn FaceAnalyzer>>) {
         gate: app.state.gate.clone(),
         cache_dir: app.state.cache_dir(),
         threads: 1,
+        uploads_dir: app.state.uploads_dir(),
+        grader: app.state.grader.clone(),
     });
     app.rebuild_routers();
 }
@@ -689,6 +691,27 @@ async fn every_route_requires_admin_session() {
             Some(json!({"current": ADMIN_PASSWORD, "new": "owned-you!"})),
         ),
         ("GET", "/models".into(), None),
+        ("GET", format!("/events/{id}/photos/{pid}/analysis"), None),
+        ("GET", format!("/events/{id}/photos/{pid}/preview"), None),
+        ("GET", format!("/events/{id}/analysis"), None),
+        (
+            "POST",
+            format!("/events/{id}/analysis"),
+            Some(json!({"action": "start"})),
+        ),
+        ("GET", format!("/events/{id}/uploads"), None),
+        ("GET", format!("/events/{id}/uploads?status=approved"), None),
+        ("GET", format!("/events/{id}/uploads/1/thumb"), None),
+        (
+            "POST",
+            format!("/events/{id}/uploads/decide"),
+            Some(json!({"ids": [1], "approve": true})),
+        ),
+        (
+            "POST",
+            format!("/events/{id}/uploads/export"),
+            Some(json!({"dest": ev.photo_dir})),
+        ),
     ];
 
     // A guest token signed under the admin cookie name, an expired session, a tampered cookie.
@@ -2603,7 +2626,8 @@ async fn settings_get_patch_validate() {
     assert_eq!(
         s,
         json!({"port": 9000, "data_dir": path_str(&app.state.cfg.data_dir), "detector_model": "scrfd_2_5g",
-               "index_threads": 64, "use_directml": false, "expose_admin": true})
+               "index_threads": 64, "use_directml": false, "expose_admin": true,
+               "extra_models": false})
     );
     let again = expect_json(
         api(&app, "GET", "/settings", Some(&cookie), None).await,

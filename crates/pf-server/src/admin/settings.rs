@@ -37,6 +37,7 @@ async fn current(state: &AppState) -> ApiResult<GlobalSettings> {
         index_threads: stored.index_threads,
         use_directml: stored.use_directml,
         expose_admin: stored.expose_admin,
+        extra_models: false,
     })
 }
 

@@ -181,6 +181,7 @@ impl TestApp {
                 bbox: f.bbox,
                 det_score: f.det_score,
                 embedding: f.embedding,
+                signals: None,
             })
             .collect();
         let (photo_id, _) = store
@@ -194,6 +195,7 @@ impl TestApp {
                     height: img.height(),
                     indexed_at: now(),
                     converted,
+                    analysis: None,
                 },
                 &faces,
             )

@@ -7,6 +7,7 @@
 //!
 //! [`AdminSession`]: crate::auth::AdminSession
 
+mod analysis;
 mod auth;
 mod events;
 mod exclusion;
@@ -18,6 +19,7 @@ mod models;
 mod rebuild;
 mod settings;
 mod tunnel;
+mod uploads;
 
 #[cfg(test)]
 mod tests;
@@ -63,8 +65,18 @@ pub fn router() -> Router<AppState> {
         )
         .route("/events/{id}/photos", get(events::photos))
         .route("/events/{id}/photos/{pid}/thumb", get(events::thumb))
+        .route("/events/{id}/photos/{pid}/analysis", get(analysis::photo))
+        .route("/events/{id}/photos/{pid}/preview", get(analysis::preview))
         .route("/events/{id}/photos/exclusion", post(exclusion::set))
         .route("/events/{id}/photo-folders", get(exclusion::folders))
+        .route(
+            "/events/{id}/analysis",
+            get(analysis::status).post(analysis::command),
+        )
+        .route("/events/{id}/uploads", get(uploads::list))
+        .route("/events/{id}/uploads/{uid}/thumb", get(uploads::thumb))
+        .route("/events/{id}/uploads/decide", post(uploads::decide))
+        .route("/events/{id}/uploads/export", post(uploads::export))
         .route("/tunnel", get(tunnel::status).post(tunnel::command))
         .route("/tunnel/ack", post(tunnel::ack))
         .route("/live", get(live::live))

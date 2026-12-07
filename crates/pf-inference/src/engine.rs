@@ -183,6 +183,10 @@ impl FaceEngine {
                 bbox: d.bbox,
                 det_score: d.score,
                 embedding,
+                landmarks: d.landmarks,
+                // Measured from Task 2 on; 0.0 means "not measured" until then.
+                norm: 0.0,
+                blur: 0.0,
             })
             .collect();
         let timing = Timing {

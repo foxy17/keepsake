@@ -78,7 +78,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
    * flip the control back.
    */
   async function saveOrRestore(p: EventPatch, key: string, ok: string, restore: () => void) {
-    onChange({ ...event, ...p });
+    onChange({ ...event, ...p, features: { ...event.features, ...p.features } });
     if (!(await patch(p, key, ok))) {
       onChange(event);
       restore();

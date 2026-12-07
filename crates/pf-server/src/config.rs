@@ -46,6 +46,7 @@ pub mod keys {
     pub const USE_DIRECTML: &str = "use_directml";
     pub const EXPOSE_ADMIN: &str = "expose_admin";
     pub const LAST_SHARED_URL: &str = "last_shared_url";
+    pub const EXTRA_MODELS: &str = "extra_models";
 }
 
 /// The global settings with defaults filled in. Unparseable stored values fall back to the

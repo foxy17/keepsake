@@ -1,7 +1,7 @@
 //! Row and parameter types returned by and passed to [`crate::Store`].
 
-use pf_core::api::{DownloadMode, EventStatus, LogKind, Theme};
-use pf_core::types::{BBox, EventId, FaceId, GuestId, PhotoId};
+use pf_core::api::{DownloadMode, EventFeatures, EventFeaturesPatch, EventStatus, LogKind, Theme};
+use pf_core::types::{BBox, EventId, FaceId, FaceSignals, GuestId, PhotoId, PhotoSignals};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventRow {
@@ -21,6 +21,7 @@ pub struct EventRow {
     pub created_at: i64,
     /// Goes up by one each time the event's thumbnails and previews are rebuilt.
     pub derivative_rev: u32,
+    pub features: EventFeatures,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +47,8 @@ pub struct EventUpdate {
     pub download_mode: Option<DownloadMode>,
     pub require_contact: Option<bool>,
     pub theme: Option<Theme>,
+    /// Its `Some` fields change; a time set to `Some(None)` is cleared.
+    pub features: Option<EventFeaturesPatch>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +59,10 @@ pub struct EventCounts {
     pub guests: u32,
     /// Indexed photos the owner chose not to share.
     pub excluded: u32,
+    /// Guest uploads waiting for the owner.
+    pub pending_uploads: u32,
+    /// Photos with `analysis_ver < ANALYSIS_VERSION`.
+    pub unanalysed: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,7 +75,7 @@ pub struct PhotoFile {
     pub converted: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewPhoto {
     pub event_id: EventId,
     pub rel_path: String,
@@ -79,13 +86,17 @@ pub struct NewPhoto {
     pub indexed_at: i64,
     /// Guests are served a JPEG copy in the data folder, not the source file (a HEIC).
     pub converted: bool,
+    /// What the analysis stage found; `None` leaves the photo "not analysed".
+    pub analysis: Option<PhotoSignals>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewFace {
     pub bbox: BBox,
     pub det_score: f32,
     pub embedding: Vec<f32>,
+    /// What the analysis stage found; `None` stores NULL signals.
+    pub signals: Option<FaceSignals>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +112,10 @@ pub struct PhotoRow {
     pub converted: bool,
     /// The owner chose not to share this photo (an exclusion row matches its event and path).
     pub excluded: bool,
+    /// The smallest photo id of this photo's burst; `None` when it is in none.
+    pub burst_id: Option<PhotoId>,
+    /// Hidden from guests' "All photos" as a weak frame of its burst.
+    pub auto_hidden: bool,
 }
 
 /// Outcome of a bulk exclusion change.

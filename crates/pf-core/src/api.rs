@@ -1,12 +1,15 @@
 //! HTTP DTOs. TypeScript copies are generated into `web/shared/src/generated` by `cargo test`.
 //!
 //! Every `i64`/`u64` is exported to TypeScript as `number` (never `bigint`). `Option` fields
-//! serialize as `null`, except `EventPatch::cover_photo_id`, which is omitted when absent so
-//! that a serialized patch never reads back as "clear the cover". Fields of the two patch types
-//! are optional (`?:`) in TypeScript so a client sends only what it changes.
+//! serialize as `null`, except `EventPatch::cover_photo_id` and the three times of
+//! `EventFeaturesPatch`, which are omitted when absent so that a serialized patch never reads
+//! back as "clear it". Fields of the patch types are optional (`?:`) in TypeScript so a client
+//! sends only what it changes.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
+
+use crate::config::{BG_FACE_RATIO_DEFAULT, UPLOAD_MAX_COUNT_DEFAULT, UPLOAD_MAX_MB_DEFAULT};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
@@ -79,6 +82,22 @@ pub struct EventPublic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub derivative_rev: Option<u32>,
+    /// When the guest link stops working (Unix seconds), if the owner set a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub expires_at: Option<i64>,
+    /// The link has expired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expired: Option<bool>,
+    /// Downloads have closed (the link may still be open).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub downloads_closed: Option<bool>,
+    /// Guests may add photos right now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uploads_open: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -219,6 +238,138 @@ pub struct EventAdmin {
     pub guest_count: u32,
     /// Photos not shared with guests (`photo_count` still counts every indexed photo).
     pub excluded_count: u32,
+    pub features: EventFeatures,
+    /// Guest uploads waiting for the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pending_uploads: Option<u32>,
+    /// Photos the analysis stage has not been through (indexed before it existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unanalysed_count: Option<u32>,
+}
+
+/// How strictly a feature groups or hides: `Strict` groups and hides least, `Loose` most.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Strictness {
+    Strict,
+    Normal,
+    Loose,
+}
+
+impl Strictness {
+    /// Index into the `[Strict, Normal, Loose]` constant arrays of `pf_core::config`.
+    pub const fn idx(self) -> usize {
+        match self {
+            Strictness::Strict => 0,
+            Strictness::Normal => 1,
+            Strictness::Loose => 2,
+        }
+    }
+}
+
+/// What guests' galleries do with bursts of near-identical photos.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum CleanupMode {
+    Off,
+    /// A burst is one tile with "+N similar".
+    Collapse,
+    /// As `Collapse`, and weak frames of a burst are hidden from "All photos".
+    CollapseHide,
+}
+
+/// Per-event settings. Times are Unix seconds; `None` = not set.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct EventFeatures {
+    #[ts(type = "number | null")]
+    pub expires_at: Option<i64>,
+    #[ts(type = "number | null")]
+    pub downloads_until: Option<i64>,
+    pub people_enabled: bool,
+    pub people_strictness: Strictness,
+    pub bg_face_ratio: f32,
+    pub guest_family: bool,
+    pub person_links: bool,
+    pub cleanup: CleanupMode,
+    pub cleanup_strictness: Strictness,
+    pub uploads_enabled: bool,
+    pub upload_max_count: u32,
+    pub upload_max_mb: u32,
+    #[ts(type = "number | null")]
+    pub uploads_until: Option<i64>,
+}
+
+impl Default for EventFeatures {
+    fn default() -> Self {
+        Self {
+            expires_at: None,
+            downloads_until: None,
+            people_enabled: true,
+            people_strictness: Strictness::Normal,
+            bg_face_ratio: BG_FACE_RATIO_DEFAULT,
+            guest_family: true,
+            person_links: true,
+            cleanup: CleanupMode::Collapse,
+            cleanup_strictness: Strictness::Normal,
+            uploads_enabled: false,
+            upload_max_count: UPLOAD_MAX_COUNT_DEFAULT,
+            upload_max_mb: UPLOAD_MAX_MB_DEFAULT,
+            uploads_until: None,
+        }
+    }
+}
+
+/// Every field is optional; only present fields change. The three times: absent = keep,
+/// `null` = clear, a number = set.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, TS)]
+#[ts(export)]
+pub struct EventFeaturesPatch {
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional, type = "number | null")]
+    pub expires_at: Option<Option<i64>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional, type = "number | null")]
+    pub downloads_until: Option<Option<i64>>,
+    #[ts(optional)]
+    pub people_enabled: Option<bool>,
+    #[ts(optional)]
+    pub people_strictness: Option<Strictness>,
+    #[ts(optional)]
+    pub bg_face_ratio: Option<f32>,
+    #[ts(optional)]
+    pub guest_family: Option<bool>,
+    #[ts(optional)]
+    pub person_links: Option<bool>,
+    #[ts(optional)]
+    pub cleanup: Option<CleanupMode>,
+    #[ts(optional)]
+    pub cleanup_strictness: Option<Strictness>,
+    #[ts(optional)]
+    pub uploads_enabled: Option<bool>,
+    #[ts(optional)]
+    pub upload_max_count: Option<u32>,
+    #[ts(optional)]
+    pub upload_max_mb: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional, type = "number | null")]
+    pub uploads_until: Option<Option<i64>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -259,6 +410,8 @@ pub struct EventPatch {
     pub require_contact: Option<bool>,
     #[ts(optional)]
     pub theme: Option<Theme>,
+    #[ts(optional)]
+    pub features: Option<EventFeaturesPatch>,
 }
 
 /// Present-but-`null` becomes `Some(None)`; with `#[serde(default)]`, absent stays `None`.
@@ -381,6 +534,14 @@ pub struct AdminPhoto {
     pub face_count: u32,
     /// Not shared with guests.
     pub excluded: bool,
+    /// The smallest photo id of this photo's burst; absent when it is in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub burst_id: Option<i64>,
+    /// Hidden from guests' "All photos" as a weak frame of its burst.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -399,6 +560,169 @@ pub enum PhotoFilter {
     All,
     Shared,
     Excluded,
+    /// Photos in a burst.
+    InBurst,
+    /// Photos hidden as weak frames of their burst.
+    Hidden,
+}
+
+/// Whether a face's eyes are open, as far as the analysis can tell.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum EyeState {
+    Open,
+    Closed,
+    /// Side-on, looking down, between the thresholds, or the extra models are off.
+    Unknown,
+}
+
+/// One face of `GET /events/{id}/photos/{pid}/analysis`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct FaceAnalysis {
+    #[ts(type = "number")]
+    pub face_id: i64,
+    /// The box, as fractions of the photo's width and height.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub det_score: f32,
+    /// The face has stored signals (false for faces indexed before the analysis stage).
+    pub analysed: bool,
+    pub rel_size: f32,
+    pub main_subject: bool,
+    pub blur: f32,
+    pub roll: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub eyes: EyeState,
+    pub eye_ratio: Option<f32>,
+    pub quality: Option<f32>,
+    pub smile: Option<f32>,
+    pub score: Option<f32>,
+}
+
+/// One frame of a burst.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct BurstFrame {
+    #[ts(type = "number")]
+    pub photo_id: i64,
+    pub score: Option<f32>,
+    pub best: bool,
+    pub hidden: bool,
+}
+
+/// `GET /events/{id}/photos/{pid}/analysis`: what the analysis stage found in one photo.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct PhotoAnalysis {
+    #[ts(type = "number")]
+    pub photo_id: i64,
+    pub rel_path: String,
+    pub analysed: bool,
+    pub graded: bool,
+    #[ts(type = "number | null")]
+    pub taken_at: Option<i64>,
+    pub taken_exif: bool,
+    /// 16 lower-case hex digits.
+    pub dhash: Option<String>,
+    pub score: Option<f32>,
+    pub hidden: bool,
+    pub faces: Vec<FaceAnalysis>,
+    /// Every frame of this photo's burst in capture order, this photo included; empty when it is
+    /// in none.
+    pub burst: Vec<BurstFrame>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum UploadStatus {
+    Pending,
+    Approved,
+    Rejected,
+}
+
+/// A guest's upload, as the owner sees it in the queue.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UploadAdmin {
+    #[ts(type = "number")]
+    pub id: i64,
+    #[ts(type = "number")]
+    pub guest_id: i64,
+    pub guest_name: String,
+    pub file_name: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    pub width: u32,
+    pub height: u32,
+    pub status: UploadStatus,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UploadPage {
+    pub items: Vec<UploadAdmin>,
+    pub total: u32,
+    pub next_offset: Option<u32>,
+    pub pending_count: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UploadDecisionRequest {
+    #[ts(type = "Array<number>")]
+    pub ids: Vec<i64>,
+    pub approve: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UploadDecision {
+    pub changed: u32,
+    pub pending_count: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UploadExportRequest {
+    pub dest: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UploadExport {
+    pub copied: u32,
+    pub skipped: u32,
+    pub dest: String,
+}
+
+/// `GET /e/{slug}/api/uploads`: whether this guest may add photos, and how many are left.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct GuestUploads {
+    pub open: bool,
+    /// The guest's pending and approved uploads.
+    pub used: u32,
+    pub limit: u32,
+    #[ts(type = "number")]
+    pub max_bytes: u64,
+}
+
+/// `POST /e/{slug}/api/uploads`: the upload was received.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UploadReceipt {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub used: u32,
+    pub limit: u32,
 }
 
 /// A subfolder of the event's photo folder; counts include every depth below it.
@@ -538,11 +862,13 @@ pub enum LogKind {
     View,
     Download,
     Zip,
+    Upload,
 }
 
 /// `detail` by kind: `enter` `{}` · `enter_failed` `{"name": "..."}` · `search` `{"matches": n}` ·
 /// `view` `{"photo_id": n}` · `download` `{"photo_id": n, "mode": "originals"}` ·
-/// `zip` `{"count": n, "mode": "originals"}`.
+/// `zip` `{"count": n, "mode": "originals"}` ·
+/// `upload` `{"upload_id": n, "name": "IMG_1.jpg", "bytes": n}`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct LogEntry {
@@ -580,6 +906,8 @@ pub struct GlobalSettings {
     pub index_threads: u32,
     pub use_directml: bool,
     pub expose_admin: bool,
+    /// The extra models (eyes, quality, smile) are switched on.
+    pub extra_models: bool,
 }
 
 /// Every field is optional; only present fields change.
@@ -596,6 +924,8 @@ pub struct GlobalSettingsPatch {
     pub use_directml: Option<bool>,
     #[ts(optional)]
     pub expose_admin: Option<bool>,
+    #[ts(optional)]
+    pub extra_models: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
@@ -625,5 +955,20 @@ pub struct ModelsStatus {
     pub state: ModelsState,
     pub files: Vec<ModelFileStatus>,
     pub provider: Option<String>,
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub extras: Option<ExtrasStatus>,
+}
+
+/// The extra models: switched on or off, and their download and load progress.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct ExtrasStatus {
+    pub enabled: bool,
+    pub state: ModelsState,
+    pub files: Vec<ModelFileStatus>,
+    #[ts(type = "number")]
+    pub total_bytes: u64,
     pub error: Option<String>,
 }

@@ -20,6 +20,8 @@ pf-services = { path = "crates/pf-services" }
 pf-indexer = { path = "crates/pf-indexer", default-features = false }
 pf-eval = { path = "crates/pf-eval", default-features = false }
 pf-server = { path = "crates/pf-server", default-features = false }
+pf-analysis = { path = "crates/pf-analysis" }
+pf-people = { path = "crates/pf-people" }
 
 # Third-party crates (each declared once; features are added per crate)
 anyhow = "1.0.105"

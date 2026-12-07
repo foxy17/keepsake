@@ -2,6 +2,7 @@ import type {
   AdminPhoto,
   EventAdmin,
   ExclusionResult,
+  FaceAnalysis,
   GlobalSettings,
   GuestAdmin,
   GuestPage,
@@ -10,16 +11,23 @@ import type {
   LogEntry,
   LogKind,
   ModelsStatus,
+  PhotoAnalysis,
   PhotoFolder,
   RebuildStatus,
   TunnelStatus,
+  UploadAdmin,
 } from '@photofinder/shared';
-import { APP_NAME } from '@photofinder/shared';
+import { APP_NAME, DEFAULT_FEATURES } from '@photofinder/shared';
 import { type AdminApi, ApiError, type LogFilter, query } from './api';
+
+/** Total size of the three extra model files (the Settings screen shows it before a download). */
+export const EXTRA_MODELS_BYTES = 5_030_888 + 7_272_678 + 16_049_834;
 
 /**
  * An in-memory AdminApi for tests and `npm run dev:mock`. Deterministic: models are ready, the
- * tunnel is stopped, and indexing (or a thumbnail rebuild) advances one step per status call while running.
+ * tunnel is stopped, and indexing (or a thumbnail rebuild, or the photo analysis) advances one
+ * step per status call while running. Event 1 has guest uploads switched on with four waiting,
+ * photos not analysed yet, and bursts of three among its first photos (see `burstOf`).
  * Any method can be replaced through `overrides` (and spied on with `vi.spyOn`).
  */
 export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
@@ -53,6 +61,9 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       face_count: 512,
       guest_count: 4,
       excluded_count: 0,
+      features: { ...DEFAULT_FEATURES, uploads_enabled: true },
+      pending_uploads: 4,
+      unanalysed_count: 300,
     },
     {
       id: 2,
@@ -71,6 +82,9 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       face_count: 0,
       guest_count: 0,
       excluded_count: 0,
+      features: { ...DEFAULT_FEATURES },
+      pending_uploads: 0,
+      unanalysed_count: 0,
     },
   ];
   let nextEventId = 3;
@@ -101,6 +115,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
 
   const blankRebuild = (): RebuildStatus => ({ state: 'idle', total: 0, done: 0, skipped: 0, message: null });
   const rebuilds = new Map<number, RebuildStatus>();
+  const analyses = new Map<number, RebuildStatus>();
   const indexBusy = (id: number) => {
     const st = index.get(id)?.state;
     return st === 'scanning' || st === 'running';
@@ -114,6 +129,19 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       if (st.done >= st.total) st.state = 'done';
     }
     rebuilds.set(id, st);
+    return st;
+  }
+
+  /** Advance a running analysis by one step; when it ends `done`, the event has nothing left to analyse. */
+  function stepAnalysis(id: number) {
+    const st = analyses.get(id) ?? blankRebuild();
+    if (st.state === 'running') {
+      st.done = Math.min(st.total, st.done + 30);
+      const e = eventById(id);
+      e.unanalysed_count = st.total - st.done;
+      if (st.done >= st.total) st.state = 'done';
+    }
+    analyses.set(id, st);
     return st;
   }
 
@@ -200,7 +228,34 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     index_threads: 4,
     use_directml: true,
     expose_admin: false,
+    extra_models: false,
   };
+
+  // Guest uploads of event 1, oldest first: four waiting, one approved, one rejected.
+  const uploads: UploadAdmin[] = [
+    upload(1, guests[1], 'IMG_2041.jpg', 'pending', 5400),
+    upload(2, guests[1], 'IMG_2042.jpg', 'pending', 5300),
+    upload(3, guests[2], 'PXL_20261205_183012.jpg', 'approved', 5000),
+    upload(4, guests[2], 'PXL_20261205_183544.jpg', 'pending', 4800),
+    upload(5, guests[0], 'screenshot.png', 'rejected', 4000),
+    upload(6, guests[0], 'family-photo.jpg', 'pending', 3600),
+  ];
+  function upload(id: number, g: GuestAdmin, file_name: string, status: UploadAdmin['status'], ago: number): UploadAdmin {
+    const portrait = id % 2 === 0;
+    return {
+      id,
+      guest_id: g.id,
+      guest_name: g.name,
+      file_name,
+      bytes: 1_800_000 + id * 310_000,
+      width: portrait ? 3024 : 4032,
+      height: portrait ? 4032 : 3024,
+      status,
+      created_at: t0 - ago,
+    };
+  }
+  const pendingCount = (eventId: number) =>
+    eventId === 1 ? uploads.filter((u) => u.status === 'pending').length : 0;
 
   const eventById = (id: number) => {
     const e = events.find((x) => x.id === id);
@@ -241,13 +296,44 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     return set;
   };
 
+  /**
+   * The burst of photo i (id i + 1) of event 1, as `{ first, size }`, or null. Photos 0 to 59 come in
+   * bursts of three every ten photos (i % 10 < 3); the third frame of each is hidden.
+   */
+  const burstOf = (eventId: number, i: number) =>
+    eventId === 1 && i < 60 && i % 10 < 3 ? { first: i - (i % 10), size: 3 } : null;
+
   // Photo i of an event has id i + 1. The first 20 of event 1 sit in a `family/` subfolder.
-  const photo = (eventId: number, i: number): AdminPhoto => ({
-    id: i + 1,
-    rel_path: `${eventId === 1 && i < 20 ? 'family/' : ''}IMG_${String(1000 + i)}.jpg`,
-    face_count: ((i * 7) % 5) + (eventId === 1 ? 1 : 0),
-    excluded: excludedOf(eventId).has(i + 1),
-  });
+  const photo = (eventId: number, i: number): AdminPhoto => {
+    const burst = burstOf(eventId, i);
+    const p: AdminPhoto = {
+      id: i + 1,
+      rel_path: `${eventId === 1 && i < 20 ? 'family/' : ''}IMG_${String(1000 + i)}.jpg`,
+      face_count: ((i * 7) % 5) + (eventId === 1 ? 1 : 0),
+      excluded: excludedOf(eventId).has(i + 1),
+    };
+    if (burst) p.burst_id = burst.first + 1;
+    if (burst && i % 10 === 2) p.hidden = true;
+    return p;
+  };
+  const photoMatches = (p: AdminPhoto, filter: string) => {
+    switch (filter) {
+      case 'all':
+        return true;
+      case 'shared':
+        return !p.excluded;
+      case 'excluded':
+        return p.excluded;
+      case 'in_burst':
+        return p.burst_id !== undefined;
+      case 'hidden':
+        return p.hidden === true;
+      default:
+        return false;
+    }
+  };
+  /** A score in 0..1 for photo i, stable across calls. */
+  const scoreOf = (i: number) => 0.45 + ((i * 37) % 50) / 100;
   const allPhotos = (eventId: number): AdminPhoto[] =>
     Array.from({ length: photoTotals.get(eventId) ?? 0 }, (_, i) => photo(eventId, i));
   const inFolder = (p: AdminPhoto, folder: string) => p.rel_path.startsWith(`${folder}/`);
@@ -304,6 +390,9 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       let slug = stem;
       for (let n = 2; events.some((e) => e.slug === slug); n++) slug = `${stem}-${n}`;
       const ev: EventAdmin = {
+        features: { ...DEFAULT_FEATURES },
+        pending_uploads: 0,
+        unanalysed_count: 0,
         id: nextEventId++,
         slug,
         name: body.name.trim(),
@@ -331,8 +420,9 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     },
     async patchEvent(id, patch) {
       const e = eventById(id);
-      const { password, ...rest } = patch;
+      const { password, features, ...rest } = patch;
       void password;
+      if (features) e.features = { ...e.features, ...features };
       if (rest.match_threshold !== undefined) rest.match_threshold = Math.min(0.6, Math.max(0.25, rest.match_threshold));
       if (rest.cover_photo_id != null && excludedOf(id).has(rest.cover_photo_id)) {
         throw new ApiError(422, 'invalid', 'That photo is not shared with guests. Share it again to use it as the cover.');
@@ -392,9 +482,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       return clone(st);
     },
     async eventPhotos(id, { offset = 0, limit = 60, filter = 'all', folder } = {}) {
-      const all = allPhotos(id).filter(
-        (p) => (!folder || inFolder(p, folder)) && (filter === 'all' || p.excluded === (filter === 'excluded')),
-      );
+      const all = allPhotos(id).filter((p) => (!folder || inFolder(p, folder)) && photoMatches(p, filter));
       const total = all.length;
       return { items: all.slice(offset, offset + limit), total, next_offset: offset + limit < total ? offset + limit : null };
     },
@@ -515,7 +603,139 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       adminPassword = body.new;
     },
     async models() {
-      return { state: 'ready', files: [], provider: 'DirectML', error: null };
+      return {
+        state: 'ready',
+        files: [],
+        provider: 'DirectML',
+        error: null,
+        extras: {
+          enabled: settings.extra_models,
+          state: settings.extra_models ? 'ready' : 'missing',
+          files: [],
+          total_bytes: EXTRA_MODELS_BYTES,
+          error: null,
+        },
+      };
+    },
+    async analysisStatus(id) {
+      eventById(id);
+      return clone(stepAnalysis(id));
+    },
+    async analysisCommand(id, action) {
+      const e = eventById(id);
+      const st = analyses.get(id) ?? blankRebuild();
+      if (action === 'cancel') {
+        if (st.state === 'running') st.state = st.done >= st.total ? 'done' : 'cancelled';
+      } else if (st.state !== 'running') {
+        if (indexBusy(id)) {
+          throw new ApiError(409, 'indexing_running', 'Wait for indexing to finish, or pause it, before analysing photos.');
+        }
+        if (rebuilds.get(id)?.state === 'running') {
+          throw new ApiError(409, 'rebuild_running', 'Thumbnails are being rebuilt. Wait for that to finish, or cancel it.');
+        }
+        Object.assign(st, blankRebuild(), { state: 'running', total: e.unanalysed_count ?? 0 });
+      }
+      analyses.set(id, st);
+      return clone(st);
+    },
+    async photoAnalysis(id, photoId) {
+      eventById(id);
+      const i = photoId - 1;
+      const p = allPhotos(id)[i];
+      if (!p) throw new ApiError(404, 'not_found', 'not found');
+      const analysed = (eventById(id).unanalysed_count ?? 0) === 0;
+      const faces: FaceAnalysis[] = Array.from({ length: p.face_count }, (_, f) => {
+        const size = f === 0 ? 1 : f === 1 ? 0.62 : 0.18;
+        const closed = analysed && f === 0 && i % 10 === 2;
+        return {
+          face_id: photoId * 10 + f,
+          x: 0.08 + f * 0.27,
+          y: 0.2 + (f % 2) * 0.1,
+          w: 0.2 * Math.sqrt(size),
+          h: 0.27 * Math.sqrt(size),
+          det_score: 0.9 - f * 0.05,
+          analysed,
+          rel_size: size,
+          main_subject: size >= eventById(id).features.bg_face_ratio,
+          blur: analysed ? 40 + ((i * 13 + f * 29) % 120) : 0,
+          roll: 0.02 * f,
+          yaw: 0.05 + 0.1 * f,
+          pitch: 0.5,
+          eyes: !analysed || !settings.extra_models ? 'unknown' : closed ? 'closed' : 'open',
+          eye_ratio: analysed && settings.extra_models ? (closed ? 0.08 : 0.28) : null,
+          quality: analysed && settings.extra_models ? 0.6 + f * 0.05 : null,
+          smile: analysed && settings.extra_models ? 0.4 + ((i + f) % 5) / 10 : null,
+          score: analysed ? scoreOf(i + f) : null,
+        };
+      });
+      const burst = burstOf(id, i);
+      const frames = burst
+        ? Array.from({ length: burst.size }, (_, k) => {
+            const j = burst.first + k;
+            return { photo_id: j + 1, score: analysed ? scoreOf(j) : null, best: k === 0, hidden: j % 10 === 2 };
+          })
+        : [];
+      const result: PhotoAnalysis = {
+        photo_id: photoId,
+        rel_path: p.rel_path,
+        analysed,
+        graded: analysed && settings.extra_models,
+        taken_at: analysed ? t0 - 86_400 * 4 + i * 7 : null,
+        taken_exif: analysed,
+        dhash: analysed ? ((photoId * 2654435761) >>> 0).toString(16).padStart(8, '0').repeat(2) : null,
+        score: analysed ? scoreOf(i) : null,
+        hidden: p.hidden === true,
+        faces,
+        burst: frames,
+      };
+      return result;
+    },
+    photoPreviewUrl(id, photoId) {
+      const hue = (photoId * 47 + id * 90) % 360;
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">` +
+        `<rect width="1200" height="800" fill="hsl(${hue} 45% 72%)"/>` +
+        `<circle cx="300" cy="300" r="110" fill="hsl(${hue} 35% 52%)"/>` +
+        `<circle cx="720" cy="340" r="80" fill="hsl(${hue} 35% 52%)"/>` +
+        `<text x="24" y="48" font-family="sans-serif" font-size="36" fill="#fff">${photoId}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    },
+    async uploads(id, { status = 'pending', offset = 0, limit = 60 } = {}) {
+      eventById(id);
+      const all = id === 1 ? uploads.filter((u) => u.status === status) : [];
+      const total = all.length;
+      return {
+        items: clone(all.slice(offset, offset + limit)),
+        total,
+        next_offset: offset + limit < total ? offset + limit : null,
+        pending_count: pendingCount(id),
+      };
+    },
+    uploadThumbUrl(id, uploadId) {
+      const hue = (uploadId * 71 + id * 30) % 360;
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">` +
+        `<rect width="160" height="120" fill="hsl(${hue} 50% 70%)"/>` +
+        `<circle cx="80" cy="56" r="24" fill="hsl(${hue} 40% 48%)"/>` +
+        `<text x="8" y="18" font-family="sans-serif" font-size="13" fill="#fff">U${uploadId}</text></svg>`;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    },
+    async decideUploads(id, ids, approve) {
+      const e = eventById(id);
+      let changed = 0;
+      for (const u of uploads) {
+        if (id !== 1 || !ids.includes(u.id) || u.status !== 'pending') continue;
+        u.status = approve ? 'approved' : 'rejected';
+        changed++;
+      }
+      e.pending_uploads = pendingCount(id);
+      return { changed, pending_count: e.pending_uploads };
+    },
+    async exportUploads(id, dest) {
+      eventById(id);
+      if (!dest.trim() || /missing|nowhere/i.test(dest)) throw new ApiError(422, 'folder_not_found', 'folder not found');
+      const copied = id === 1 ? uploads.filter((u) => u.status === 'approved').length : 0;
+      return { copied, skipped: 0, dest: dest.trim() };
     },
   };
   return { ...base, ...overrides };

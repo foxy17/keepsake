@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use pf_core::Result;
 use pf_core::api::PhotoFilter;
+use pf_core::config::ANALYSIS_VERSION;
 use pf_core::types::{EventId, FaceId, PhotoId};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
@@ -16,10 +17,10 @@ use crate::{
 const IS_EXCLUDED: &str = "EXISTS (SELECT 1 FROM photo_exclusions x \
      WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
-/// The `photos` columns read by [`photo_from_row`], in field order; the last one (the
-/// exclusion subquery) fills `PhotoRow::excluded`.
+/// The `photos` columns read by [`photo_from_row`]; the last one (the exclusion subquery)
+/// fills `PhotoRow::excluded`.
 const PHOTO_COLS: &str = "id, event_id, rel_path, file_size, width, height, face_count, \
-     converted, EXISTS (SELECT 1 FROM photo_exclusions x \
+     converted, burst_id, auto_hidden, EXISTS (SELECT 1 FROM photo_exclusions x \
      WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
 /// Condition on `rel_path`: it lies under the folder bound to `?2`, at any depth. A prefix
@@ -33,6 +34,8 @@ fn filter_sql(filter: PhotoFilter) -> String {
         PhotoFilter::All => "1".into(),
         PhotoFilter::Shared => format!("NOT {IS_EXCLUDED}"),
         PhotoFilter::Excluded => IS_EXCLUDED.into(),
+        PhotoFilter::InBurst => "burst_id IS NOT NULL".into(),
+        PhotoFilter::Hidden => "auto_hidden = 1".into(),
     }
 }
 
@@ -46,7 +49,9 @@ fn photo_from_row(r: &Row<'_>) -> rusqlite::Result<PhotoRow> {
         height: r.get(5)?,
         face_count: r.get(6)?,
         converted: r.get(7)?,
-        excluded: r.get(8)?,
+        burst_id: r.get(8)?,
+        auto_hidden: r.get(9)?,
+        excluded: r.get(10)?,
     })
 }
 
@@ -77,7 +82,7 @@ fn finish_exclusion(tx: Transaction<'_>, event: EventId, changed: u32) -> Result
     })
 }
 
-/// Embeddings are stored as raw little-endian `f32` bytes.
+/// Embeddings (and landmarks) are stored as raw little-endian `f32` bytes.
 fn encode_embedding(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|f| f.to_le_bytes()).collect()
 }
@@ -121,6 +126,10 @@ impl Store {
     /// the same path. An existing photo at the same `(event, rel_path)` is replaced (its faces go
     /// with it), so re-indexing a changed file needs no separate delete. The replacement gets a
     /// new id; an event cover that pointed at the old id is moved to the new one.
+    ///
+    /// The analysis signals are written with it: a photo with `analysis` gets
+    /// `analysis_ver = ANALYSIS_VERSION`, one without stays "not analysed", and a face without
+    /// `signals` has NULL signal columns. `dhash` is stored as `i64`, bit for bit.
     pub fn insert_photo(&self, p: NewPhoto, faces: &[NewFace]) -> Result<(PhotoId, Vec<FaceId>)> {
         let mut conn = self.conn();
         let tx = conn.transaction().db()?;
@@ -135,11 +144,12 @@ impl Store {
         if let Some(old) = replaced {
             tx.execute("DELETE FROM photos WHERE id = ?1", [old]).db()?;
         }
+        let a = p.analysis.as_ref();
         tx.execute(
             "INSERT INTO photos
                  (event_id, rel_path, file_size, mtime_ms, width, height, face_count, indexed_at,
-                  converted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                  converted, taken_at, taken_exif, dhash, analysis_ver, graded)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 p.event_id,
                 p.rel_path,
@@ -149,7 +159,12 @@ impl Store {
                 p.height,
                 faces.len() as i64,
                 p.indexed_at,
-                p.converted
+                p.converted,
+                a.map(|a| a.taken_at),
+                a.is_some_and(|a| a.taken_exif),
+                a.map(|a| a.dhash as i64),
+                if a.is_some() { ANALYSIS_VERSION } else { 0 },
+                a.is_some_and(|a| a.graded)
             ],
         )
         .db()?;
@@ -165,11 +180,15 @@ impl Store {
         {
             let mut stmt = tx
                 .prepare(
-                    "INSERT INTO faces (photo_id, event_id, x, y, w, h, det_score, embedding)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT INTO faces (photo_id, event_id, x, y, w, h, det_score, embedding,
+                         lm, emb_norm, rel_size, blur, roll, yaw, pitch, eye_ratio, quality, smile)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                         ?16, ?17, ?18)",
                 )
                 .db()?;
             for f in faces {
+                let s = f.signals.as_ref();
+                let num = |v: Option<f32>| v.map(f64::from);
                 stmt.execute(params![
                     photo_id,
                     p.event_id,
@@ -178,7 +197,17 @@ impl Store {
                     f64::from(f.bbox.w),
                     f64::from(f.bbox.h),
                     f64::from(f.det_score),
-                    encode_embedding(&f.embedding)
+                    encode_embedding(&f.embedding),
+                    s.map(|s| encode_embedding(s.landmarks.as_flattened())),
+                    num(s.map(|s| s.norm)),
+                    num(s.map(|s| s.rel_size)),
+                    num(s.map(|s| s.blur)),
+                    num(s.map(|s| s.roll)),
+                    num(s.map(|s| s.yaw)),
+                    num(s.map(|s| s.pitch)),
+                    num(s.and_then(|s| s.extras.eye_ratio)),
+                    num(s.and_then(|s| s.extras.quality)),
+                    num(s.and_then(|s| s.extras.smile))
                 ])
                 .db()?;
                 face_ids.push(tx.last_insert_rowid());

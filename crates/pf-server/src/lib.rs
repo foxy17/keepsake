@@ -10,6 +10,7 @@ pub mod client;
 pub mod config;
 pub mod counting;
 pub mod error;
+pub mod expiry;
 pub mod guest;
 pub mod guest_mem;
 pub mod inflight;
@@ -18,6 +19,7 @@ pub mod router;
 pub mod state;
 #[cfg(test)]
 pub mod testing;
+pub mod uploads;
 
 pub use auth::{AdminSession, GuestSession};
 pub use client::ClientInfo;
@@ -27,3 +29,4 @@ pub use guest_mem::GuestMemory;
 pub use models_task::ModelsTracker;
 pub use router::{build_router, run};
 pub use state::AppState;
+pub use uploads::UploadGate;

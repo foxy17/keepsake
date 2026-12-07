@@ -81,6 +81,8 @@ fn env(threads: usize) -> Env {
         gate: gate.clone(),
         cache_dir: cache.clone(),
         threads,
+        uploads_dir: tmp.path().join("uploads"),
+        grader: Default::default(),
     });
     Env {
         _tmp: tmp,
