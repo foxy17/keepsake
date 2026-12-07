@@ -390,6 +390,38 @@ async fn batch_rejects_bad_requests() {
 }
 
 #[tokio::test]
+async fn repeated_ids_are_capped() {
+    let fx = fixture().await;
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let r1 = fx.id(&fx.a, "r1.png");
+    let repeated = |n: usize| format!("ids={}", ids_csv(&vec![r1; n]));
+
+    // Up to four tokens per allowed id, repeats included: one record.
+    let resp = batch(
+        &fx.app.local,
+        "alpha",
+        Some(&cookie),
+        &repeated(4 * THUMB_BATCH_MAX),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(present(&parse_batch(&body_bytes(resp).await)), vec![r1]);
+
+    // One more is refused like too many distinct ids.
+    let resp = batch(
+        &fx.app.local,
+        "alpha",
+        Some(&cookie),
+        &repeated(4 * THUMB_BATCH_MAX + 1),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = body_json(resp).await;
+    assert_eq!(body["error"], "invalid");
+    assert_eq!(body["message"], "Unrecognised query.");
+}
+
+#[tokio::test]
 async fn complete_batch_is_immutable() {
     let fx = fixture().await;
     let cookie = fx.cookie(&fx.a, "Asha").await;

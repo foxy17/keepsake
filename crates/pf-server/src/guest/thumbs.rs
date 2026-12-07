@@ -20,7 +20,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use pf_core::config::{THUMB_BATCH_CONTENT_TYPE, THUMB_BATCH_MAGIC, THUMB_BATCH_MAX};
-use pf_core::types::PhotoId;
+use pf_core::types::{EventId, PhotoId};
 use serde::Deserialize;
 
 use super::{IMMUTABLE, accessible_photos, invalid};
@@ -30,6 +30,10 @@ use crate::state::AppState;
 
 /// A thumbnail file larger than this is left out of a batch (thumbnails are a few tens of KB).
 const THUMB_FILE_MAX: u64 = 1 << 20;
+
+/// Most comma-separated tokens `ids` may hold, repeats included, so a long run of one id is
+/// refused like too many distinct ids.
+const IDS_TOKENS_MAX: usize = 4 * THUMB_BATCH_MAX;
 
 /// Cache policy of a batch with at least one empty record: an absent thumbnail may appear later
 /// (indexing finishes, a selfie widens the allowed set), so the answer must not be reused.
@@ -49,22 +53,22 @@ pub(super) async fn batch(
 ) -> ApiResult<Response> {
     let Query(q) = query.map_err(|_| bad_query())?;
     let ids = parse_ids(&q.ids).ok_or_else(bad_query)?;
-    let photos = accessible_photos(&state, &session, &ids).await?;
+    // Only these ids get bytes; every other id stays an empty record.
+    let open: HashMap<PhotoId, EventId> = accessible_photos(&state, &session, &ids)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p.event_id))
+        .collect();
     let cache_dir = state.cache_dir();
-    let thumbs: HashMap<PhotoId, Vec<u8>> = tokio::task::spawn_blocking(move || {
-        photos
-            .into_iter()
-            .filter_map(|p| {
-                let (thumb, _) = pf_indexer::cache_paths(&cache_dir, p.event_id, p.id);
-                read_thumb(&thumb).map(|bytes| (p.id, bytes))
-            })
-            .collect()
+    // Each file is read straight into the body, so the batch is held in memory once.
+    let (body, complete) = tokio::task::spawn_blocking(move || {
+        encode(&ids, |id, out| match open.get(&id) {
+            Some(&event) => append_thumb(&pf_indexer::cache_paths(&cache_dir, event, id).0, out),
+            None => 0,
+        })
     })
     .await
     .map_err(ApiError::internal)?;
-
-    let complete = ids.iter().all(|id| thumbs.contains_key(id));
-    let body = encode(&ids, &thumbs);
     let len = body.len();
     let mut resp = Response::new(Body::from(body));
     let headers = resp.headers_mut();
@@ -85,12 +89,13 @@ fn bad_query() -> ApiError {
 }
 
 /// 1 to [`THUMB_BATCH_MAX`] distinct decimal ids separated by commas, first occurrence kept.
-/// `None` for an empty list, an empty or non-decimal token, or too many distinct ids.
+/// `None` for an empty list, an empty or non-decimal token, more than [`IDS_TOKENS_MAX`]
+/// tokens, or too many distinct ids.
 fn parse_ids(csv: &str) -> Option<Vec<PhotoId>> {
     let mut seen = HashSet::new();
     let mut ids = Vec::new();
-    for token in csv.split(',') {
-        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
+    for (i, token) in csv.split(',').enumerate() {
+        if i == IDS_TOKENS_MAX || token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         let id: PhotoId = token.parse().ok()?;
@@ -104,36 +109,54 @@ fn parse_ids(csv: &str) -> Option<Vec<PhotoId>> {
     Some(ids)
 }
 
-/// Blocking: the bytes of a regular file of 1 to [`THUMB_FILE_MAX`] bytes, else `None`.
-fn read_thumb(path: &Path) -> Option<Vec<u8>> {
-    let file = std::fs::File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > THUMB_FILE_MAX {
-        return None;
+/// Blocking: appends the thumbnail at `path` to `out` when it is a regular file of 1 to
+/// [`THUMB_FILE_MAX`] bytes and returns how many bytes it appended; else leaves `out` as it was
+/// and returns 0.
+fn append_thumb(path: &Path, out: &mut Vec<u8>) -> usize {
+    let start = out.len();
+    let Ok(file) = std::fs::File::open(path) else {
+        return 0;
+    };
+    match file.metadata() {
+        Ok(meta) if meta.is_file() && meta.len() <= THUMB_FILE_MAX => {
+            // At most THUMB_FILE_MAX, so the cast cannot truncate.
+            out.reserve(meta.len() as usize);
+        }
+        _ => return 0,
     }
-    let mut bytes = Vec::new();
     // `take` keeps a file that grew since `metadata` from going over the limit.
-    file.take(THUMB_FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
-    let fits = !bytes.is_empty() && bytes.len() as u64 <= THUMB_FILE_MAX;
-    fits.then_some(bytes)
+    let read = file.take(THUMB_FILE_MAX + 1).read_to_end(out);
+    let n = out.len() - start;
+    if read.is_err() || n == 0 || n as u64 > THUMB_FILE_MAX {
+        out.truncate(start);
+        return 0;
+    }
+    n
 }
 
-/// The wire format of the module docs: one record per id of `ids`, empty when `thumbs` has no
-/// bytes for it. `ids` holds at most [`THUMB_BATCH_MAX`] non-negative ids.
-fn encode(ids: &[PhotoId], thumbs: &HashMap<PhotoId, Vec<u8>>) -> Vec<u8> {
-    let size = 6 + ids.len() * 12 + thumbs.values().map(Vec::len).sum::<usize>();
-    let mut out = Vec::with_capacity(size);
+/// The wire format of the module docs: one record per id of `ids`, whose bytes `append` adds to
+/// the body and counts (0 = not available). Returns the body and whether every record has
+/// bytes. `ids` holds at most [`THUMB_BATCH_MAX`] non-negative ids; `append` adds at most
+/// [`THUMB_FILE_MAX`] bytes per id.
+fn encode(
+    ids: &[PhotoId],
+    mut append: impl FnMut(PhotoId, &mut Vec<u8>) -> usize,
+) -> (Vec<u8>, bool) {
+    let mut out = Vec::with_capacity(6 + ids.len() * 12);
     out.extend_from_slice(&THUMB_BATCH_MAGIC);
     let count = u16::try_from(ids.len()).expect("at most THUMB_BATCH_MAX ids");
     out.extend_from_slice(&count.to_be_bytes());
+    let mut complete = true;
     for &id in ids {
-        let bytes = thumbs.get(&id).map_or(&[][..], Vec::as_slice);
         out.extend_from_slice(&id.unsigned_abs().to_be_bytes());
-        let len = u32::try_from(bytes.len()).expect("thumbnail at most THUMB_FILE_MAX bytes");
-        out.extend_from_slice(&len.to_be_bytes());
-        out.extend_from_slice(bytes);
+        let len_at = out.len();
+        out.extend_from_slice(&[0; 4]);
+        let n = append(id, &mut out);
+        let len = u32::try_from(n).expect("thumbnail at most THUMB_FILE_MAX bytes");
+        out[len_at..len_at + 4].copy_from_slice(&len.to_be_bytes());
+        complete &= n > 0;
     }
-    out
+    (out, complete)
 }
 
 #[cfg(test)]
@@ -160,13 +183,26 @@ mod tests {
             parse_ids(&format!("{},{}", max.join(","), THUMB_BATCH_MAX + 1)),
             None
         );
+        // Repeats count towards the token limit.
+        let ones = |n: usize| vec!["1"; n].join(",");
+        assert_eq!(parse_ids(&ones(IDS_TOKENS_MAX)), Some(vec![1]));
+        assert_eq!(parse_ids(&ones(IDS_TOKENS_MAX + 1)), None);
     }
 
     #[test]
     fn encodes_the_wire_format() {
-        let thumbs = HashMap::from([(5, vec![0xAA, 0xBB])]);
+        let append = |id, out: &mut Vec<u8>| {
+            if id == 5 {
+                out.extend_from_slice(&[0xAA, 0xBB]);
+                2
+            } else {
+                0
+            }
+        };
+        let (body, complete) = encode(&[5, 0x0102], append);
+        assert!(!complete);
         assert_eq!(
-            encode(&[5, 0x0102], &thumbs),
+            body,
             [
                 b"KST1".as_slice(),
                 &[0, 2],
@@ -175,5 +211,29 @@ mod tests {
             ]
             .concat()
         );
+        assert!(encode(&[5], append).1);
+    }
+
+    #[test]
+    fn append_thumb_leaves_the_body_alone_when_it_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = b"head".to_vec();
+        let ok = dir.path().join("ok.jpg");
+        std::fs::write(&ok, b"jpeg").unwrap();
+        assert_eq!(append_thumb(&ok, &mut out), 4);
+        assert_eq!(out, b"headjpeg");
+        let big = dir.path().join("big.jpg");
+        std::fs::write(&big, vec![1u8; THUMB_FILE_MAX as usize + 1]).unwrap();
+        let empty = dir.path().join("empty.jpg");
+        std::fs::write(&empty, b"").unwrap();
+        for refused in [
+            big,
+            empty,
+            dir.path().join("missing.jpg"),
+            dir.path().to_path_buf(),
+        ] {
+            assert_eq!(append_thumb(&refused, &mut out), 0, "{refused:?}");
+            assert_eq!(out, b"headjpeg", "{refused:?}");
+        }
     }
 }
