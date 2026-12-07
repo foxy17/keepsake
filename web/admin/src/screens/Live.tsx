@@ -53,32 +53,34 @@ export function Live() {
             {d.guests.length === 0 ? (
               <p class="muted">Nobody is looking at photos right now.</p>
             ) : (
-              <table class="table">
-                <thead>
-                  <tr>
-                    <th>Guest</th>
-                    <th>Event</th>
-                    <th>Device</th>
-                    <th>Where</th>
-                    <th>Doing</th>
-                    <th>Last seen</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.guests.map((g) => (
-                    <tr key={g.guest_id} data-testid="live-row" data-guest-id={g.guest_id}>
-                      <td>
-                        <span class="dot live" aria-hidden="true" /> <strong>{g.name}</strong>
-                      </td>
-                      <td>{g.event_name}</td>
-                      <td>{g.device}</td>
-                      <td>{g.country ?? '—'}</td>
-                      <td>{PAGE_LABEL[g.page] ?? g.page}</td>
-                      <td class="nowrap">{formatAgo(g.last_seen, now)}</td>
+              <div class="table-scroll" role="region" aria-label="Guests online now" tabIndex={0}>
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>Guest</th>
+                      <th>Event</th>
+                      <th>Device</th>
+                      <th>Where</th>
+                      <th>Doing</th>
+                      <th>Last seen</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {d.guests.map((g) => (
+                      <tr key={g.guest_id} data-testid="live-row" data-guest-id={g.guest_id}>
+                        <td>
+                          <span class="dot live" aria-hidden="true" /> <strong>{g.name}</strong>
+                        </td>
+                        <td>{g.event_name}</td>
+                        <td>{g.device}</td>
+                        <td>{g.country ?? '—'}</td>
+                        <td>{PAGE_LABEL[g.page] ?? g.page}</td>
+                        <td class="nowrap">{formatAgo(g.last_seen, now)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </>

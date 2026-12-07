@@ -8,17 +8,24 @@ import { PhotosPanel } from '../components/PhotosPanel';
 import { SharePanel } from '../components/SharePanel';
 import { plural } from '../lib/format';
 import { STATUS_LABEL } from './Events';
+import './EventDetail.css';
 
 type Tab = 'indexing' | 'photos' | 'sharing' | 'settings' | 'guests';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'indexing', label: 'Indexing' },
   { id: 'photos', label: 'Photos' },
   { id: 'sharing', label: 'Sharing' },
-  { id: 'settings', label: 'Settings' },
+  { id: 'settings', label: 'Event settings' },
   { id: 'guests', label: 'Guests' },
 ];
 
-/** `#/events/:id`: one event, with tabs Indexing · Photos · Sharing · Settings · Guests. */
+/** The last part of a folder path (Windows or POSIX separators), or the whole path if it has none. */
+export function folderName(path: string): string {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** `#/events/:id`: one event, with tabs Indexing · Photos · Sharing · Event settings · Guests. */
 export function EventDetail({ id }: { id: number }) {
   const api = useApi();
   const ev = usePoll(() => api.event(id), () => null, [api, id]);
@@ -45,35 +52,44 @@ export function EventDetail({ id }: { id: number }) {
         ← All events
       </a>
       <div class="page-head row">
-        <div>
+        <div class="event-head">
           <h1>
             {event.name}
             {event.status !== 'open' && <span class={`badge ${event.status}`}>{STATUS_LABEL[event.status]}</span>}
           </h1>
-          <p class="muted">
-            <span class="mono">{event.photo_dir}</span>
-            {' · '}
+          <p class="muted" data-testid="event-counts">
             {plural(event.photo_count, 'photo')} · {plural(event.face_count, 'face')} · {plural(event.guest_count, 'guest')}
             {event.excluded_count > 0 && ` · ${event.excluded_count.toLocaleString('en')} not shared`}
           </p>
+          <details class="event-folder" data-testid="event-folder">
+            <summary>
+              Folder: <strong>{folderName(event.photo_dir)}</strong>
+              <span class="event-folder-more"> (show full path)</span>
+            </summary>
+            <span class="mono">{event.photo_dir}</span>
+          </details>
         </div>
       </div>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="tablist" aria-label="Event sections">
         {TABS.map((t) => (
           <button
             key={t.id}
+            id={`tab-${t.id}`}
             role="tab"
             type="button"
             aria-selected={tab === t.id}
+            aria-controls="event-tabpanel"
             class={tab === t.id ? 'tab active' : 'tab'}
             data-testid={`tab-${t.id}`}
             onClick={() => setTab(t.id)}
+            // On a phone the tab strip scrolls sideways: keep the focused tab in view.
+            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })}
           >
             {t.label}
           </button>
         ))}
       </div>
-      <div class="tab-panel" role="tabpanel">
+      <div class="tab-panel" role="tabpanel" id="event-tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === 'indexing' && <IndexPanel event={event} onFinished={() => ev.reload()} />}
         {tab === 'photos' && <PhotosPanel event={event} onChange={() => ev.reload()} />}
         {tab === 'sharing' && <SharePanel event={event} />}
