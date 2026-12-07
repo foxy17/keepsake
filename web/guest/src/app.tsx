@@ -1,6 +1,8 @@
 import type { EventPublic, GuestPage } from '@photofinder/shared';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ApiError, errorMessage, type GuestApi } from './api';
+import { clearThumbCache, openThumbCache } from './lib/thumbCache';
+import { createThumbStore, type ThumbStore } from './lib/thumbStore';
 import { Gallery, type PhotosRev } from './screens/Gallery';
 import { Landing } from './screens/Landing';
 import { Selfie } from './screens/Selfie';
@@ -43,6 +45,39 @@ export function App({ api }: { api: GuestApi | null }) {
   // A new object every beat, so the gallery can retry a refresh that failed even when the revision repeats.
   const [photosRev, setPhotosRev] = useState<PhotosRev | null>(null);
 
+  // Thumbnails, loaded in batches and kept on the phone, when the API has a batch route. A store
+  // is not used again after it is cleared (its cache was deleted with the rest): bumping
+  // `thumbsGen` builds a fresh one, which opens its cache only once the clearing has finished.
+  const [thumbsGen, setThumbsGen] = useState(0);
+  const thumbsWiped = useRef<Promise<void>>(Promise.resolve());
+  // The store reports fatal batch errors to the session handler, which clears the store: both through refs.
+  const sessionError = useRef<SessionErrorHandler>(() => false);
+  const slug = event?.slug;
+  const derivativeRev = event?.derivative_rev ?? 0;
+  const store = useMemo<ThumbStore | null>(() => {
+    if (!api?.thumbs || slug === undefined) return null;
+    const wiped = thumbsWiped.current;
+    return createThumbStore({
+      fetchBatch: api.thumbs,
+      cache: wiped.then(() => openThumbCache(slug, derivativeRev)),
+      key: api.thumbUrl,
+      onFatal: (e) => {
+        sessionError.current(e);
+      },
+    });
+  }, [api, slug, derivativeRev, thumbsGen]);
+  const storeRef = useRef(store);
+  storeRef.current = store;
+  useEffect(() => () => store?.dispose(), [store]);
+
+  /** Forgets every stored thumbnail: on this phone, the next guest must not see the last one's. */
+  const clearThumbs = useCallback(() => {
+    const current = storeRef.current;
+    current?.clear();
+    thumbsWiped.current = clearThumbCache();
+    if (current) setThumbsGen((n) => n + 1);
+  }, []);
+
   const load = useCallback(async () => {
     if (!api) {
       setView({ kind: 'message', text: UNKNOWN_LINK });
@@ -72,11 +107,13 @@ export function App({ api }: { api: GuestApi | null }) {
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
     if (e.status === 401) {
+      clearThumbs();
       setSignedOut(signedOutNotice(e));
       setView({ kind: 'landing' });
       return true;
     }
     if (e.code === 'event_closed') {
+      clearThumbs();
       setView({ kind: 'message', text: CLOSED });
       return true;
     }
@@ -86,7 +123,8 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     return false;
-  }, []);
+  }, [clearThumbs]);
+  sessionError.current = onSessionError;
 
   const inSession = view.kind === 'selfie' || view.kind === 'gallery';
   useEffect(() => {
@@ -146,6 +184,7 @@ export function App({ api }: { api: GuestApi | null }) {
         initialName={guestName}
         notice={signedOut}
         onEntered={(s) => {
+          clearThumbs();
           setSignedOut(null);
           setGuestName(s.name);
           setHasSelfie(s.has_selfie);
@@ -178,6 +217,7 @@ export function App({ api }: { api: GuestApi | null }) {
       onRetake={() => setView({ kind: 'selfie' })}
       onPage={onPage}
       photosRev={photosRev}
+      store={store}
     />
   );
 }

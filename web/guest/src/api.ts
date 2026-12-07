@@ -10,6 +10,7 @@ import type {
   SelfieStatus,
   SelfieTicket,
 } from '@photofinder/shared';
+import { httpThumbBatch } from './lib/thumbFetch';
 
 /** Called once per requested id as its record arrives; `null` means the server would not serve it. */
 export type ThumbSink = (id: number, jpeg: Blob | null) => void;
@@ -175,6 +176,7 @@ export function httpGuestApi(slug: string): GuestApi {
     previewUrl: (id) => `${base}/photos/${id}/preview${imageQuery()}`,
     downloadUrl: (id) => `${base}/photos/${id}/download`,
     zipUrl: () => `${base}/zip`,
+    thumbs: httpThumbBatch(base, () => rev),
     coverUrl: (size) => `${base}/cover${size === 'phone' ? '?size=phone' : ''}`,
   };
 }
