@@ -42,7 +42,7 @@ class FakeIO {
   }
 }
 
-const img = (c: HTMLElement) => c.querySelector('img')!;
+const img = (c: Element) => c.querySelector('img')!;
 
 beforeEach(() => {
   observers = [];
