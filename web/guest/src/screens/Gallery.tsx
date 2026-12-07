@@ -208,7 +208,8 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   }, [fetchPage]);
 
   useEffect(() => {
-    onPage(viewer !== null ? 'viewer' : scope);
+    // Live now knows two lists; the family and link views (Phase 2) count as the guest's own.
+    onPage(viewer !== null ? 'viewer' : scope === 'all' ? 'all' : 'mine');
   }, [viewer, scope, onPage]);
 
   useEffect(() => {

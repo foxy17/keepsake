@@ -74,6 +74,7 @@ mod tests {
             created_at: 0,
             derivative_rev: 0,
             features,
+            people_rev: 0,
         }
     }
 

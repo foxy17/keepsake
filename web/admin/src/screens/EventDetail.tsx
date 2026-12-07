@@ -5,6 +5,7 @@ import { ApiError, errorText, useApi, usePoll } from '../api';
 import { EventSettings } from '../components/EventSettings';
 import { GuestsTable } from '../components/GuestsTable';
 import { IndexPanel } from '../components/IndexPanel';
+import { PeoplePanel } from '../components/PeoplePanel';
 import { PhotosPanel } from '../components/PhotosPanel';
 import { SharePanel } from '../components/SharePanel';
 import { UploadsPanel } from '../components/UploadsPanel';
@@ -12,11 +13,13 @@ import { plural } from '../lib/format';
 import { STATUS_LABEL } from './Events';
 import './EventDetail.css';
 
-type Tab = 'indexing' | 'photos' | 'uploads' | 'sharing' | 'settings' | 'guests';
+type Tab = 'indexing' | 'photos' | 'uploads' | 'people' | 'sharing' | 'settings' | 'guests';
+/** People is shown only while the event's People feature is on. Uploads stays right after Photos. */
 const TABS: { id: Tab; label: string }[] = [
   { id: 'indexing', label: 'Indexing' },
   { id: 'photos', label: 'Photos' },
   { id: 'uploads', label: 'Uploads' },
+  { id: 'people', label: 'People' },
   { id: 'sharing', label: 'Sharing' },
   { id: 'settings', label: 'Event settings' },
   { id: 'guests', label: 'Guests' },
@@ -28,26 +31,32 @@ export function folderName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
-/** `#/events/:id`: one event, with tabs Indexing · Photos · Uploads · Sharing · Event settings · Guests. */
+/** `#/events/:id`: one event, with tabs Indexing · Photos · Uploads · People · Sharing · Event settings · Guests. */
 export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean; onTitle: (title: string) => void }) {
   const api = useApi();
   const ev = usePoll(() => api.event(id), () => null, [api, id]);
-  const [tab, setTab] = useState<Tab>('indexing');
+  const [picked, setTab] = useState<Tab>('indexing');
   const tabsRef = useRef<HTMLDivElement>(null);
   const loaded = !!ev.data;
+  const peopleOn = ev.data?.features.people_enabled ?? false;
+  const tabs = TABS.filter((t) => t.id !== 'people' || peopleOn);
+  // The People tab goes away when the feature is switched off while it is open.
+  const tab: Tab = tabs.some((t) => t.id === picked) ? picked : 'indexing';
   useEffect(() => onTitle(ev.data?.name ?? ''), [onTitle, ev.data?.name]);
 
-  // When larger text overflows the desktop strip, fade its edges and keep the active tab in view.
+  // Keep the active tab in view when the strip (desktop, larger text) or the phone dock (seven
+  // sections at 320 px) scrolls sideways, and fade the desktop strip's edges while it overflows.
   useEffect(() => {
     const strip = tabsRef.current;
-    if (phone || !strip) return;
+    if (!strip) return;
     const active = strip.querySelector<HTMLElement>('[aria-selected="true"]');
     if (active) {
-      const pad = 16;
+      const pad = phone ? 24 : 16;
       if (active.offsetLeft - pad < strip.scrollLeft) strip.scrollLeft = active.offsetLeft - pad;
       else if (active.offsetLeft + active.offsetWidth + pad > strip.scrollLeft + strip.clientWidth)
         strip.scrollLeft = active.offsetLeft + active.offsetWidth + pad - strip.clientWidth;
     }
+    if (phone) return;
     const update = () => {
       const max = strip.scrollWidth - strip.clientWidth;
       strip.classList.toggle('more-left', strip.scrollLeft > 1);
@@ -61,7 +70,7 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
       strip.removeEventListener('scroll', update);
       ro?.disconnect();
     };
-  }, [tab, loaded, phone]);
+  }, [tab, loaded, phone, peopleOn]);
 
   if (ev.error && !ev.data) {
     const gone = ev.error instanceof ApiError && ev.error.status === 404;
@@ -102,8 +111,8 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
         </div>
       </div>
       <nav aria-label="Event navigation">
-        <div class={phone ? 'dock' : 'tabs'} role="tablist" aria-label="Event sections" ref={tabsRef}>
-          {TABS.map((t) => (
+        <div class={phone ? 'dock event-dock' : 'tabs'} role="tablist" aria-label="Event sections" ref={tabsRef}>
+          {tabs.map((t) => (
             <button
               key={t.id}
               id={`tab-${t.id}`}
@@ -132,6 +141,7 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
       <div class="tab-panel" role="tabpanel" id="event-tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === 'indexing' && <IndexPanel event={event} onFinished={() => ev.reload()} />}
         {tab === 'photos' && <PhotosPanel event={event} onChange={() => ev.reload()} />}
+        {tab === 'people' && <PeoplePanel event={event} />}
         {tab === 'uploads' && <UploadsPanel event={event} onChange={(e) => ev.set(e)} />}
         {tab === 'sharing' && <SharePanel event={event} />}
         {tab === 'settings' && <EventSettings event={event} onChange={(e) => ev.set(e)} />}

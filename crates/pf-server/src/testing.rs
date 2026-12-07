@@ -254,6 +254,7 @@ impl TestApp {
                 country: None,
                 user_agent: None,
                 now: now(),
+                link_id: None,
             })
             .expect("guest");
         self.sign_cookie(guest_cookie(slug, token, false))

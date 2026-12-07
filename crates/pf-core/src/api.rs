@@ -1,10 +1,12 @@
 //! HTTP DTOs. TypeScript copies are generated into `web/shared/src/generated` by `cargo test`.
 //!
 //! Every `i64`/`u64` is exported to TypeScript as `number` (never `bigint`). `Option` fields
-//! serialize as `null`, except `EventPatch::cover_photo_id` and the three times of
-//! `EventFeaturesPatch`, which are omitted when absent so that a serialized patch never reads
-//! back as "clear it". Fields of the patch types are optional (`?:`) in TypeScript so a client
-//! sends only what it changes.
+//! serialize as `null`, except `EventPatch::cover_photo_id`, the three times of
+//! `EventFeaturesPatch` and every field of `PersonPatch` and `FamilyPatch`, which are omitted
+//! when absent so that a serialized patch never reads back as "clear it". Fields of the patch
+//! types are optional (`?:`) in TypeScript so a client sends only what it changes. Fields added
+//! to an existing DTO after its first release are optional too, and omitted when `None`, so an
+//! older client and its tests see exactly the payload they knew.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
@@ -64,6 +66,14 @@ pub enum DetectorModel {
 pub struct GuestSessionInfo {
     pub name: String,
     pub has_selfie: bool,
+    /// Family members this guest added with another selfie (only when the owner allows it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub family_count: Option<u32>,
+    /// The label of the person or family link the guest came in through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link_label: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -98,6 +108,18 @@ pub struct EventPublic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub uploads_open: Option<bool>,
+    /// Guests may add family members with another selfie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub guest_family: Option<bool>,
+    /// What the gallery does with bursts of near-identical photos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cleanup: Option<CleanupMode>,
+    /// Present when the request carried `k`: whether that link is live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link_ok: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -106,6 +128,10 @@ pub struct EnterRequest {
     pub name: String,
     pub contact: Option<String>,
     pub password: String,
+    /// The token of the person or family link the guest opened (`?k=`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -137,8 +163,16 @@ pub enum SelfieFailure {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum Scope {
+    /// The guest's own matches.
     Mine,
+    /// Every shared photo, when the owner allows it.
     All,
+    /// Photos of any family member the guest added.
+    Family,
+    /// Photos of the guest together with every family member.
+    Together,
+    /// The photos of the person or family link the guest came in through.
+    Link,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -148,6 +182,10 @@ pub struct PhotosQuery {
     pub offset: Option<u32>,
     pub limit: Option<u32>,
     pub adjust: Option<i8>,
+    /// List hidden shots too (marked `hidden`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub show_hidden: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -158,14 +196,31 @@ pub struct PhotoItem {
     pub width: u32,
     pub height: u32,
     pub score: Option<f32>,
+    /// The other frames of this tile's burst, in list order. Present only on a collapsed tile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub similar: Option<Vec<PhotoItem>>,
+    /// A hidden shot, listed because the guest asked to see hidden ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden: Option<bool>,
 }
 
+/// `total` and `next_offset` count tiles (a collapsed burst is one).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct PhotoPage {
     pub items: Vec<PhotoItem>,
     pub total: u32,
     pub next_offset: Option<u32>,
+    /// Photos hidden as bad shots in this list (whether or not they are being shown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_count: Option<u32>,
+    /// Every frame, collapsed ones included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub all_count: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -190,6 +245,23 @@ pub enum GuestPage {
 #[ts(export)]
 pub struct Heartbeat {
     pub page: GuestPage,
+}
+
+/// `POST /not-me`: take a photo out of the guest's own matches (`not_me: false` puts it back).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct NotMeRequest {
+    #[ts(type = "number")]
+    pub photo_id: i64,
+    pub not_me: bool,
+}
+
+/// `GET /family`: how many family members the guest added, and how many they may.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct FamilyInfo {
+    pub count: u32,
+    pub max: u32,
 }
 
 // ---------------------------------------------------------------- admin
@@ -542,6 +614,10 @@ pub struct AdminPhoto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hidden: Option<bool>,
+    /// The owner chose to show this hidden photo to guests after all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unhidden: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -635,6 +711,239 @@ pub struct PhotoAnalysis {
     /// Every frame of this photo's burst in capture order, this photo included; empty when it is
     /// in none.
     pub burst: Vec<BurstFrame>,
+}
+
+// ---------------------------------------------------------------- people (admin)
+
+/// One person of `GET /events/{id}/people`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct PersonSummary {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: Option<String>,
+    /// Photos where the person is a main subject.
+    pub photo_count: u32,
+    pub face_count: u32,
+    pub hidden: bool,
+    /// The owner marked the person as one of the couple.
+    pub is_couple: bool,
+    /// The owner corrected, named or shared the person: it survives regrouping.
+    pub pinned: bool,
+    /// The person's strongest face (`GET /events/{id}/faces/{fid}/crop`).
+    #[ts(type = "number | null")]
+    pub cover_face_id: Option<i64>,
+}
+
+/// Two people that look like one; `a < b`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct MergeSuggestion {
+    #[ts(type = "number")]
+    pub a: i64,
+    #[ts(type = "number")]
+    pub b: i64,
+    pub score: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum FamilyStatus {
+    Suggested,
+    Accepted,
+    Dismissed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct FamilySummary {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: Option<String>,
+    pub status: FamilyStatus,
+    #[ts(type = "Array<number>")]
+    pub person_ids: Vec<i64>,
+}
+
+/// `GET /events/{id}/people`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct PeopleList {
+    pub people: Vec<PersonSummary>,
+    pub suggestions: Vec<MergeSuggestion>,
+    pub families: Vec<FamilySummary>,
+    /// A regroup is running or waiting to run.
+    pub regrouping: bool,
+    /// Faces in no person.
+    pub ungrouped_faces: u32,
+}
+
+/// Every field is optional; only present fields change. `name`: absent = keep, `null` = clear.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, TS)]
+#[ts(export)]
+pub struct PersonPatch {
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional, type = "string | null")]
+    pub name: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub is_couple: Option<bool>,
+}
+
+/// `POST /events/{id}/people/merge`: `from` become part of `into`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct MergeRequest {
+    #[ts(type = "number")]
+    pub into: i64,
+    #[ts(type = "Array<number>")]
+    pub from: Vec<i64>,
+}
+
+/// Where split faces go: a new person, no person, or the person in `SplitRequest::person_id`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SplitTo {
+    New,
+    Nobody,
+    Person,
+}
+
+/// `POST /events/{id}/people/split`: takes faces out of their person.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct SplitRequest {
+    #[ts(type = "Array<number>")]
+    pub face_ids: Vec<i64>,
+    pub to: SplitTo,
+    /// Only with `to: person`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub person_id: Option<i64>,
+}
+
+/// The person the faces went to (`None` for `to: nobody`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct SplitResult {
+    #[ts(type = "number | null")]
+    pub person_id: Option<i64>,
+}
+
+/// `POST /events/{id}/people/distinct`: these two are not the same person.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct DistinctRequest {
+    #[ts(type = "number")]
+    pub a: i64,
+    #[ts(type = "number")]
+    pub b: i64,
+}
+
+/// The `group` filter of a person's photos, by the photo's number of main subjects.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PersonGroupFilter {
+    Any,
+    /// One main subject.
+    Alone,
+    /// 2 up to `GROUP_MIN_FACES - 1`.
+    WithOthers,
+    /// `GROUP_MIN_FACES` or more.
+    Group,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct PersonFace {
+    #[ts(type = "number")]
+    pub face_id: i64,
+    #[ts(type = "number")]
+    pub photo_id: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct PersonFacePage {
+    pub items: Vec<PersonFace>,
+    pub total: u32,
+    pub next_offset: Option<u32>,
+}
+
+/// Every field is optional; only present fields change. `name`: absent = keep, `null` = clear.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, TS)]
+#[ts(export)]
+pub struct FamilyPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status: Option<FamilyStatus>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional, type = "string | null")]
+    pub name: Option<Option<String>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum LinkKind {
+    Person,
+    Family,
+}
+
+/// `POST /events/{id}/links`: share a person, or an accepted family, as a link.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct LinkCreate {
+    pub kind: LinkKind,
+    #[ts(type = "number")]
+    pub target_id: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct ShareLink {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub kind: LinkKind,
+    #[ts(type = "number")]
+    pub target_id: i64,
+    pub label: String,
+    /// `/e/{slug}/?k={token}`; the dashboard puts the public address in front.
+    pub path: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    pub revoked: bool,
+    /// Guests who came in through this link.
+    pub visits: u32,
+}
+
+/// `POST /events/{id}/photos/unhide`: show hidden photos to guests after all (or undo that).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UnhideRequest {
+    #[ts(type = "Array<number>")]
+    pub photo_ids: Vec<i64>,
+    pub unhidden: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct UnhideResult {
+    pub changed: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]

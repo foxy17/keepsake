@@ -37,6 +37,8 @@ pub(super) async fn event_info(
         .map(|s| GuestSessionInfo {
             has_selfie: state.guest_mem.selfie(s.guest.id).is_some(),
             name: s.guest.name,
+            family_count: None,
+            link_label: None,
         });
     let t = now();
     let expired = expiry::link_expired(&ev, t);
@@ -57,6 +59,9 @@ pub(super) async fn event_info(
         expired: expired.then_some(true),
         downloads_closed: downloads_closed.then_some(true),
         uploads_open: Some(uploads_open),
+        guest_family: None,
+        cleanup: None,
+        link_ok: None,
     }))
 }
 

@@ -4,9 +4,11 @@
 //! synchronous; async callers wrap calls in `tokio::task::spawn_blocking`.
 
 mod analysis;
+mod cleanup;
 mod events;
 mod guests;
 mod log;
+mod people;
 mod photos;
 mod rows;
 mod settings;
@@ -22,9 +24,13 @@ use pf_core::api::{CleanupMode, DownloadMode, EventStatus, LogKind, Strictness};
 use pf_core::{Error, Result};
 use rusqlite::Connection;
 
-// `analysis` and `uploads` are filled by later tasks; their re-exports are already in place.
+// `cleanup` and `people` are filled by later tasks; their re-exports are already in place.
 #[allow(unused_imports)]
 pub use analysis::*;
+#[allow(unused_imports)]
+pub use cleanup::*;
+#[allow(unused_imports)]
+pub use people::*;
 pub use rows::*;
 #[allow(unused_imports)]
 pub use uploads::*;
@@ -41,6 +47,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/007_event_settings.sql"),
     include_str!("../migrations/008_analysis.sql"),
     include_str!("../migrations/009_uploads.sql"),
+    include_str!("../migrations/010_people.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were

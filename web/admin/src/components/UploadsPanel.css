@@ -108,30 +108,3 @@ div.upload-pick {
   margin: var(--space-2) 0 0;
   font-weight: 600;
 }
-
-/* The waiting count on the event page's Uploads tab (EventDetail). */
-.uploads-badge {
-  display: inline-block;
-  min-width: 1.4em;
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1.4;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-/* In the phone dock the count sits on the icon's corner, so the label keeps its width. */
-.dock-item .uploads-badge {
-  position: absolute;
-  top: 3px;
-  left: calc(50% + 6px);
-  margin: 0;
-  font-size: 0.65rem;
-}
-.dock-item:has(.uploads-badge) {
-  position: relative;
-}

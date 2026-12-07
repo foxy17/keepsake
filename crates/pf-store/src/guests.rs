@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::{DbResultExt, GuestRow, GuestSummary, NewGuest, Store};
 
 const GUEST_COLS: &str = "id, event_id, name, contact, password_version, ip, country, user_agent, \
-     created_at, last_seen, revoked_at";
+     created_at, last_seen, revoked_at, link_id";
 
 fn guest_from_row(r: &Row<'_>) -> rusqlite::Result<GuestRow> {
     Ok(GuestRow {
@@ -22,6 +22,7 @@ fn guest_from_row(r: &Row<'_>) -> rusqlite::Result<GuestRow> {
         created_at: r.get(8)?,
         last_seen: r.get(9)?,
         revoked_at: r.get(10)?,
+        link_id: r.get(11)?,
     })
 }
 
@@ -41,8 +42,8 @@ impl Store {
         let conn = self.conn();
         conn.execute(
             "INSERT INTO guests (event_id, name, contact, token_hash, password_version, ip, country,
-                                 user_agent, created_at, last_seen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+                                 user_agent, created_at, last_seen, link_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)",
             params![
                 g.event_id,
                 g.name,
@@ -52,7 +53,8 @@ impl Store {
                 g.ip,
                 g.country,
                 g.user_agent,
-                g.now
+                g.now,
+                g.link_id
             ],
         )
         .db()?;
@@ -103,7 +105,7 @@ impl Store {
         let mut stmt = conn
             .prepare(
                 "SELECT g.id, g.event_id, g.name, g.contact, g.password_version, g.ip, g.country,
-                        g.user_agent, g.created_at, g.last_seen, g.revoked_at,
+                        g.user_agent, g.created_at, g.last_seen, g.revoked_at, g.link_id,
                         COALESCE(c.searches, 0), COALESCE(c.views, 0), COALESCE(c.downloads, 0)
                  FROM guests g
                  LEFT JOIN (
@@ -123,9 +125,9 @@ impl Store {
             .query_map([event], |r| {
                 Ok(GuestSummary {
                     guest: guest_from_row(r)?,
-                    searches: r.get(11)?,
-                    views: r.get(12)?,
-                    downloads: r.get(13)?,
+                    searches: r.get(12)?,
+                    views: r.get(13)?,
+                    downloads: r.get(14)?,
                 })
             })
             .db()?;

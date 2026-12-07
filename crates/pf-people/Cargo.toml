@@ -6,3 +6,4 @@ publish.workspace = true
 
 [dependencies]
 pf-core.workspace = true
+pf-analysis.workspace = true

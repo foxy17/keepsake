@@ -131,6 +131,7 @@ pub(super) async fn enter(
         country: client.country.clone(),
         user_agent: (!client.user_agent.is_empty()).then(|| client.user_agent.clone()),
         now: now(),
+        link_id: None,
     };
     let guest = db(&state, move |s| s.create_guest(new_guest)).await?;
     let entry = super::log_entry(ev.id, Some(guest.id), LogKind::Enter, json!({}), &client);
@@ -142,6 +143,8 @@ pub(super) async fn enter(
         Json(GuestSessionInfo {
             name,
             has_selfie: false,
+            family_count: None,
+            link_label: None,
         }),
     ))
 }

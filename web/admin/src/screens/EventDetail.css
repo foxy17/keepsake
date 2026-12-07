@@ -39,3 +39,56 @@
   overflow-wrap: anywhere;
   padding-bottom: var(--space-2);
 }
+
+/* The waiting count on the Uploads tab. */
+.uploads-badge {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* In the phone dock the count sits on the icon's corner, so the label keeps its width. */
+.dock-item .uploads-badge {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 6px);
+  margin: 0;
+  font-size: 0.65rem;
+}
+.dock-item:has(.uploads-badge) {
+  position: relative;
+}
+
+/*
+ * The phone dock of an event has seven sections. They share the width while every label fits
+ * (390 px); below that each keeps its label's full width and the dock scrolls sideways (the page
+ * keeps the active one in view). A shadow at an edge says more sections are off that side.
+ */
+.dock.event-dock {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  background:
+    linear-gradient(to right, var(--surface) 40%, transparent) left / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 40%, transparent) right / 28px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--shadow-ink) 32%, transparent), transparent) left / 16px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--shadow-ink) 32%, transparent), transparent) right / 16px 100% no-repeat scroll,
+    var(--surface);
+}
+.dock.event-dock::-webkit-scrollbar {
+  display: none;
+}
+.dock.event-dock .dock-item {
+  flex: 1 0 0;
+  min-width: max-content;
+  padding-inline: 4px;
+  white-space: nowrap;
+}

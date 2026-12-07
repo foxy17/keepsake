@@ -2,7 +2,8 @@
 //!
 //! `scope=mine`: the guest's matches, best score first; recomputing them also refreshes the
 //! guest's allowed set. `scope=all`: the whole event by `rel_path`, only when the owner allows it.
-//! Both list only photos shared with guests; the totals count only those.
+//! Both list only photos shared with guests; the totals count only those. `scope=family`,
+//! `together` and `link` are not built yet (501); `show_hidden` is accepted and not used yet.
 
 use std::collections::HashMap;
 
@@ -31,6 +32,14 @@ fn bad_query(_: QueryRejection) -> ApiError {
     invalid("Unrecognised query.")
 }
 
+fn not_built() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_IMPLEMENTED,
+        "not_implemented",
+        "Not built yet.",
+    )
+}
+
 fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -41,6 +50,7 @@ pub(super) async fn photos(
     query: Result<Query<PhotosQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoPage>> {
     let Query(q) = query.map_err(bad_query)?;
+    let _show_hidden = q.show_hidden;
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
     let event = session.event.id;
@@ -64,6 +74,8 @@ pub(super) async fn photos(
                     width: p.width,
                     height: p.height,
                     score: None,
+                    similar: None,
+                    hidden: None,
                 })
                 .collect();
             (items, total, end)
@@ -87,15 +99,20 @@ pub(super) async fn photos(
                     id: p.id,
                     width: p.width,
                     height: p.height,
+                    similar: None,
+                    hidden: None,
                 })
                 .collect();
             (items, total, end)
         }
+        Scope::Family | Scope::Together | Scope::Link => return Err(not_built()),
     };
     Ok(Json(PhotoPage {
         items,
         total,
         next_offset: (end < total).then_some(end),
+        hidden_count: None,
+        all_count: None,
     }))
 }
 
@@ -103,6 +120,7 @@ pub(super) async fn photos(
 pub(super) struct IdsQuery {
     scope: Scope,
     adjust: Option<i8>,
+    show_hidden: Option<bool>,
 }
 
 pub(super) async fn photo_ids(
@@ -111,6 +129,7 @@ pub(super) async fn photo_ids(
     query: Result<Query<IdsQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoIds>> {
     let Query(q) = query.map_err(bad_query)?;
+    let _show_hidden = q.show_hidden;
     let ids = match q.scope {
         Scope::All => {
             if !session.event.allow_all_photos {
@@ -124,6 +143,7 @@ pub(super) async fn photo_ids(
             .into_iter()
             .map(|m| m.photo_id)
             .collect(),
+        Scope::Family | Scope::Together | Scope::Link => return Err(not_built()),
     };
     Ok(Json(PhotoIds { ids }))
 }

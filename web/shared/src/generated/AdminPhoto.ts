@@ -12,4 +12,8 @@ burst_id?: number,
 /**
  * Hidden from guests' "All photos" as a weak frame of its burst.
  */
-hidden?: boolean, };
+hidden?: boolean, 
+/**
+ * The owner chose to show this hidden photo to guests after all.
+ */
+unhidden?: boolean, };

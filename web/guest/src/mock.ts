@@ -1,13 +1,21 @@
-import type { EventPublic, GuestSessionInfo, GuestUploads, PhotoItem, SelfieStatus } from '@photofinder/shared';
-import { ApiError, type GuestApi } from './api';
+import type { EventPublic, GuestSessionInfo, GuestUploads, PhotoItem, PhotoPage, Scope, SelfieStatus } from '@photofinder/shared';
+import { ApiError, type GuestApi, LINK_GONE } from './api';
+import { isJpegOrPng } from './lib/uploadQueue';
 
 // An in-memory GuestApi for tests and `npm run dev:mock`. The password is `demo`. Uploads are
-// open: 50 photos per guest of at most 40 MB, JPEG or PNG (decided by the blob's type here).
+// open: 50 photos per guest of at most 40 MB, JPEG or PNG (decided by the first bytes, as the
+// server does). Bursts collapse ("+N similar"): photos 1 to 60 come in bursts of three every
+// ten photos (1-3, 11-13, ...), led by the first frame; the third frame is a hidden shot.
+// Guests may add up to 6 family members. `?k=demo-link` (MOCK_LINK) is a live person link
+// labelled "Photos picked for you"; any other token is dead.
 
 const PHOTO_COUNT = 150;
 const MOCK_PASSWORD = 'demo';
 const UPLOAD_LIMIT = 50;
 const UPLOAD_MAX_BYTES = 40 * 1024 * 1024;
+const FAMILY_MAX = 6;
+export const MOCK_LINK = 'demo-link';
+const LINK_LABEL = 'Photos picked for you';
 
 const PALETTES: [string, string, string][] = [
   ['#f6dcc4', '#c4785e', '#8e4b3a'],
@@ -91,14 +99,86 @@ function item(id: number, score: number | null): PhotoItem {
   return { id, width: w, height: h, score };
 }
 
+/** The first photo of id's burst, or null when it is in none. */
+function burstOf(id: number): number | null {
+  return id <= 60 && (id - 1) % 10 < 3 ? id - ((id - 1) % 10) : null;
+}
+
+function isHiddenShot(id: number): boolean {
+  return burstOf(id) !== null && (id - 1) % 10 === 2;
+}
+
+/** Photos of the guest's family members: a stable set of 30 that overlaps the guest's own. */
+function familyIds(adjust: number): number[] {
+  return RANKED.slice(12, 42 + 4 * Math.max(-2, Math.min(2, adjust)));
+}
+
+/** The link's photos, by id. */
+function linkIds(): number[] {
+  return allIds().filter((id) => id % 4 === 1);
+}
+
+/**
+ * The guest lists' cleanup, as the server does it. Hidden shots leave lists that are not the
+ * guest's own (with `showHidden` they stay, marked), but a burst never disappears whole. The
+ * remaining frames of a burst become one tile led by its best frame (here the burst's first
+ * photo) or else the first listed; `similar` holds the rest in list order. A tile sits where its
+ * lead sorts in the list.
+ */
+function collapse(ids: number[], score: (id: number) => number | null, mode: EventPublic['cleanup'], own: boolean, showHidden: boolean) {
+  const hiding = mode === 'collapse_hide' && !own;
+  const hidden = new Set(
+    hiding
+      ? ids.filter((id) => isHiddenShot(id) && ids.some((o) => burstOf(o) === burstOf(id) && !isHiddenShot(o)))
+      : [],
+  );
+  const rows = showHidden ? ids : ids.filter((id) => !hidden.has(id));
+  const collapsing = mode !== undefined && mode !== 'off';
+  const groups: number[][] = [];
+  const groupOf = new Map<number, number[]>();
+  for (const id of rows) {
+    const burst = collapsing ? burstOf(id) : null;
+    const group = burst === null ? undefined : groupOf.get(burst);
+    if (group) {
+      group.push(id);
+      continue;
+    }
+    const fresh = [id];
+    groups.push(fresh);
+    if (burst !== null) groupOf.set(burst, fresh);
+  }
+  const toItem = (id: number) => {
+    const it = item(id, score(id));
+    if (hidden.has(id)) it.hidden = true;
+    return it;
+  };
+  const position = new Map(ids.map((id, i) => [id, i]));
+  const tiles = groups
+    .map((group) => {
+      const lead = group.find((id) => id === burstOf(id)) ?? group[0];
+      const tile = toItem(lead);
+      const rest = group.filter((id) => id !== lead);
+      if (rest.length > 0) tile.similar = rest.map(toItem);
+      return tile;
+    })
+    .sort((a, b) => position.get(a.id)! - position.get(b.id)!);
+  return { tiles, hiddenCount: hidden.size, allCount: ids.length };
+}
+
 const delay = (ms: number) =>
   import.meta.env.MODE === 'test' ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, ms));
 
-export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
+/** `settings` changes the mock event (for example `cleanup` or `guest_family`); `overrides` replace methods. */
+export function mockGuestApi(overrides: Partial<GuestApi> = {}, settings: Partial<EventPublic> = {}): GuestApi {
   let session: GuestSessionInfo | null = null;
   let polls = 0;
   let uploadsUsed = 0;
   let nextUploadId = 1;
+  let familyCount = 0;
+  /** The selfie being searched is of a family member. */
+  let addingMember = false;
+  let viaLink = false;
+  const notMe = new Set<number>();
 
   const event: EventPublic = {
     slug: 'demo',
@@ -111,6 +191,9 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
     download_mode: 'originals',
     session: null,
     uploads_open: true,
+    guest_family: true,
+    cleanup: 'collapse',
+    ...settings,
   };
   const uploadsInfo = (): GuestUploads => ({
     open: event.uploads_open === true,
@@ -119,20 +202,55 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
     max_bytes: UPLOAD_MAX_BYTES,
   });
 
+  const own = (scope: Scope) => scope === 'mine' || scope === 'family' || scope === 'together';
+  /** Every frame of a list, in list order (before cleanup). */
+  const listIds = (scope: Scope, adjust: number): number[] => {
+    switch (scope) {
+      case 'all':
+        return allIds();
+      case 'link':
+        if (!viaLink) throw new ApiError(404, 'not_found', 'Not found.');
+        return linkIds();
+      case 'mine':
+        return mineIds(adjust).filter((id) => !notMe.has(id));
+      case 'family':
+      case 'together': {
+        if (!event.guest_family) throw new ApiError(403, 'family_off', 'Adding family members is turned off for this album.');
+        if (!session?.has_selfie) throw new ApiError(409, 'no_selfie', 'Take a selfie to find your photos.');
+        if (familyCount === 0) throw new ApiError(409, 'no_family', 'Add a family member first.');
+        const mine = mineIds(adjust);
+        const family = familyIds(adjust);
+        const ids = scope === 'family' ? [...new Set([...mine, ...family])] : mine.filter((id) => family.includes(id));
+        return ids.filter((id) => !notMe.has(id));
+      }
+    }
+  };
+  const score = (scope: Scope, ids: number[]) => (id: number) => (own(scope) ? 0.8 - ids.indexOf(id) * 0.005 : null);
+
   const base: GuestApi = {
-    async event() {
+    async event(linkToken) {
       await delay(250);
-      return { ...event, session };
+      return { ...event, session, ...(linkToken !== undefined ? { link_ok: linkToken === MOCK_LINK } : {}) };
     },
     async enter(req) {
       await delay(500);
       if (!req.name.trim()) throw new ApiError(422, 'name_required', 'name required');
       if (req.password !== MOCK_PASSWORD) throw new ApiError(401, 'wrong_password', 'wrong password');
-      session = { name: req.name.trim(), has_selfie: false };
+      if (req.link != null && req.link !== MOCK_LINK) throw new ApiError(410, 'link_gone', LINK_GONE);
+      viaLink = req.link === MOCK_LINK;
+      familyCount = 0;
+      notMe.clear();
+      session = { name: req.name.trim(), has_selfie: false, ...(viaLink ? { link_label: LINK_LABEL } : {}) };
       return session;
     },
-    async uploadSelfie() {
+    async uploadSelfie(_jpeg, opts = {}) {
       await delay(400);
+      if (opts.member) {
+        if (!event.guest_family) throw new ApiError(403, 'family_off', 'Adding family members is turned off for this album.');
+        if (!session?.has_selfie) throw new ApiError(409, 'no_selfie', 'Take a selfie to find your photos.');
+        if (familyCount >= FAMILY_MAX) throw new ApiError(409, 'family_full', 'You have added as many family members as this album allows.');
+      }
+      addingMember = opts.member === true;
       polls = 0;
       return { ticket: `mock-${Date.now()}` };
     },
@@ -141,23 +259,44 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
       polls += 1;
       if (polls <= 3) return { state: 'queued', position: 4 - polls };
       if (polls === 4) return { state: 'processing' };
-      if (session) session = { ...session, has_selfie: true };
-      return { state: 'done', match_count: mineIds(0).length };
+      if (polls === 5 && addingMember) {
+        familyCount++;
+        if (session) session = { ...session, family_count: familyCount };
+        return { state: 'done', match_count: familyIds(0).length };
+      }
+      if (polls === 5 && session) session = { ...session, has_selfie: true };
+      return { state: 'done', match_count: addingMember ? familyIds(0).length : mineIds(0).length };
     },
-    async photos({ scope, offset, limit, adjust }) {
+    async photos({ scope, offset, limit, adjust, showHidden = false }): Promise<PhotoPage> {
       await delay(300);
-      const ids = scope === 'mine' ? mineIds(adjust) : allIds();
-      const slice = ids.slice(offset, offset + limit);
+      const ids = listIds(scope, adjust);
+      const { tiles, hiddenCount, allCount } = collapse(ids, score(scope, ids), event.cleanup, own(scope), showHidden);
+      const slice = tiles.slice(offset, offset + limit);
       const end = offset + slice.length;
-      return {
-        items: slice.map((id, i) => item(id, scope === 'mine' ? 0.8 - (offset + i) * 0.005 : null)),
-        total: ids.length,
-        next_offset: end < ids.length ? end : null,
-      };
+      const page: PhotoPage = { items: slice, total: tiles.length, next_offset: end < tiles.length ? end : null };
+      if (event.cleanup !== undefined && event.cleanup !== 'off') Object.assign(page, { hidden_count: hiddenCount, all_count: allCount });
+      return page;
     },
-    async photoIds(scope, adjust) {
+    async photoIds(scope, adjust, showHidden = false) {
       await delay(200);
-      return { ids: scope === 'mine' ? mineIds(adjust) : allIds() };
+      const ids = listIds(scope, adjust);
+      if (own(scope)) return { ids };
+      return { ids: collapse(ids, () => null, event.cleanup, false, showHidden).tiles.map((t) => t.id) };
+    },
+    async family() {
+      await delay(100);
+      return { count: familyCount, max: FAMILY_MAX };
+    },
+    async clearFamily() {
+      await delay(100);
+      familyCount = 0;
+      if (session) session = { ...session, family_count: 0 };
+      return { count: 0, max: FAMILY_MAX };
+    },
+    async notMe(photoId, value) {
+      await delay(100);
+      if (value) notMe.add(photoId);
+      else notMe.delete(photoId);
     },
     async heartbeat() {
       return null;
@@ -176,7 +315,7 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
       if (!event.uploads_open) throw new ApiError(403, 'uploads_off', 'Adding photos is turned off for this album.');
       if (uploadsUsed >= UPLOAD_LIMIT) throw new ApiError(409, 'upload_limit', 'You have added as many photos as this album allows.');
       if (file.size > UPLOAD_MAX_BYTES) throw new ApiError(413, 'too_large', 'This photo is too large.');
-      if (file.type !== 'image/jpeg' && file.type !== 'image/png') {
+      if (!(await isJpegOrPng(file))) {
         throw new ApiError(415, 'unsupported_type', 'Only JPEG and PNG photos can be added.');
       }
       // Four progress steps, a quarter of the file each.

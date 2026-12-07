@@ -9,13 +9,16 @@
 
 mod analysis;
 mod auth;
+mod cleanup;
 mod events;
 mod exclusion;
 mod guests;
 mod indexing;
+mod links;
 mod live;
 mod log;
 mod models;
+mod people;
 mod rebuild;
 mod settings;
 mod tunnel;
@@ -32,7 +35,7 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Json, Path, Query, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use pf_core::types::EventId;
 use pf_store::EventRow;
 use serde::de::DeserializeOwned;
@@ -77,6 +80,19 @@ pub fn router() -> Router<AppState> {
         .route("/events/{id}/uploads/{uid}/thumb", get(uploads::thumb))
         .route("/events/{id}/uploads/decide", post(uploads::decide))
         .route("/events/{id}/uploads/export", post(uploads::export))
+        .route("/events/{id}/people", get(people::list))
+        .route("/events/{id}/people/regroup", post(people::regroup))
+        .route("/events/{id}/people/merge", post(people::merge))
+        .route("/events/{id}/people/split", post(people::split))
+        .route("/events/{id}/people/distinct", post(people::distinct))
+        .route("/events/{id}/people/{pid}", patch(people::patch))
+        .route("/events/{id}/people/{pid}/photos", get(people::photos))
+        .route("/events/{id}/people/{pid}/faces", get(people::faces))
+        .route("/events/{id}/families/{fid}", patch(people::patch_family))
+        .route("/events/{id}/faces/{fid}/crop", get(people::face_crop))
+        .route("/events/{id}/links", get(links::list).post(links::create))
+        .route("/events/{id}/links/{lid}/revoke", post(links::revoke))
+        .route("/events/{id}/photos/unhide", post(cleanup::unhide))
         .route("/tunnel", get(tunnel::status).post(tunnel::command))
         .route("/tunnel/ack", post(tunnel::ack))
         .route("/live", get(live::live))

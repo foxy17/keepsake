@@ -8,22 +8,34 @@ import type {
   EventPatch,
   ExclusionRequest,
   ExclusionResult,
+  FamilyPatch,
+  FamilySummary,
   GlobalSettings,
   GlobalSettingsPatch,
   GuestAdmin,
   IndexAction,
   IndexErrorItem,
   IndexStatus,
+  LinkCreate,
   LiveStatus,
   LogPage,
   ModelsStatus,
+  PeopleList,
+  PersonFacePage,
+  PersonGroupFilter,
+  PersonPatch,
+  PersonSummary,
   PhotoAnalysis,
   PhotoFilter,
   PhotoFolder,
   RebuildAction,
   RebuildStatus,
+  ShareLink,
+  SplitRequest,
+  SplitResult,
   TunnelAction,
   TunnelStatus,
+  UnhideResult,
   UploadDecision,
   UploadExport,
   UploadPage,
@@ -55,6 +67,18 @@ export interface LogQuery extends LogFilter {
 /** Which page of an event's guest uploads to list (`GET /events/{id}/uploads`; default `pending`, oldest first). */
 export interface UploadQuery {
   status?: UploadStatus;
+  offset?: number;
+  limit?: number;
+}
+
+/** Which of a person's photos to list (`GET /events/{id}/people/{pid}/photos`). */
+export interface PersonPhotoQuery {
+  /** By the photo's number of main subjects. */
+  group?: PersonGroupFilter;
+  /** Other people who must also be main subjects of the photo. */
+  with?: number[];
+  /** Only photos where the person is a main subject. */
+  mainOnly?: boolean;
   offset?: number;
   limit?: number;
 }
@@ -99,6 +123,20 @@ export interface AdminApi {
   uploadThumbUrl(id: number, uploadId: number): string;
   decideUploads(id: number, ids: number[], approve: boolean): Promise<UploadDecision>;
   exportUploads(id: number, dest: string): Promise<UploadExport>;
+  people(id: number): Promise<PeopleList>;
+  regroupPeople(id: number): Promise<PeopleList>;
+  patchPerson(id: number, personId: number, patch: PersonPatch): Promise<PersonSummary>;
+  personPhotos(id: number, personId: number, q?: PersonPhotoQuery): Promise<AdminPhotoPage>;
+  personFaces(id: number, personId: number, q?: { offset?: number; limit?: number }): Promise<PersonFacePage>;
+  mergePeople(id: number, into: number, from: number[]): Promise<PersonSummary>;
+  splitFaces(id: number, body: SplitRequest): Promise<SplitResult>;
+  markDistinct(id: number, a: number, b: number): Promise<void>;
+  patchFamily(id: number, familyId: number, patch: FamilyPatch): Promise<FamilySummary>;
+  faceCropUrl(id: number, faceId: number): string;
+  links(id: number): Promise<ShareLink[]>;
+  createLink(id: number, body: LinkCreate): Promise<ShareLink>;
+  revokeLink(id: number, linkId: number): Promise<ShareLink>;
+  setUnhidden(id: number, photoIds: number[], unhidden: boolean): Promise<UnhideResult>;
 }
 
 /** A failed request. `code` is the server's machine code (`wrong_password`, …), `network` or `http_<status>`. */
@@ -198,6 +236,30 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     uploadThumbUrl: (id, uploadId) => `${base}/events/${id}/uploads/${uploadId}/thumb`,
     decideUploads: (id, ids, approve) => post(`/events/${id}/uploads/decide`, { ids, approve }),
     exportUploads: (id, dest) => post(`/events/${id}/uploads/export`, { dest }),
+    people: (id) => get(`/events/${id}/people`),
+    regroupPeople: (id) => post(`/events/${id}/people/regroup`),
+    patchPerson: (id, personId, patch) => call('PATCH', `/events/${id}/people/${personId}`, patch),
+    personPhotos: (id, personId, q = {}) =>
+      get(
+        `/events/${id}/people/${personId}/photos${query({
+          group: q.group,
+          with: q.with?.join(','),
+          main_only: q.mainOnly === undefined ? undefined : String(q.mainOnly),
+          offset: q.offset,
+          limit: q.limit,
+        })}`,
+      ),
+    personFaces: (id, personId, q = {}) =>
+      get(`/events/${id}/people/${personId}/faces${query({ offset: q.offset, limit: q.limit })}`),
+    mergePeople: (id, into, from) => post(`/events/${id}/people/merge`, { into, from }),
+    splitFaces: (id, body) => post(`/events/${id}/people/split`, body),
+    markDistinct: (id, a, b) => post(`/events/${id}/people/distinct`, { a, b }),
+    patchFamily: (id, familyId, patch) => call('PATCH', `/events/${id}/families/${familyId}`, patch),
+    faceCropUrl: (id, faceId) => `${base}/events/${id}/faces/${faceId}/crop`,
+    links: (id) => get(`/events/${id}/links`),
+    createLink: (id, body) => post(`/events/${id}/links`, body),
+    revokeLink: (id, linkId) => post(`/events/${id}/links/${linkId}/revoke`),
+    setUnhidden: (id, photoIds, unhidden) => post(`/events/${id}/photos/unhide`, { photo_ids: photoIds, unhidden }),
   };
 }
 
@@ -235,6 +297,10 @@ export function errorText(e: unknown): string {
         return 'Face models are still loading';
       case 'not_found':
         return "That couldn't be found. It may have been deleted.";
+      case 'links_off':
+        return 'Person links are turned off for this event.';
+      case 'family_not_accepted':
+        return 'Accept this family before sharing it.';
       case 'unauthorized':
         return 'Please log in again.';
       default:

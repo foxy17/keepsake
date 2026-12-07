@@ -67,6 +67,7 @@ fn new_guest(event_id: EventId, name: &str, token: u8, now: i64) -> NewGuest {
         country: Some("IN".to_string()),
         user_agent: Some("Mozilla/5.0".to_string()),
         now,
+        link_id: None,
     }
 }
 
@@ -112,7 +113,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
 }
 
 #[test]
@@ -1062,7 +1063,7 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
     assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
     assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
     assert!(s.list_index_errors(1).unwrap().is_empty());
@@ -1312,4 +1313,155 @@ fn burst_and_hidden_filters_select_by_column() {
     );
     let row = s.get_photo(ev.id, b).unwrap().unwrap();
     assert_eq!((row.burst_id, row.auto_hidden), (Some(a), true));
+}
+
+// ---------------------------------------------------------------- people (migration 010)
+
+#[test]
+fn migration_010_keeps_existing_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    {
+        let conn = raw(&path);
+        for sql in [
+            include_str!("../migrations/001_init.sql"),
+            include_str!("../migrations/002_autoincrement_ids.sql"),
+            include_str!("../migrations/003_photo_exclusions.sql"),
+            include_str!("../migrations/004_heic.sql"),
+            include_str!("../migrations/005_event_theme.sql"),
+            include_str!("../migrations/006_derivative_rev.sql"),
+            include_str!("../migrations/007_event_settings.sql"),
+            include_str!("../migrations/008_analysis.sql"),
+            include_str!("../migrations/009_uploads.sql"),
+        ] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO events (id, slug, name, photo_dir, password_hash, created_at)
+                 VALUES (1, 'old', 'Old', 'C:/o', 'h', 1);
+             INSERT INTO photos (id, event_id, rel_path, file_size, mtime_ms, width, height,
+                                 face_count, indexed_at)
+                 VALUES (5, 1, 'a.jpg', 1, 1, 10, 10, 1, 1);
+             INSERT INTO faces (id, photo_id, event_id, x, y, w, h, det_score, embedding)
+                 VALUES (8, 5, 1, 0, 0, 1, 1, 0.9, x'00');
+             INSERT INTO guests (id, event_id, name, token_hash, password_version, created_at,
+                                 last_seen)
+                 VALUES (3, 1, 'Asha', x'01', 1, 1, 1);",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    let conn = raw(&path);
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 10);
+    for (table, n) in [("events", 1), ("photos", 1), ("faces", 1), ("guests", 1)] {
+        assert_eq!(count(&conn, table), n, "{table}");
+    }
+    let person: Option<i64> = conn
+        .query_row("SELECT person_id FROM faces WHERE id = 8", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(person, None);
+    for table in [
+        "persons",
+        "person_pins",
+        "person_distinct",
+        "merge_suggestions",
+        "families",
+        "family_members",
+        "share_links",
+        "guest_not_me",
+        "photo_unhide",
+    ] {
+        assert_eq!(count(&conn, table), 0, "{table}");
+    }
+    let guest = s.get_guest(3).unwrap().unwrap();
+    assert_eq!((guest.name.as_str(), guest.link_id), ("Asha", None));
+    let ev = s.get_event(1).unwrap().unwrap();
+    assert_eq!((ev.slug.as_str(), ev.people_rev), ("old", 0));
+    assert_eq!(s.get_photo(1, 5).unwrap().unwrap().face_count, 1);
+}
+
+#[test]
+fn a_guest_remembers_the_link_it_came_in_through() {
+    let s = store();
+    let ev = s.create_event(new_event("link", 1)).unwrap();
+    let plain = s.create_guest(new_guest(ev.id, "Asha", 1, 10)).unwrap();
+    assert_eq!(plain.link_id, None);
+    // The link id is not checked against `share_links`: a link that is gone grants nothing,
+    // and the guest row keeps the number only for counting visits.
+    let linked = s
+        .create_guest(NewGuest {
+            link_id: Some(42),
+            ..new_guest(ev.id, "Ravi", 2, 11)
+        })
+        .unwrap();
+    assert_eq!(linked.link_id, Some(42));
+    assert_eq!(s.get_guest(linked.id).unwrap().unwrap().link_id, Some(42));
+    assert_eq!(
+        s.find_guest_by_token(&[2; 32]).unwrap().unwrap().link_id,
+        Some(42)
+    );
+    let listed = s.list_guests(Some(ev.id)).unwrap();
+    assert!(listed.iter().any(|g| g.guest.link_id == Some(42)));
+    assert_eq!(ev.people_rev, 0);
+}
+
+#[test]
+fn changing_cleanup_bumps_the_list_revision() {
+    use pf_core::api::{CleanupMode, EventFeaturesPatch, Strictness};
+    let s = store();
+    let ev = s.create_event(new_event("rev", 1)).unwrap();
+    let patch = |f: EventFeaturesPatch| {
+        s.update_event(
+            ev.id,
+            EventUpdate {
+                features: Some(f),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.exclusion_rev(ev.id).unwrap()
+    };
+    assert_eq!(s.exclusion_rev(ev.id).unwrap(), 0);
+    let rev = patch(EventFeaturesPatch {
+        cleanup: Some(CleanupMode::CollapseHide),
+        ..Default::default()
+    });
+    assert_eq!(rev, 1, "cleanup changed");
+    let rev = patch(EventFeaturesPatch {
+        cleanup_strictness: Some(Strictness::Loose),
+        ..Default::default()
+    });
+    assert_eq!(rev, 2, "cleanup strictness changed");
+    let rev = patch(EventFeaturesPatch {
+        cleanup: Some(CleanupMode::CollapseHide),
+        cleanup_strictness: Some(Strictness::Loose),
+        ..Default::default()
+    });
+    assert_eq!(rev, 2, "the same values again");
+    let rev = patch(EventFeaturesPatch {
+        cleanup: Some(CleanupMode::Off),
+        cleanup_strictness: Some(Strictness::Strict),
+        ..Default::default()
+    });
+    assert_eq!(rev, 3, "both at once count once");
+    let rev = patch(EventFeaturesPatch {
+        uploads_enabled: Some(true),
+        people_strictness: Some(Strictness::Loose),
+        guest_family: Some(false),
+        ..Default::default()
+    });
+    assert_eq!(rev, 3, "other features");
+    s.update_event(
+        ev.id,
+        EventUpdate {
+            name: Some("Renamed".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(s.exclusion_rev(ev.id).unwrap(), 3, "not a feature");
 }
