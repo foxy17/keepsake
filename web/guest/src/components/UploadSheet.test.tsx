@@ -1,0 +1,94 @@
+import type { GuestUploads, UploadReceipt } from '@photofinder/shared';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { ApiError, type GuestApi, type UploadOptions } from '../api';
+import { mockGuestApi } from '../mock';
+import { UploadSheet } from './UploadSheet';
+
+const INFO: GuestUploads = { open: true, used: 3, limit: 50, max_bytes: 40 * 1024 * 1024 };
+
+function choose(files: File[]) {
+  const input = screen.getByTestId('upload-file') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  fireEvent.change(input);
+}
+
+const jpeg = (name: string) => new File([new Uint8Array(10)], name, { type: 'image/jpeg' });
+
+function show(overrides: Partial<GuestApi>, onSessionError = vi.fn(() => false), onClose = vi.fn()) {
+  const api = mockGuestApi({ uploads: async () => INFO, ...overrides });
+  render(<UploadSheet api={api} onClose={onClose} onSessionError={onSessionError} />);
+  return { api, onSessionError, onClose };
+}
+
+afterEach(cleanup);
+
+describe('UploadSheet', () => {
+  it('shows the allowance', async () => {
+    show({});
+    expect((await screen.findByTestId('upload-allowance')).textContent).toBe(
+      '3 of 50 added. The host looks at each photo before it joins the album.',
+    );
+    const input = screen.getByTestId('upload-file') as HTMLInputElement;
+    expect(input.type).toBe('file');
+    expect(input.accept).toBe('image/jpeg,image/png');
+    expect(input.multiple).toBe(true);
+    expect(screen.getByTestId('upload-done').textContent).toBe('Done');
+  });
+
+  it('says so when the album is not taking photos', async () => {
+    show({ uploads: async () => ({ ...INFO, open: false }) });
+    expect((await screen.findByTestId('upload-closed')).textContent).toBe('Adding photos has closed for this album.');
+    expect(screen.queryByTestId('upload-file')).toBeNull();
+  });
+
+  it("shows progress and the server's message for a refused photo", async () => {
+    let finish: ((r: UploadReceipt) => void) | null = null;
+    let progress: UploadOptions['onProgress'];
+    const uploadPhoto = vi.fn((_f: Blob, name: string, opts?: UploadOptions) => {
+      if (name === 'b.jpg') return Promise.reject(new ApiError(422, 'bad_image', 'That photo could not be read.'));
+      progress = opts?.onProgress;
+      return new Promise<UploadReceipt>((resolve) => (finish = resolve));
+    });
+    show({ uploadPhoto });
+    await screen.findByTestId('upload-allowance');
+    choose([jpeg('a.jpg'), jpeg('b.jpg')]);
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalledTimes(1));
+    act(() => progress?.(4, 10));
+    const [first, second] = screen.getAllByTestId('upload-item');
+    const bar = first.querySelector('progress') as HTMLProgressElement;
+    expect([bar.value, bar.max]).toEqual([4, 10]);
+    expect(first.dataset.state).toBe('sending');
+    expect(second.dataset.state).toBe('waiting');
+
+    await act(async () => finish?.({ id: 1, used: 4, limit: 50 }));
+    await waitFor(() => expect(screen.getAllByTestId('upload-item')[1].dataset.state).toBe('failed'));
+    expect(screen.getAllByTestId('upload-item')[0].dataset.state).toBe('done');
+    expect(screen.getAllByTestId('upload-item')[1].textContent).toContain('That photo could not be read.');
+    expect(screen.getByTestId('upload-allowance').textContent).toMatch(/^4 of 50 added\./);
+  });
+
+  it('a signed-out error leaves the sheet through onSessionError', async () => {
+    const signedOut = new ApiError(401, 'unauthorized', '');
+    const { onSessionError } = show({ uploadPhoto: async () => Promise.reject(signedOut) }, vi.fn(() => true));
+    await screen.findByTestId('upload-allowance');
+    choose([jpeg('a.jpg'), jpeg('b.jpg')]);
+    await waitFor(() => expect(onSessionError).toHaveBeenCalledWith(signedOut));
+    expect(onSessionError).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    const early = new ApiError(410, 'event_expired', 'This album has closed.');
+    const second = show({ uploads: async () => Promise.reject(early) }, vi.fn(() => true));
+    await waitFor(() => expect(second.onSessionError).toHaveBeenCalledWith(early));
+  });
+
+  it('Done stops the files still waiting and closes', async () => {
+    const uploadPhoto = vi.fn(() => new Promise<UploadReceipt>(() => {}));
+    const { onClose } = show({ uploadPhoto });
+    await screen.findByTestId('upload-allowance');
+    choose([jpeg('a.jpg'), jpeg('b.jpg')]);
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('upload-done'));
+    expect(onClose).toHaveBeenCalled();
+    expect(uploadPhoto).toHaveBeenCalledTimes(1);
+  });
+});

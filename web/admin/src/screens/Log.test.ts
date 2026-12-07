@@ -34,4 +34,9 @@ describe('describeEntry', () => {
     expect(describeEntry(entry('view', {}))).toBe('Viewed a photo');
     expect(describeEntry(entry('download', { name: '' }))).toBe('Downloaded a photo');
   });
+
+  it('describes an upload', () => {
+    expect(describeEntry(entry('upload', { upload_id: 3, name: 'IMG_1.jpg', bytes: 2_400_000 }))).toBe('Added a photo: IMG_1.jpg');
+    expect(describeEntry(entry('upload', {}))).toBe('Added a photo');
+  });
 });

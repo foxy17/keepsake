@@ -1,0 +1,137 @@
+/* Uploads tab: guests' photos waiting for approval, and the export of approved ones. */
+.uploads-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-4);
+}
+.uploads-toolbar .field {
+  margin: 0;
+  min-width: 180px;
+}
+.uploads-toolbar .pager {
+  margin-left: auto;
+}
+.uploads-status {
+  margin: 6px 0 0;
+  font-size: var(--text-small);
+  min-height: 1.4em;
+}
+.uploads-empty {
+  text-align: center;
+  padding: 36px 0 20px;
+  margin: 0;
+}
+.uploads-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 1fr));
+  gap: 12px;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.upload-tile {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  overflow: hidden;
+}
+.upload-tile.selected {
+  box-shadow: 0 0 0 3px var(--accent);
+  border-color: var(--accent);
+}
+.upload-pick {
+  position: relative;
+  display: grid;
+  cursor: pointer;
+}
+div.upload-pick {
+  cursor: default;
+}
+.upload-pick img,
+.upload-decided {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: var(--sunken);
+}
+.upload-decided {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+.upload-pick input[type='checkbox'] {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.upload-meta {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px 10px;
+  font-size: var(--text-small);
+  min-width: 0;
+}
+.upload-meta > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uploads-export {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.uploads-export h3 {
+  margin: 0 0 4px;
+}
+.uploads-export-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.uploads-export-row .field {
+  flex: 1 1 260px;
+  margin: 0;
+}
+.uploads-export-result {
+  margin: var(--space-2) 0 0;
+  font-weight: 600;
+}
+
+/* The waiting count on the event page's Uploads tab (EventDetail). */
+.uploads-badge {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* In the phone dock the count sits on the icon's corner, so the label keeps its width. */
+.dock-item .uploads-badge {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 6px);
+  margin: 0;
+  font-size: 0.65rem;
+}
+.dock-item:has(.uploads-badge) {
+  position: relative;
+}

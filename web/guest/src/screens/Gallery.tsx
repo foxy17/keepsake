@@ -5,6 +5,7 @@ import { ALL_PHOTOS_OFF, ApiError, errorMessage, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectBar } from '../components/SelectBar';
+import { UploadSheet } from '../components/UploadSheet';
 import { Viewer } from '../components/Viewer';
 import { DOWNLOADS_CLOSED } from '../lib/closed';
 import { Selection } from '../lib/selection';
@@ -78,9 +79,14 @@ function postZip(action: string, ids: number[]) {
   form.remove();
 }
 
-export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRev, store = null }: Props) {
+export function Gallery({ api, event: given, onSessionError, onRetake, onPage, photosRev, store = null }: Props) {
   const phone = usePhoneLayout();
   const [menu, setMenu] = useState(false);
+  const [adding, setAdding] = useState(false);
+  // The event as read again during the visit (downloads closed meanwhile); the app's copy until then.
+  const [reread, setReread] = useState<EventPublic | null>(null);
+  useEffect(() => setReread(null), [given]);
+  const event = reread ?? given;
   useEffect(() => { if (!phone) setMenu(false); }, [phone]);
   const [tab, setTab] = useState<Scope>('mine');
   const [adjust, setAdjust] = useState(() => readAdjust(event.slug));
@@ -130,6 +136,17 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
       setViewer(null);
       stopSelecting();
       setToast(ALL_PHOTOS_OFF);
+      return true;
+    }
+    if (e.code === 'downloads_closed') {
+      // Downloads closed while the link still works: hide the controls now, then read the event again.
+      setReread((ev) => ({ ...(ev ?? given), downloads_closed: true }));
+      stopSelecting();
+      setToast(DOWNLOADS_CLOSED);
+      api.event().then(
+        (fresh) => setReread({ ...fresh, downloads_closed: fresh.downloads_closed ?? false }),
+        () => {},
+      );
       return true;
     }
     return false;
@@ -348,11 +365,31 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
     </div>
   );
 
+  const uploadsOpen = event.uploads_open === true;
+  function openUploads() {
+    setMenu(false);
+    setAdding(true);
+  }
+  /** The sheet's refusals: the app's session errors, and the album no longer taking photos (the entry goes). */
+  function uploadError(e: unknown): boolean {
+    if (onSessionError(e)) return true;
+    if (e instanceof ApiError && (e.code === 'uploads_closed' || e.code === 'uploads_off')) {
+      setReread((ev) => ({ ...(ev ?? given), uploads_open: false }));
+    }
+    return false;
+  }
+
   return (
     <div class={`gallery${selecting ? ' has-selectbar' : dock ? ' has-dock' : ''}`}>
       <header class="topbar">
         <div class="topbar-row">
           <span class="topbar-title">{event.name}</span>
+          {!phone && uploadsOpen && (
+            <button type="button" class="link-btn topbar-action" data-testid="add-photos" style={{ marginLeft: 'auto' }}
+              onClick={openUploads}>
+              Add your photos
+            </button>
+          )}
           {(!phone || (allOff && !selecting)) && select}
           {!phone && closedNote}
           {phone && (
@@ -365,8 +402,12 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
         {!phone && tabs}
       </header>
       {phone && menu && <Dialog sheet title="Album menu" onClose={() => setMenu(false)}>
+        {uploadsOpen && (
+          <button type="button" class="sheet-action" data-testid="add-photos" onClick={openUploads}><Icon name="sharing" />Add your photos</button>
+        )}
         <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
       </Dialog>}
+      {adding && <UploadSheet api={api} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
         {(allOff || phone) && (

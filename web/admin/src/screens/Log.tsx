@@ -44,6 +44,10 @@ export function describeEntry(e: LogEntry): string {
       const n = num(field(e, 'count'));
       return (n === null ? 'Downloaded a zip' : `Downloaded ${plural(n, 'photo')} as a zip`) + smaller;
     }
+    case 'upload': {
+      const name = str(field(e, 'name'));
+      return name ? `Added a photo: ${name}` : 'Added a photo';
+    }
     default:
       return e.kind;
   }
