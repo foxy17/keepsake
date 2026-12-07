@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use pf_core::config::{EMBED_DIM, MAX_DECODE_PIXELS};
+use pf_core::sources::is_upload;
 use pf_core::types::{AnalyzeOpts, EventId, PhotoId};
 use pf_core::{Error, FaceAnalyzer, InferenceGate, Result};
 use pf_imaging::RgbImage;
@@ -24,7 +25,7 @@ use pf_store::{IndexErrorRow, NewFace, NewPhoto, Store};
 use tokio::sync::Notify;
 
 use crate::manager::JobCell;
-use crate::scan::{abs_path, mtime_ms};
+use crate::scan::{mtime_ms, source_path};
 use crate::{FileEntry, cache_paths, full_copy_path};
 
 /// A one-way stop signal that async code can wait on.
@@ -76,7 +77,10 @@ pub(crate) struct Transient {
 /// Everything the workers of one run share.
 pub(crate) struct RunCtx {
     pub event: EventId,
+    /// The event's photo folder.
     pub dir: PathBuf,
+    /// `<data>/uploads`: approved uploads are read from below it.
+    pub uploads_dir: PathBuf,
     pub store: Store,
     pub registry: Arc<SearchRegistry>,
     pub gate: Arc<InferenceGate>,
@@ -135,7 +139,7 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
     if !wait_gate(&ctx.gate, &ctx.cancel).await {
         return Ok(Step::Abandoned);
     }
-    let path = abs_path(&ctx.dir, &work.file.rel_path);
+    let (_, path) = source_path(&ctx.dir, &ctx.uploads_dir, ctx.event, &work.file.rel_path);
     let bytes = blocking(move || Ok(std::fs::read(&path)?))
         .await
         .map_err(Failure::Environment)?;
@@ -261,14 +265,15 @@ pub(crate) async fn wait_gate(gate: &InferenceGate, cancel: &Cancel) -> bool {
     }
 }
 
-/// Records or counts a failed file. Returns `false` if the photo folder itself is gone.
+/// Records or counts a failed file. Returns `false` if the photo folder itself is gone (judged
+/// only for a file of the photo folder: a lost uploads folder fails just its own files).
 async fn handle_failure(ctx: &Arc<RunCtx>, work: &Work, failure: Failure) -> bool {
     let file = &work.file;
     let (err, content) = match failure {
         Failure::Content(err) => (err, true),
         Failure::Environment(err) => (err, false),
     };
-    let path = abs_path(&ctx.dir, &file.rel_path);
+    let (source, path) = source_path(&ctx.dir, &ctx.uploads_dir, ctx.event, &file.rel_path);
     let unchanged = blocking(move || Ok(std::fs::metadata(&path)?))
         .await
         .is_ok_and(|m| m.is_file() && m.len() == file.file_size && mtime_ms(&m) == file.mtime_ms);
@@ -298,10 +303,10 @@ async fn handle_failure(ctx: &Arc<RunCtx>, work: &Work, failure: Failure) -> boo
         return true;
     }
 
-    let dir = ctx.dir.clone();
-    if blocking(move || Ok(std::fs::read_dir(&dir)?))
-        .await
-        .is_err()
+    if !is_upload(&file.rel_path)
+        && blocking(move || Ok(std::fs::read_dir(&source)?))
+            .await
+            .is_err()
     {
         return false;
     }

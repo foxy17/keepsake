@@ -1,17 +1,24 @@
 //! `IndexManager`: one background job per event, with start/pause/resume and status, and at
 //! most one thumbnail rebuild per event, never alongside that event's indexing job.
+//!
+//! A job indexes two sources: the event's photo folder (read-only), and the guest uploads the
+//! owner approved, which live in the data folder and are stored under `UPLOAD_PREFIX`
+//! (`pf_core::sources`).
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use pf_core::api::{IndexState, IndexStatus, RebuildState, RebuildStatus};
+use pf_core::config::UPLOAD_PREFIX;
+use pf_core::sources::{approved_dir, is_upload};
 use pf_core::types::EventId;
 use pf_core::{Error, FaceAnalyzer, Result};
-use pf_store::PhotoFile;
+use pf_store::{IndexErrorRow, PhotoFile};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::progress::Progress;
@@ -27,11 +34,17 @@ pub(crate) struct Job {
     running: bool,
     /// `start` arrived while a paused run was still winding down: run again instead of pausing.
     restart: bool,
+    /// `start_when_free` arrived while a pass was running: after a pass that ends `Done`, run
+    /// one more (it lists the folders again, so it sees files added since the last listing).
+    again: bool,
     cancel: Arc<Cancel>,
     handle: Option<JoinHandle<()>>,
 }
 
 pub(crate) type JobCell = Arc<Mutex<Job>>;
+
+/// How often a waiter of `start_when_free` tries to start indexing again.
+const WAIT_RETRY: Duration = Duration::from_secs(2);
 
 /// How one pass over the folder ended.
 enum Outcome {
@@ -42,13 +55,15 @@ enum Outcome {
 
 /// Owns the background indexing jobs and thumbnail rebuilds, at most one of each per event.
 ///
-/// Lock order: `jobs`, then `rebuilds`, then a single job or rebuild cell. Starting either kind
-/// of job checks the other while holding `jobs`, so two starts arriving together cannot both
-/// pass.
+/// Lock order: `waiters`, then `jobs`, then `rebuilds`, then a single job or rebuild cell.
+/// Starting either kind of job checks the other while holding `jobs`, so two starts arriving
+/// together cannot both pass.
 pub struct IndexManager {
     deps: IndexerDeps,
     jobs: Mutex<HashMap<EventId, JobCell>>,
     rebuilds: Mutex<HashMap<EventId, RebuildCell>>,
+    /// At most one task per event waiting to start indexing (`start_when_free`).
+    waiters: Mutex<HashMap<EventId, JoinHandle<()>>>,
 }
 
 impl IndexManager {
@@ -57,6 +72,7 @@ impl IndexManager {
             deps,
             jobs: Mutex::new(HashMap::new()),
             rebuilds: Mutex::new(HashMap::new()),
+            waiters: Mutex::new(HashMap::new()),
         })
     }
 
@@ -65,6 +81,12 @@ impl IndexManager {
     /// unknown event, `Err(Invalid("rebuild_running"))` while the event's thumbnails are being
     /// rebuilt.
     pub fn start(self: &Arc<Self>, event: EventId) -> Result<()> {
+        self.launch(event, false)
+    }
+
+    /// `start`; with `again`, a running pass is asked for one more pass instead of being left
+    /// alone.
+    fn launch(self: &Arc<Self>, event: EventId, again: bool) -> Result<()> {
         let analyzer = self
             .deps
             .analyzer
@@ -87,19 +109,24 @@ impl IndexManager {
                 progress: Progress::scanning(Instant::now()),
                 running: false,
                 restart: false,
+                again: false,
                 cancel: Arc::default(),
                 handle: None,
             }))
         }));
         let mut job = cell.lock();
         if job.running {
-            if job.cancel.is_cancelled() {
+            if again {
+                // Never undoes a pause: `drive` ignores it after a pass that did not finish.
+                job.again = true;
+            } else if job.cancel.is_cancelled() {
                 job.restart = true;
             }
             return Ok(());
         }
         job.running = true;
         job.restart = false;
+        job.again = false;
         job.cancel = Arc::default();
         job.progress = Progress::scanning(Instant::now());
         let mgr = Arc::clone(self);
@@ -108,6 +135,50 @@ impl IndexManager {
             mgr.drive(event, task_cell, analyzer).await;
         }));
         Ok(())
+    }
+
+    /// Indexes `event` as soon as nothing else is running on it: starts now, or asks a running
+    /// indexing job for one more pass, or waits for a rebuild (or another job that refuses
+    /// indexing with `*_running`) to end, trying again every [`WAIT_RETRY`]. One waiter per
+    /// event. Without models, or for an unknown event, the request is logged and dropped: the
+    /// next manual start picks the files up.
+    pub fn start_when_free(self: &Arc<Self>, event: EventId) {
+        match self.launch(event, true) {
+            Ok(()) => {}
+            Err(Error::Invalid(code)) if code.ends_with("_running") => {
+                if let Entry::Vacant(slot) = self.waiters.lock().entry(event) {
+                    slot.insert(tokio::spawn(Arc::clone(self).wait_and_start(event)));
+                }
+            }
+            Err(err) => tracing::info!("not indexing event {event} now: {err}"),
+        }
+    }
+
+    /// True while a `start_when_free` waiter exists for `event`. For tests.
+    #[doc(hidden)]
+    pub fn waiting(&self, event: EventId) -> bool {
+        self.waiters.lock().contains_key(&event)
+    }
+
+    /// A waiter: tries to start indexing every [`WAIT_RETRY`] until it starts, or fails for
+    /// another reason than a running job, or the waiter is dropped by `forget`. It holds
+    /// `waiters` while it tries, so `forget` (which removes it first) never sees a job appear
+    /// after it.
+    async fn wait_and_start(self: Arc<Self>, event: EventId) {
+        loop {
+            tokio::time::sleep(WAIT_RETRY).await;
+            let mut waiters = self.waiters.lock();
+            if !waiters.contains_key(&event) {
+                return;
+            }
+            match self.launch(event, true) {
+                Err(Error::Invalid(code)) if code.ends_with("_running") => continue,
+                Ok(()) => {}
+                Err(err) => tracing::info!("not indexing event {event} after waiting: {err}"),
+            }
+            waiters.remove(&event);
+            return;
+        }
     }
 
     /// Asks the event's workers to finish their current photo, then stop.
@@ -150,6 +221,16 @@ impl IndexManager {
     /// Stops the event's indexing job and thumbnail rebuild and waits for them to finish;
     /// call before deleting an event.
     pub async fn forget(&self, event: EventId) {
+        // The waiter first: once it is gone no new job can appear.
+        let waiter = self.waiters.lock().remove(&event);
+        if let Some(waiter) = waiter {
+            waiter.abort();
+            if let Err(err) = waiter.await
+                && !err.is_cancelled()
+            {
+                tracing::warn!("index waiter for event {event} ended abnormally: {err}");
+            }
+        }
         let index = self.jobs.lock().remove(&event).and_then(|cell| {
             let mut job = cell.lock();
             job.restart = false;
@@ -240,10 +321,17 @@ impl IndexManager {
             let mut job = cell.lock();
             if job.restart {
                 job.restart = false;
+                job.again = false;
                 job.cancel = Arc::default();
                 job.progress = Progress::scanning(Instant::now());
                 continue;
             }
+            if job.again && matches!(outcome, Outcome::Done) && !job.cancel.is_cancelled() {
+                job.again = false;
+                job.progress = Progress::scanning(Instant::now());
+                continue;
+            }
+            job.again = false;
             match outcome {
                 Outcome::Done => job.progress.finish(IndexState::Done, None),
                 Outcome::Paused => job.progress.finish(IndexState::Paused, None),
@@ -271,7 +359,8 @@ impl IndexManager {
     ) -> Outcome {
         let store = self.deps.store.clone();
         let cache_dir = self.deps.cache_dir.clone();
-        let scanned = blocking(move || scan(&store, event, &cache_dir)).await;
+        let uploads_dir = self.deps.uploads_dir.clone();
+        let scanned = blocking(move || scan(&store, event, &cache_dir, &uploads_dir)).await;
         let (dir, scanned) = match scanned {
             Ok(Scan::Ready { dir, scanned }) => (dir, scanned),
             Ok(Scan::Refused { message, indexed }) => {
@@ -285,6 +374,7 @@ impl IndexManager {
         let Scanned {
             diff,
             unreadable,
+            unreadable_uploads,
             stale_errors,
         } = scanned;
         let work: VecDeque<Work> = diff
@@ -344,6 +434,7 @@ impl IndexManager {
             let ctx = Arc::new(RunCtx {
                 event,
                 dir: dir.clone(),
+                uploads_dir: self.deps.uploads_dir.clone(),
                 store: self.deps.store.clone(),
                 registry: Arc::clone(&self.deps.registry),
                 gate: Arc::clone(&self.deps.gate),
@@ -388,6 +479,13 @@ impl IndexManager {
                 plural(unreadable, "item")
             ));
         }
+        if unreadable_uploads > 0 {
+            problems.push(
+                "Part of the guest uploads folder could not be read; uploaded photos were kept \
+                 and will be checked again on the next scan"
+                    .into(),
+            );
+        }
         if problems.is_empty() {
             Outcome::Done
         } else {
@@ -416,33 +514,91 @@ enum Scan {
     },
 }
 
-/// `cache_dir` (thumbnails, previews and JPEG copies) is never listed, even inside the photo
-/// folder. A converted photo whose JPEG copy is missing (or empty, as a crash can leave it on a
-/// filesystem that commits the rename before the data) is indexed again.
-fn scan(store: &pf_store::Store, event: EventId, cache_dir: &Path) -> Result<Scan> {
+/// Lists the photo folder and the approved uploads and diffs each against the photos and
+/// errors of its own source. The guards are judged on the photo folder alone, as before uploads
+/// existed. `cache_dir` and `uploads_dir` (the app's own files) are never listed as photo-folder
+/// files, even inside it. A converted photo whose JPEG copy is missing (or empty, as a crash can
+/// leave it on a filesystem that commits the rename before the data) is indexed again.
+fn scan(
+    store: &pf_store::Store,
+    event: EventId,
+    cache_dir: &Path,
+    uploads_dir: &Path,
+) -> Result<Scan> {
     let row = store.get_event(event)?.ok_or(Error::NotFound)?;
-    let known = store.list_photo_files(event)?;
-    let errors = store.list_index_errors(event)?;
-    let indexed = u32::try_from(known.len()).unwrap_or(u32::MAX);
+    let (uploads, known): (Vec<PhotoFile>, Vec<PhotoFile>) = store
+        .list_photo_files(event)?
+        .into_iter()
+        .partition(|p| is_upload(&p.rel_path));
+    let (upload_errors, errors): (Vec<IndexErrorRow>, Vec<IndexErrorRow>) = store
+        .list_index_errors(event)?
+        .into_iter()
+        .partition(|e| is_upload(&e.rel_path));
+    let indexed = u32::try_from(known.len() + uploads.len()).unwrap_or(u32::MAX);
     let dir = PathBuf::from(&row.photo_dir);
     let copy_missing = |p: &PhotoFile| {
         p.converted
             && !std::fs::metadata(full_copy_path(cache_dir, event, p.id))
                 .is_ok_and(|m| m.is_file() && m.len() > 0)
     };
-    let Ok(scanned) = scan::diff(&dir, Some(cache_dir), &known, &errors, &copy_missing) else {
+    let Ok(listing) = scan::list_files(&dir, &[cache_dir, uploads_dir]) else {
         return Ok(Scan::Refused {
             message: format!("Photo folder not found: {}", row.photo_dir),
             indexed,
         });
     };
-    if scanned.diff.total_files == 0 && !known.is_empty() {
+    if listing.files.is_empty() && !known.is_empty() {
         return Ok(Scan::Refused {
             message: "Photo folder is empty; index kept".into(),
             indexed,
         });
     }
-    Ok(Scan::Ready { dir, scanned })
+    let folder = scan::diff_listing(listing, &refs(&known), &refs(&errors), &copy_missing);
+    let approved = scan_uploads(
+        &approved_dir(uploads_dir, event),
+        &refs(&uploads),
+        &refs(&upload_errors),
+        &copy_missing,
+    );
+    Ok(Scan::Ready {
+        dir,
+        scanned: folder.merge(approved),
+    })
+}
+
+/// The approved uploads folder `approved`, diffed against the upload photos and errors. When it
+/// does not exist (nothing approved yet) or cannot be read, nothing is listed and no upload is
+/// reported missing, as for an unreadable part of the photo folder.
+fn scan_uploads(
+    approved: &Path,
+    known: &[&PhotoFile],
+    errors: &[&IndexErrorRow],
+    redo: &dyn Fn(&PhotoFile) -> bool,
+) -> Scanned {
+    match scan::list_files(approved, &[]) {
+        Ok(listing) => scan::diff_listing(listing.prefixed(UPLOAD_PREFIX), known, errors, redo),
+        Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            if !known.is_empty() {
+                tracing::warn!(
+                    "{} is gone; its {} indexed photos are kept",
+                    approved.display(),
+                    known.len()
+                );
+            }
+            Scanned::default()
+        }
+        Err(err) => {
+            tracing::warn!("cannot read {}: {err}", approved.display());
+            Scanned {
+                unreadable_uploads: 1,
+                ..Scanned::default()
+            }
+        }
+    }
+}
+
+fn refs<T>(items: &[T]) -> Vec<&T> {
+    items.iter().collect()
 }
 
 /// Marks the job stopped if its task ends without reaching a final state (a panic or an abort).
@@ -482,6 +638,7 @@ mod tests {
             progress,
             running: true,
             restart: false,
+            again: false,
             cancel: Arc::default(),
             handle: None,
         }))
