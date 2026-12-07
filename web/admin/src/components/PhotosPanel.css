@@ -1,0 +1,8 @@
+/* The two labelled filters, kept together so a narrow screen can give each its own row with the pager beneath. */
+.photos-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3, 12px);
+  flex-wrap: wrap;
+  min-width: 0;
+}

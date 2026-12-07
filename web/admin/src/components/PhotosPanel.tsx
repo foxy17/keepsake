@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import { Dialog } from './Dialog';
+import './PhotosPanel.css';
 
 const PAGE = 60;
 
@@ -31,6 +32,11 @@ interface Selection {
   anchor: number | null;
 }
 const NO_SELECTION: Selection = { ids: new Set(), anchor: null };
+
+/** Smooth scrolling, unless the system asks for less motion. */
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}
 
 /** Photos tab: a paged grid of every indexed photo, where the owner chooses which ones guests never see. */
 export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: () => void }) {
@@ -67,7 +73,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   useLayoutEffect(() => {
     if (page.data && scrollToGrid.current) {
       scrollToGrid.current = false;
-      gridRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      gridRef.current?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() });
     }
   }, [page.data]);
 
@@ -80,9 +86,16 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
     setStatus('');
   }
 
+  /** A new selection: the result of the last change no longer describes what is selected. */
+  function select(next: Selection | ((prev: Selection) => Selection)) {
+    setSel(next);
+    setStatus('');
+    setError(null);
+  }
+
   function clickTile(index: number, shift: boolean) {
     const id = items[index].id;
-    setSel((prev) => {
+    select((prev) => {
       const ids = new Set(prev.ids);
       // An anchor no longer on the page makes this a plain click.
       const anchor = shift && prev.anchor !== null ? items.findIndex((p) => p.id === prev.anchor) : -1;
@@ -117,8 +130,11 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
     }
   }
 
-  const selectedIds = items.filter((p) => sel.ids.has(p.id)).map((p) => p.id);
-  const n = selectedIds.length;
+  // Split the selection by what each action would change: hiding a photo that is already hidden does nothing.
+  const selected = items.filter((p) => sel.ids.has(p.id));
+  const toHide = selected.filter((p) => !p.excluded).map((p) => p.id);
+  const toShare = selected.filter((p) => p.excluded).map((p) => p.id);
+  const n = selected.length;
   const summary = plural(event.photo_count, 'photo') + (excludedCount > 0 ? ` · ${excludedCount.toLocaleString('en')} not shared` : '');
   const total = page.data?.total ?? 0;
   const folderInfo = folder ? folders.data?.find((f) => f.path === folder) : undefined;
@@ -138,29 +154,31 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
       </p>
 
       <div class="photos-toolbar">
-        <label class="field">
-          <span>Show</span>
-          <select data-testid="photos-filter" value={filter} onChange={(e) => view({ filter: e.currentTarget.value as PhotoFilter })}>
-            {FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {folders.data && folders.data.length > 0 && (
+        <div class="photos-filters">
           <label class="field">
-            <span>Folder</span>
-            <select data-testid="photos-folder" value={folder} onChange={(e) => view({ folder: e.currentTarget.value })}>
-              <option value="">Every folder</option>
-              {folders.data.map((f) => (
-                <option key={f.path} value={f.path}>
-                  {f.path} ({f.photo_count}, {f.excluded_count} not shared)
+            <span>Show</span>
+            <select data-testid="photos-filter" value={filter} onChange={(e) => view({ filter: e.currentTarget.value as PhotoFilter })}>
+              {FILTERS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
                 </option>
               ))}
             </select>
           </label>
-        )}
+          {folders.data && folders.data.length > 0 && (
+            <label class="field">
+              <span>Folder</span>
+              <select data-testid="photos-folder" value={folder} onChange={(e) => view({ folder: e.currentTarget.value })}>
+                <option value="">Every folder</option>
+                {folders.data.map((f) => (
+                  <option key={f.path} value={f.path}>
+                    {f.path} ({f.photo_count}, {f.excluded_count} not shared)
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
         {total > PAGE && (
           <Pager where="top" offset={offset} total={total} nextOffset={nextOffset} onPage={(o) => view({ offset: o })} />
         )}
@@ -224,32 +242,36 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
           class="btn small"
           data-testid="photos-select-page"
           disabled={items.length === 0}
-          onClick={() => setSel({ ids: new Set(items.map((p) => p.id)), anchor: null })}
+          onClick={() => select({ ids: new Set(items.map((p) => p.id)), anchor: null })}
         >
           Select all on this page
         </button>
         {n > 0 && (
           <>
-            <span class="selection-count">{n} selected</span>
-            <button
-              type="button"
-              class="btn small primary"
-              data-testid="photos-exclude-selected"
-              disabled={busy}
-              onClick={() => apply({ excluded: true, photo_ids: selectedIds, folder: null }, true)}
-            >
-              Don't share selected ({n})
-            </button>
-            <button
-              type="button"
-              class="btn small"
-              data-testid="photos-include-selected"
-              disabled={busy}
-              onClick={() => apply({ excluded: false, photo_ids: selectedIds, folder: null }, true)}
-            >
-              Share selected again ({n})
-            </button>
-            <button type="button" class="btn small ghost" data-testid="photos-clear" onClick={() => setSel(NO_SELECTION)}>
+            <span class="selection-count">{n.toLocaleString('en')} selected</span>
+            {toHide.length > 0 && (
+              <button
+                type="button"
+                class="btn small primary"
+                data-testid="photos-exclude-selected"
+                disabled={busy}
+                onClick={() => apply({ excluded: true, photo_ids: toHide, folder: null }, true)}
+              >
+                Hide {plural(toHide.length, 'photo')}
+              </button>
+            )}
+            {toShare.length > 0 && (
+              <button
+                type="button"
+                class="btn small"
+                data-testid="photos-include-selected"
+                disabled={busy}
+                onClick={() => apply({ excluded: false, photo_ids: toShare, folder: null }, true)}
+              >
+                Share {plural(toShare.length, 'photo')}
+              </button>
+            )}
+            <button type="button" class="btn small ghost" data-testid="photos-clear" onClick={() => select(NO_SELECTION)}>
               Clear selection
             </button>
           </>
