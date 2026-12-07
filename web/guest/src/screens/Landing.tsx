@@ -1,6 +1,6 @@
 import type { EventPublic, GuestSessionInfo } from '@photofinder/shared';
 // The Keepsake mark (stacked photos), shared with the admin app.
-import markUrl from '@photofinder/shared/mark.svg';
+import markUrl from '@photofinder/shared/keepsake-mark.svg';
 import { useRef, useState } from 'preact/hooks';
 import './Landing.css';
 import { enterErrorMessage, type GuestApi } from '../api';

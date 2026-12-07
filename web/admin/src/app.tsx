@@ -59,7 +59,7 @@ const NAV: { route: Route; label: string; testid: string }[] = [
   { route: { name: 'events' }, label: 'Events', testid: 'nav-events' },
   { route: { name: 'live' }, label: 'Live now', testid: 'nav-live' },
   { route: { name: 'log' }, label: 'Access log', testid: 'nav-log' },
-  { route: { name: 'settings' }, label: 'Settings', testid: 'nav-settings' },
+  { route: { name: 'settings' }, label: 'App settings', testid: 'nav-settings' },
 ];
 
 function Shell({ version, onLogout }: { version: string; onLogout: () => void }) {
