@@ -1,4 +1,5 @@
-//! `FaceEngine`: SCRFD detection + 5-point alignment + ArcFace embedding.
+//! `FaceEngine`: SCRFD detection + 5-point alignment + ArcFace embedding, plus each face's
+//! landmarks, embedding norm and the blur of its aligned crop.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,12 +10,13 @@ use image::RgbImage;
 use parking_lot::{Mutex, RwLock};
 use pf_core::api::DetectorModel;
 use pf_core::models::required;
-use pf_core::traits::{FaceAnalyzer, FaceDetector, FaceEmbedder};
+use pf_core::traits::{FaceAnalyzer, FaceDetector};
 use pf_core::types::{AnalyzeOpts, AnalyzedFace};
 use pf_core::{Error, Result};
 
 use crate::align::align_face;
 use crate::arcface::ArcFaceEmbedder;
+use crate::blur::laplacian_variance;
 use crate::runtime::Provider;
 use crate::scrfd::ScrfdDetector;
 
@@ -168,25 +170,25 @@ impl FaceEngine {
         let detect_ms = ms_since(started);
 
         let started = Instant::now();
-        let embeddings = if dets.is_empty() {
-            Vec::new()
+        let (crops, embeddings) = if dets.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
             let crops: Vec<RgbImage> = dets.iter().map(|d| align_face(img, &d.landmarks)).collect();
-            models.embedder.embed(&crops)?
+            let embeddings = models.embedder.embed_with_norms(&crops)?;
+            (crops, embeddings)
         };
         let embed_ms = ms_since(started);
 
         let faces: Vec<AnalyzedFace> = dets
             .into_iter()
-            .zip(embeddings)
-            .map(|(d, embedding)| AnalyzedFace {
+            .zip(crops.iter().zip(embeddings))
+            .map(|(d, (crop, (embedding, norm)))| AnalyzedFace {
                 bbox: d.bbox,
                 det_score: d.score,
                 embedding,
                 landmarks: d.landmarks,
-                // Measured from Task 2 on; 0.0 means "not measured" until then.
-                norm: 0.0,
-                blur: 0.0,
+                norm,
+                blur: laplacian_variance(crop),
             })
             .collect();
         let timing = Timing {

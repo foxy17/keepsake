@@ -6,9 +6,7 @@ use pf_core::api::DetectorModel;
 use pf_core::testing::assets_dir;
 use pf_core::traits::FaceAnalyzer;
 use pf_core::types::{AnalyzeOpts, AnalyzedFace};
-#[cfg(windows)]
-use pf_inference::Provider;
-use pf_inference::{EngineConfig, FaceEngine, ensure_models};
+use pf_inference::{EngineConfig, FaceEngine, Provider, ensure_models};
 
 fn config(detector: DetectorModel, dml: bool) -> EngineConfig {
     EngineConfig {
@@ -279,4 +277,238 @@ fn directml_run_error_falls_back_to_cpu_and_retries() {
             .len(),
         6
     );
+}
+
+// ------------------------------------------------------------ Task 2: signals and extra models
+
+use pf_core::config::EYE_OPEN_ABOVE;
+use pf_core::models::{GLINTR100, LANDMARK_2D106};
+use pf_core::traits::{FaceEmbedder, FaceGrader};
+use pf_core::types::{BBox, FaceExtras};
+use pf_inference::landmark106::{CropTransform, LEFT_EYE, Landmark106, RIGHT_EYE, eye_ratio};
+use pf_inference::{ArcFaceEmbedder, Grader, align_face, ensure_extras, laplacian_variance};
+
+fn models_dir() -> std::path::PathBuf {
+    assets_dir().join("models")
+}
+
+/// One grader shared by every test in this binary.
+fn grader() -> &'static Grader {
+    static G: OnceLock<Grader> = OnceLock::new();
+    G.get_or_init(|| Grader::load(&models_dir(), 4).unwrap())
+}
+
+fn landmark106() -> &'static Landmark106 {
+    static L: OnceLock<Landmark106> = OnceLock::new();
+    L.get_or_init(|| Landmark106::new(&models_dir().join(LANDMARK_2D106.name), 4).unwrap())
+}
+
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+fn inside(b: &BBox, p: [f32; 2]) -> bool {
+    p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn engine_reports_landmarks_norm_and_blur() {
+    let img = load("samples/t1.jpg");
+    let faces = engine(false).analyze(&img, &AnalyzeOpts::SELFIE).unwrap();
+    assert_eq!(faces.len(), 6);
+    let embedder =
+        ArcFaceEmbedder::new(&models_dir().join(GLINTR100.name), Provider::Cpu, 8).unwrap();
+    let crops: Vec<_> = faces
+        .iter()
+        .map(|f| align_face(&img, &f.landmarks))
+        .collect();
+    let plain = embedder.embed(&crops).unwrap();
+    let with_norms = embedder.embed_with_norms(&crops).unwrap();
+    for (i, f) in faces.iter().enumerate() {
+        for p in f.landmarks {
+            assert!(
+                inside(&f.bbox, p),
+                "face {i}: landmark {p:?} outside {:?}",
+                f.bbox
+            );
+        }
+        eprintln!("face {i}: norm {:.2}, blur {:.1}", f.norm, f.blur);
+        assert!(f.norm > 1.0, "face {i}: norm {}", f.norm);
+        assert!(f.blur > 0.0, "face {i}: blur {}", f.blur);
+        assert_eq!(f.blur, laplacian_variance(&crops[i]));
+        let c = cos(&f.embedding, &plain[i]);
+        assert!(c > 0.9999, "face {i}: engine vs embed cos {c}");
+        assert_eq!(with_norms[i].0, plain[i]);
+        let (n, want) = (with_norms[i].1, f.norm);
+        assert!(
+            (n - want).abs() <= 1e-3 * want,
+            "face {i}: norm {n} vs {want}"
+        );
+    }
+}
+
+/// Centroid of `range` of the 106 points, in image pixels.
+fn eye_centroid(
+    points: &[[f32; 2]; 106],
+    range: std::ops::RangeInclusive<usize>,
+    bbox: &BBox,
+) -> [f32; 2] {
+    let n = range.clone().count() as f32;
+    let (sx, sy) = range.fold((0.0, 0.0), |(x, y), i| (x + points[i][0], y + points[i][1]));
+    CropTransform::for_box(bbox).to_image([sx / n, sy / n])
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn the_eye_ranges_are_the_eyes() {
+    let img = load("samples/t1.jpg");
+    let faces = engine(false).analyze(&img, &AnalyzeOpts::SELFIE).unwrap();
+    let mut checked = 0;
+    for (i, f) in faces.iter().enumerate() {
+        if f.bbox.w.min(f.bbox.h) < 64.0 {
+            continue;
+        }
+        let points = landmark106().points(&img, &f.bbox).unwrap();
+        let l = eye_centroid(&points, LEFT_EYE, &f.bbox);
+        let r = eye_centroid(&points, RIGHT_EYE, &f.bbox);
+        let (e0, e1) = (f.landmarks[0], f.landmarks[1]);
+        let tol = 0.25 * dist(e0, e1);
+        eprintln!(
+            "face {i}: LEFT_EYE {l:?} RIGHT_EYE {r:?}, SCRFD eyes {e0:?} {e1:?}, tol {tol:.1}, \
+             eye_ratio {:.3}",
+            eye_ratio(&points)
+        );
+        let matched = (dist(l, e0) <= tol && dist(r, e1) <= tol)
+            || (dist(l, e1) <= tol && dist(r, e0) <= tol);
+        assert!(matched, "face {i}: eye ranges are not on the SCRFD eyes");
+        checked += 1;
+    }
+    assert!(checked > 0, "no face of t1 is at least 64 px");
+}
+
+/// Debug helper: for each face of t1, the 106-point indices near each SCRFD eye.
+#[test]
+#[ignore = "debug helper: prints the 2d106det points near the eyes"]
+fn print_106_points_near_the_eyes() {
+    let img = load("samples/t1.jpg");
+    let faces = engine(false).analyze(&img, &AnalyzeOpts::SELFIE).unwrap();
+    for (i, f) in faces.iter().enumerate() {
+        let points = landmark106().points(&img, &f.bbox).unwrap();
+        let t = CropTransform::for_box(&f.bbox);
+        let (e0, e1) = (f.landmarks[0], f.landmarks[1]);
+        let tol = 0.3 * dist(e0, e1);
+        let near = |e: [f32; 2]| -> Vec<usize> {
+            (0..106)
+                .filter(|&k| dist(t.to_image(points[k]), e) <= tol)
+                .collect()
+        };
+        eprintln!("face {i}: near SCRFD eye 0 {:?}", near(e0));
+        eprintln!("face {i}: near SCRFD eye 1 {:?}", near(e1));
+    }
+}
+
+/// The largest face of each of the first 40 photos of `sample-event/photos`, graded.
+fn sample_grades() -> &'static [FaceExtras] {
+    static GRADES: OnceLock<Vec<FaceExtras>> = OnceLock::new();
+    GRADES.get_or_init(|| {
+        let dir = assets_dir().join("sample-event").join("photos");
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_type().unwrap().is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+            .iter()
+            .take(40)
+            .map(|name| {
+                let img = load(&format!("sample-event/photos/{name}"));
+                let faces = engine(false).analyze(&img, &AnalyzeOpts::SELFIE).unwrap();
+                let f = faces.first().unwrap_or_else(|| panic!("no face in {name}"));
+                let g = grader().grade(&img, &[(f.bbox, f.landmarks)]).unwrap();
+                eprintln!("{name}: {:?}", g[0]);
+                g[0]
+            })
+            .collect()
+    })
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn open_eyes_read_as_open() {
+    let grades = sample_grades();
+    assert_eq!(grades.len(), 40);
+    for g in grades {
+        for v in [g.eye_ratio, g.quality, g.smile] {
+            assert!(v.is_some_and(|v| !v.is_nan()), "{g:?}");
+        }
+    }
+    let open = grades
+        .iter()
+        .filter(|g| g.eye_ratio.unwrap() >= EYE_OPEN_ABOVE)
+        .count();
+    eprintln!("{open} of 40 read as open (eye_ratio >= {EYE_OPEN_ABOVE})");
+    // Measured 2026-12-08: exactly 32 of 40 (the bar), open eyes from 0.22 up, the closest
+    // misses at 0.210 (two) and 0.203; the two lowest (0.122, 0.158) are a real wink and squint.
+    // A failure here most likely means the ratios drifted a little around EYE_OPEN_ABOVE (crop
+    // or model change), not that the eye ranges are wrong; check the_eye_ranges_are_the_eyes.
+    assert!(open >= 32, "only {open} of 40 read as open");
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn smile_is_a_probability() {
+    let smiles: Vec<f32> = sample_grades().iter().map(|g| g.smile.unwrap()).collect();
+    assert!(smiles.iter().all(|s| (0.0..=1.0).contains(s)), "{smiles:?}");
+    assert!(
+        smiles.iter().any(|&s| s != smiles[0]),
+        "all equal: {smiles:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn blur_lowers_quality_and_sharpness() {
+    let img = load("samples/Tom_Hanks_54745.png");
+    let faces = engine(false).analyze(&img, &AnalyzeOpts::SELFIE).unwrap();
+    let f = &faces[0];
+    let blurred = image::imageops::blur(&img, 6.0);
+    let face = [(f.bbox, f.landmarks)];
+    let sharp_q = grader().grade(&img, &face).unwrap()[0].quality.unwrap();
+    let blur_q = grader().grade(&blurred, &face).unwrap()[0].quality.unwrap();
+    let sharp_v = laplacian_variance(&align_face(&img, &f.landmarks));
+    let blur_v = laplacian_variance(&align_face(&blurred, &f.landmarks));
+    eprintln!("quality {sharp_q:.3} -> {blur_q:.3}, laplacian {sharp_v:.1} -> {blur_v:.1}");
+    assert!(blur_q < sharp_q, "quality {sharp_q} -> {blur_q}");
+    assert!(blur_v < sharp_v, "laplacian {sharp_v} -> {blur_v}");
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn grading_is_per_face_and_in_order() {
+    let img = load("samples/t1.jpg");
+    let faces = engine(false).analyze(&img, &AnalyzeOpts::SELFIE).unwrap();
+    let a = (faces[0].bbox, faces[0].landmarks);
+    let b = (faces[1].bbox, faces[1].landmarks);
+    let both = grader().grade(&img, &[a, b]).unwrap();
+    let only_a = grader().grade(&img, &[a]).unwrap();
+    let only_b = grader().grade(&img, &[b]).unwrap();
+    assert_eq!(both, vec![only_a[0], only_b[0]]);
+    assert_ne!(both[0], both[1]);
+    assert!(grader().grade(&img, &[]).unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "needs assets: cargo xtask fetch-assets"]
+fn ensure_extras_is_noop_when_present() {
+    let mut calls = 0;
+    ensure_extras(&models_dir(), &mut |name, done, total| {
+        calls += 1;
+        eprintln!("unexpected progress: {name} {done} {total:?}");
+    })
+    .unwrap();
+    assert_eq!(calls, 0);
+    assert!(pf_inference::extras_present(&models_dir()));
 }

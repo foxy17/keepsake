@@ -217,3 +217,162 @@ fn pyramid_adds_coarser_passes_until_large_faces_fit() {
     assert_eq!(pyramid_edges(250, 250, 640), vec![250]);
     assert_eq!(pyramid_edges(112, 112, 640), vec![112]);
 }
+
+// ------------------------------------------------------------ Task 2: blur, eyes, extra files
+
+use pf_inference::extras_present;
+use pf_inference::landmark106::{LEFT_EYE, RIGHT_EYE, eye_ratio};
+use pf_inference::laplacian_variance;
+
+fn checkerboard(side: u32) -> RgbImage {
+    RgbImage::from_fn(side, side, |x, y| {
+        if (x + y) % 2 == 0 {
+            Rgb([255, 255, 255])
+        } else {
+            Rgb([0, 0, 0])
+        }
+    })
+}
+
+/// 3x3 box blur with edge pixels copied through.
+fn box_blur(img: &RgbImage) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let mut out = img.clone();
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let mut px = [0u32; 3];
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    let p = img.get_pixel(x + dx - 1, y + dy - 1).0;
+                    for c in 0..3 {
+                        px[c] += p[c] as u32;
+                    }
+                }
+            }
+            out.put_pixel(x, y, Rgb(px.map(|v| (v / 9) as u8)));
+        }
+    }
+    out
+}
+
+#[test]
+fn laplacian_is_zero_on_flat_and_high_on_noise() {
+    let flat = RgbImage::from_pixel(112, 112, Rgb([128, 128, 128]));
+    assert_eq!(laplacian_variance(&flat), 0.0);
+    let board = checkerboard(112);
+    let sharp = laplacian_variance(&board);
+    assert!(sharp > 1000.0, "checkerboard {sharp}");
+    let soft = laplacian_variance(&box_blur(&board));
+    assert!(soft < sharp, "blurred {soft} vs sharp {sharp}");
+}
+
+/// `n` points evenly spaced on an axis-aligned ellipse of the given full width and height.
+fn ellipse(n: usize, centre: [f32; 2], w: f32, h: f32) -> Vec<[f32; 2]> {
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / n as f32 * std::f32::consts::TAU;
+            [centre[0] + w / 2.0 * t.cos(), centre[1] + h / 2.0 * t.sin()]
+        })
+        .collect()
+}
+
+fn synthetic_106() -> [[f32; 2]; 106] {
+    let mut pts = [[60.0f32, 120.0]; 106];
+    let left = ellipse(LEFT_EYE.count(), [60.0, 80.0], 30.0, 9.0);
+    let right = ellipse(RIGHT_EYE.count(), [130.0, 80.0], 30.0, 3.0);
+    for (i, p) in LEFT_EYE.zip(left) {
+        pts[i] = p;
+    }
+    for (i, p) in RIGHT_EYE.zip(right) {
+        pts[i] = p;
+    }
+    pts
+}
+
+#[test]
+fn eye_ratio_is_height_over_width_of_the_narrower_eye() {
+    let pts = synthetic_106();
+    let r = eye_ratio(&pts);
+    assert!((r - 0.10).abs() < 0.01, "ratio {r}");
+
+    let (s, c) = 25f32.to_radians().sin_cos();
+    let rotated = pts.map(|[x, y]| [x * c - y * s + 40.0, x * s + y * c - 10.0]);
+    let rr = eye_ratio(&rotated);
+    assert!((rr - r).abs() < 0.02, "rotated {rr} vs {r}");
+
+    let mut shuffled = pts;
+    let (l0, r0) = (*LEFT_EYE.start(), *RIGHT_EYE.start());
+    shuffled.swap(l0, l0 + 3);
+    shuffled.swap(l0 + 1, *LEFT_EYE.end());
+    shuffled.swap(r0, r0 + 5);
+    shuffled.swap(r0 + 2, *RIGHT_EYE.end());
+    let rs = eye_ratio(&shuffled);
+    assert!((rs - r).abs() < 1e-6, "shuffled {rs} vs {r}");
+}
+
+#[test]
+fn extra_files_are_pinned() {
+    use pf_core::models::{EXTRA, extra_total_bytes};
+    let is_hex = |s: &str, n: usize| s.len() == n && s.chars().all(|c| c.is_ascii_hexdigit());
+    for f in EXTRA {
+        let sha = f
+            .sha256
+            .unwrap_or_else(|| panic!("{} has no sha256", f.name));
+        assert!(is_hex(sha, 64), "{}: sha256 {sha}", f.name);
+        assert!(f.size.is_some(), "{} has no size", f.name);
+        assert!(f.url.starts_with("https://"), "{}", f.url);
+        let pinned = f.url.split('/').any(|part| is_hex(part, 40));
+        assert!(pinned, "{} is not pinned to a commit", f.url);
+    }
+    assert_eq!(extra_total_bytes(), 28_353_400);
+}
+
+#[test]
+fn extras_present_checks_sizes() {
+    use pf_core::models::EXTRA;
+    let dir = std::env::temp_dir().join(format!("pf-inference-extras-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(!extras_present(&dir));
+    for f in EXTRA {
+        let file = std::fs::File::create(dir.join(f.name)).unwrap();
+        file.set_len(f.size.unwrap()).unwrap();
+    }
+    assert!(extras_present(&dir));
+    let last = EXTRA[EXTRA.len() - 1];
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join(last.name))
+        .unwrap()
+        .set_len(last.size.unwrap() - 1)
+        .unwrap();
+    assert!(!extras_present(&dir));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn eye_ratio_is_nan_when_an_eye_point_is_not_finite() {
+    for bad in [f32::NAN, f32::INFINITY] {
+        for i in [*LEFT_EYE.start(), *RIGHT_EYE.end()] {
+            let mut pts = synthetic_106();
+            pts[i][1] = bad;
+            let r = eye_ratio(&pts);
+            assert!(r.is_nan(), "point {i} = {bad}: ratio {r}");
+        }
+    }
+    // A bad point outside the eye ranges does not matter.
+    let mut pts = synthetic_106();
+    pts[0] = [f32::NAN, f32::NAN];
+    assert!(eye_ratio(&pts).is_finite());
+}
+
+#[test]
+fn happiness_is_a_softmax_and_never_panics() {
+    use pf_inference::smile::happiness;
+    let h = happiness(&[0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0]);
+    let want = 2f32.exp() / (2f32.exp() + 7.0);
+    assert!((h - want).abs() < 1e-6, "{h} vs {want}");
+    assert!(happiness(&[]).is_nan());
+    assert!(happiness(&[1.0; 4]).is_nan());
+    assert!(happiness(&[1.0; 10]).is_nan());
+}
