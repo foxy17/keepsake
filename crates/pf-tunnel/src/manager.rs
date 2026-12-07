@@ -4,11 +4,12 @@ use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::task::Poll;
 use std::time::Duration;
 
+use pf_core::models::RemoteFile;
 use pf_core::{Error, Result};
 use regex::Regex;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -17,11 +18,17 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::locate::{
-    cloudflared_download, cloudflared_on_path, install_cloudflared, unsupported_platform_message,
+    cloudflared_download, cloudflared_on_path, install_cloudflared_cancellable,
+    unsupported_platform_message,
 };
 
 /// How long `start` waits for the tunnel URL once the process is running.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// After `stop` cancels a download, how long `start` waits for it to wind down (and delete its
+/// partial file) before returning anyway. The download stops after its next chunk.
+const CANCEL_GRACE: Duration = Duration::from_secs(1);
+/// What `start` returns when `stop` cancelled it.
+const START_CANCELLED: &str = "tunnel start cancelled";
 /// After the process exits, how long to keep reading stderr for its last error line.
 const STDERR_DRAIN: Duration = Duration::from_secs(2);
 #[cfg(windows)]
@@ -50,8 +57,12 @@ pub fn parse_quick_tunnel_url(line: &str) -> Option<String> {
 }
 
 enum Launch {
-    /// The real `cloudflared`, found on `PATH` or in (downloaded to) `bin_dir`.
-    Cloudflared { bin_dir: PathBuf },
+    /// The real `cloudflared`, found on `PATH` or in (downloaded to) `bin_dir`. With `remote`
+    /// set, `PATH` is skipped and that file is downloaded instead of the pinned build.
+    Cloudflared {
+        bin_dir: PathBuf,
+        remote: Option<RemoteFile>,
+    },
     /// An explicit program; `extra_args` go before the `tunnel ...` arguments.
     Command {
         program: PathBuf,
@@ -92,11 +103,38 @@ impl Process {
     }
 }
 
+/// What came of getting the `cloudflared` executable.
+enum Fetch {
+    Cancelled,
+    Failed(String),
+}
+
+/// Tells a blocking download to stop; set when dropped, so a `start` future that is dropped
+/// mid-download (e.g. at shutdown) stops it too.
+struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    fn set(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for CancelFlag {
+    fn drop(&mut self) {
+        self.set();
+    }
+}
+
 pub struct TunnelManager {
     launch: Launch,
     shared: Arc<Shared>,
     /// Serializes `start` and `stop`; holds the running process, if any.
     process: tokio::sync::Mutex<Option<Process>>,
+    /// Bumped by every `stop`. A `start` that sees it change gives up and leaves `Stopped`.
+    cancel: watch::Sender<u64>,
+    /// Held by the blocking download, so a download still winding down after a cancel never
+    /// shares `bin_dir` with the next one.
+    install_lock: Arc<Mutex<()>>,
     start_timeout_ms: AtomicU64,
 }
 
@@ -109,6 +147,8 @@ impl TunnelManager {
                 pid: Mutex::new(None),
             }),
             process: tokio::sync::Mutex::new(None),
+            cancel: watch::Sender::new(0),
+            install_lock: Arc::new(Mutex::new(())),
             start_timeout_ms: AtomicU64::new(START_TIMEOUT.as_millis() as u64),
         })
     }
@@ -116,7 +156,20 @@ impl TunnelManager {
     /// Runs the real `cloudflared`: `PATH` first, then `bin_dir`, downloading into `bin_dir`
     /// when neither has it.
     pub fn new(bin_dir: PathBuf) -> Arc<Self> {
-        Self::with_launch(Launch::Cloudflared { bin_dir })
+        Self::with_launch(Launch::Cloudflared {
+            bin_dir,
+            remote: None,
+        })
+    }
+
+    /// Like [`TunnelManager::new`], but ignores `PATH` and downloads `remote` into `bin_dir`
+    /// instead of the pinned build. For tests of the download path.
+    #[doc(hidden)]
+    pub fn with_download(bin_dir: PathBuf, remote: RemoteFile) -> Arc<Self> {
+        Self::with_launch(Launch::Cloudflared {
+            bin_dir,
+            remote: Some(remote),
+        })
     }
 
     /// Runs `program <extra_args...> tunnel --no-autoupdate --url http://127.0.0.1:<port>`.
@@ -152,8 +205,21 @@ impl TunnelManager {
 
     /// Starts the tunnel to `http://127.0.0.1:<local_port>`. Returns once the state is
     /// `Running` (Ok) or `Error` (Err). A no-op if already `Running`.
+    ///
+    /// A `stop` called after this began cancels it at once, whether it is waiting for another
+    /// `start`, downloading `cloudflared` or waiting for the URL: the download is abandoned
+    /// (its partial file deleted), any child is killed, the state ends `Stopped` and this
+    /// returns an error.
     pub async fn start(&self, local_port: u16) -> Result<()> {
-        let mut slot = self.process.lock().await;
+        // Subscribing marks the current value as seen: any later `stop` makes `changed` fire.
+        let mut cancel = self.cancel.subscribe();
+        let mut slot = tokio::select! {
+            slot = self.process.lock() => slot,
+            _ = cancel.changed() => return Err(Error::Net(START_CANCELLED.to_string())),
+        };
+        if cancel.has_changed().unwrap_or(true) {
+            return Err(self.cancelled());
+        }
         if matches!(self.state(), TunnelState::Running { .. }) {
             return Ok(());
         }
@@ -172,11 +238,17 @@ impl TunnelManager {
                 program,
                 extra_args,
             } => (program.clone(), extra_args),
-            Launch::Cloudflared { bin_dir } => match self.ensure_cloudflared(bin_dir).await {
-                Ok(program) => (program, &[]),
-                Err(message) => return Err(self.fail(message)),
-            },
+            Launch::Cloudflared { bin_dir, remote } => {
+                match self.ensure_cloudflared(bin_dir, *remote, &mut cancel).await {
+                    Ok(program) => (program, &[]),
+                    Err(Fetch::Cancelled) => return Err(self.cancelled()),
+                    Err(Fetch::Failed(message)) => return Err(self.fail(message)),
+                }
+            }
         };
+        if cancel.has_changed().unwrap_or(true) {
+            return Err(self.cancelled());
+        }
 
         self.shared.set(TunnelState::Starting);
         let mut cmd = Command::new(&program);
@@ -205,12 +277,21 @@ impl TunnelManager {
 
         let timeout = Duration::from_millis(self.start_timeout_ms.load(Ordering::Relaxed));
         let mut rx = self.shared.state.subscribe();
-        let settled = tokio::time::timeout(
-            timeout,
-            rx.wait_for(|s| matches!(s, TunnelState::Running { .. } | TunnelState::Error { .. })),
-        )
-        .await
-        .map(|r| r.map(|s| s.clone()));
+        // Clones inside, so no (non-`Send`) watch guard outlives the poll.
+        let wait = async move {
+            rx.wait_for(|s| matches!(s, TunnelState::Running { .. } | TunnelState::Error { .. }))
+                .await
+                .map(|s| s.clone())
+        };
+        let settled = tokio::select! {
+            settled = tokio::time::timeout(timeout, wait) => settled,
+            _ = cancel.changed() => {
+                if let Some(process) = slot.take() {
+                    process.shutdown().await;
+                }
+                return Err(self.cancelled());
+            }
+        };
         match settled {
             Ok(Ok(TunnelState::Running { url })) => {
                 tracing::info!(%url, "quick tunnel running");
@@ -230,8 +311,11 @@ impl TunnelManager {
         }
     }
 
-    /// Kills the child (if any) and resets to `Stopped`.
+    /// Cancels a `start` in progress, kills the child (if any) and resets to `Stopped`.
     pub async fn stop(&self) {
+        // Every `start` that began before this sees the bump and gives up; one that began
+        // after it queues behind this on the lock and runs normally once it is done.
+        self.cancel.send_modify(|n| *n = n.wrapping_add(1));
         let mut slot = self.process.lock().await;
         if let Some(process) = slot.take() {
             process.shutdown().await;
@@ -249,28 +333,75 @@ impl TunnelManager {
         Error::Net(message)
     }
 
-    /// `cloudflared` from `PATH`, else the pinned build in `bin_dir` (downloaded and verified
-    /// if missing or not the pinned build). Errors are user-facing messages.
-    async fn ensure_cloudflared(&self, bin_dir: &Path) -> std::result::Result<PathBuf, String> {
-        if let Some(found) = cloudflared_on_path() {
-            return Ok(found);
-        }
-        let Some(remote) = cloudflared_download() else {
-            return Err(unsupported_platform_message(
-                std::env::consts::OS,
-                std::env::consts::ARCH,
-            ));
+    /// Resets to `Stopped` after `stop` cancelled a `start`, and returns the matching error.
+    fn cancelled(&self) -> Error {
+        tracing::info!("tunnel start cancelled");
+        *self.shared.pid() = None;
+        self.shared.set(TunnelState::Stopped);
+        Error::Net(START_CANCELLED.to_string())
+    }
+
+    /// `cloudflared` from `PATH`, else the pinned build (or `remote`, which skips `PATH`) in
+    /// `bin_dir`, downloaded and verified if missing or not that build. Failure messages are
+    /// user-facing. A change on `cancel` abandons the download.
+    async fn ensure_cloudflared(
+        &self,
+        bin_dir: &Path,
+        remote: Option<RemoteFile>,
+        cancel: &mut watch::Receiver<u64>,
+    ) -> std::result::Result<PathBuf, Fetch> {
+        let remote = match remote {
+            Some(remote) => remote,
+            None => {
+                if let Some(found) = cloudflared_on_path() {
+                    return Ok(found);
+                }
+                cloudflared_download().ok_or_else(|| {
+                    Fetch::Failed(unsupported_platform_message(
+                        std::env::consts::OS,
+                        std::env::consts::ARCH,
+                    ))
+                })?
+            }
         };
+        let flag = CancelFlag(Arc::new(AtomicBool::new(false)));
+        let stopped = Arc::clone(&flag.0);
         let bin_dir = bin_dir.to_path_buf();
         let shared = Arc::clone(&self.shared);
-        tokio::task::spawn_blocking(move || {
-            install_cloudflared(&bin_dir, &remote, &mut || {
-                shared.set(TunnelState::Downloading)
-            })
-        })
-        .await
-        .map_err(|e| format!("could not get cloudflared: download task failed: {e}"))?
-        .map_err(|e| format!("could not get cloudflared: {e}"))
+        let install_lock = Arc::clone(&self.install_lock);
+        let mut job = tokio::task::spawn_blocking(move || {
+            let _one_at_a_time = install_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let is_stopped = || stopped.load(Ordering::SeqCst);
+            install_cloudflared_cancellable(
+                &bin_dir,
+                &remote,
+                &mut || {
+                    // Checked under the state lock: once cancelled, a late `Downloading`
+                    // must not overwrite the `Stopped` that `stop` sets.
+                    shared.state.send_if_modified(|s| {
+                        if is_stopped() {
+                            false
+                        } else {
+                            *s = TunnelState::Downloading;
+                            true
+                        }
+                    });
+                },
+                &is_stopped,
+            )
+        });
+        tokio::select! {
+            joined = &mut job => joined
+                .map_err(|e| Fetch::Failed(format!("could not get cloudflared: download task failed: {e}")))?
+                .map_err(|e| Fetch::Failed(format!("could not get cloudflared: {e}"))),
+            _ = cancel.changed() => {
+                flag.set();
+                if tokio::time::timeout(CANCEL_GRACE, job).await.is_err() {
+                    tracing::info!("cancelled cloudflared download is still winding down");
+                }
+                Err(Fetch::Cancelled)
+            }
+        }
     }
 }
 

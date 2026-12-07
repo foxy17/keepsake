@@ -8,7 +8,8 @@ mod manager;
 mod parent_death;
 
 pub use locate::{
-    CLOUDFLARED_VERSION, cloudflared_download, cloudflared_download_for, cloudflared_on_path,
-    install_cloudflared, unsupported_platform_message,
+    CLOUDFLARED_VERSION, DOWNLOAD_CANCELLED, cloudflared_download, cloudflared_download_for,
+    cloudflared_on_path, install_cloudflared, install_cloudflared_cancellable,
+    unsupported_platform_message,
 };
 pub use manager::{TunnelManager, TunnelState, parse_quick_tunnel_url};
