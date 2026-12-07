@@ -1,0 +1,17 @@
+/* The native <dialog> is a transparent frame; the .card.dialog inside it is the visible card. */
+dialog.modal {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  width: min(460px, calc(100% - 2 * var(--space-4)));
+  max-width: none;
+  max-height: calc(100dvh - 2 * var(--space-4));
+  overflow: auto;
+}
+dialog.modal::backdrop {
+  background: rgb(23 21 19 / 0.45);
+}
+dialog.modal > .dialog {
+  margin: 0;
+}

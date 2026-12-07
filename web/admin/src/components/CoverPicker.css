@@ -1,0 +1,72 @@
+/* Cover preview: frames shaped like the guest landing page's cover band. */
+.cover-preview {
+  margin-bottom: var(--space-2);
+}
+.cover-frames {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+}
+.cover-frames figure {
+  margin: 0;
+}
+.cover-frames figcaption {
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.cover-frame {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+}
+/* A 1440px-wide screen shows a 420px-high band; a 390×844 phone shows about 338px. */
+.cover-frame.computer {
+  width: min(360px, 100%);
+  aspect-ratio: 1440 / 420;
+}
+.cover-frame.phone {
+  width: 120px;
+  aspect-ratio: 390 / 338;
+}
+.cover-frames figure:first-child {
+  flex: 0 1 360px;
+  min-width: 0;
+}
+.cover-frames figure:first-child .cover-frame.computer {
+  width: 100%;
+}
+.cover-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* A small cover sits centred on paper at its own width, uncropped. */
+.cover-frame.inset {
+  display: grid;
+  place-items: center;
+}
+.cover-frame.inset img {
+  width: auto;
+  height: auto;
+  max-height: 100%;
+  object-fit: contain;
+}
+/* The guest page fades the bottom of the cover into the page. */
+.cover-frame:not(.inset)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 60%;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 80%, transparent) 65%, var(--bg));
+  pointer-events: none;
+}
+.cover-actions {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
