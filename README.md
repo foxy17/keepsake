@@ -4,7 +4,7 @@
 
 # Keepsake
 
-Wedding and engagement photos, shared so every guest gets their own.
+Wedding photos, shared with every guest.
 
 You point Keepsake at the folder of photos from your wedding or engagement on your own PC. It gives
 you a link and a password to send to your guests. Each guest opens the link on their phone and gets

@@ -1,0 +1,10 @@
+/* The Keepsake stacked-photo mark (docs/images/logo-512.png). Decorative: give the element
+   aria-hidden="true" and keep the wordmark or event name as the visible text. Size it with
+   width/height; the default suits a line of body text. */
+.brand-mark {
+  display: inline-block;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  background: url('./keepsake-mark.svg') center / contain no-repeat;
+}

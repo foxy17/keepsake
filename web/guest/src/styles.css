@@ -1,17 +1,8 @@
+@import '@photofinder/shared/tokens.css';
+@import '@photofinder/shared/brand.css';
+
+/* Colours, type, spacing and radii come from the shared tokens. App-only additions: */
 :root {
-  --bg: #fbf7f2;
-  --surface: #ffffff;
-  --sunken: #f2e9e0;
-  --ink: #2b211c;
-  --muted: #7b6b61;
-  --line: #e9ded3;
-  --accent: #a4553c;
-  --accent-strong: #8c4430;
-  --accent-soft: #f5e4da;
-  --danger: #b3261e;
-  --danger-soft: #fbeae7;
-  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
-  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   color-scheme: light;
@@ -35,7 +26,7 @@ body {
   min-height: 100dvh;
   background: var(--bg);
   color: var(--ink);
-  font: 16px/1.5 var(--sans);
+  font: var(--text-body) / 1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
@@ -46,6 +37,7 @@ p {
 }
 
 h1 {
+  line-height: 1.2;
   text-wrap: balance;
 }
 
@@ -65,8 +57,19 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 3px solid rgba(164, 85, 60, 0.45);
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* The upload button is a label around a visually hidden file input. */
+label:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* On dark chrome the ring is white. */
+.viewer :focus-visible {
+  outline-color: #fff;
 }
 
 .visually-hidden {
@@ -91,9 +94,9 @@ button:disabled {
   min-height: 52px;
   padding: 0 24px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-weight: 600;
-  font-size: 1rem;
+  font-size: var(--text-body);
   letter-spacing: 0.01em;
   text-decoration: none;
   user-select: none;
@@ -111,17 +114,17 @@ button:disabled {
 .btn-primary {
   background: var(--accent);
   color: #fff;
-  box-shadow: 0 8px 20px -10px rgba(140, 68, 48, 0.75);
+  box-shadow: 0 8px 20px -10px rgba(43, 38, 35, 0.55);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-strong);
+  background: var(--accent-hover);
 }
 
 .btn-ghost {
   background: var(--surface);
   color: var(--ink);
-  border-color: var(--line);
+  border-color: var(--line-strong);
 }
 
 .btn:disabled,
@@ -139,7 +142,7 @@ label.btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 44px;
+  min-height: var(--target);
   padding: 0 4px;
   border: 0;
   background: none;
@@ -153,7 +156,7 @@ label.btn {
 
 .alert {
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 0.95rem;
@@ -164,7 +167,7 @@ label.btn {
   display: inline-block;
   width: 28px;
   height: 28px;
-  border: 3px solid rgba(164, 85, 60, 0.18);
+  border: 3px solid color-mix(in srgb, var(--accent) 18%, transparent);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -223,7 +226,7 @@ label.btn {
 .landing {
   min-height: 100vh;
   min-height: 100dvh;
-  background: radial-gradient(120% 60% at 50% 0%, #f5e2d4 0%, rgba(251, 247, 242, 0) 70%), var(--bg);
+  background: radial-gradient(120% 60% at 50% 0%, var(--sunken) 0%, transparent 70%), var(--bg);
 }
 
 .cover {
@@ -246,7 +249,12 @@ label.btn {
   position: absolute;
   inset: auto 0 0;
   height: 60%;
-  background: linear-gradient(to bottom, rgba(251, 247, 242, 0), rgba(251, 247, 242, 0.8) 65%, var(--bg));
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg) 0%, transparent),
+    color-mix(in srgb, var(--bg) 80%, transparent) 65%,
+    var(--bg)
+  );
 }
 
 .landing-body {
@@ -270,7 +278,12 @@ label.btn {
   margin-bottom: 12px;
 }
 
-.ornament span {
+.ornament .brand-mark {
+  width: 32px;
+  height: 32px;
+}
+
+.ornament span:not(.brand-mark) {
   width: 36px;
   height: 1px;
   background: currentColor;
@@ -280,8 +293,8 @@ label.btn {
 .event-name {
   font-family: var(--serif);
   font-weight: 500;
-  font-size: clamp(2.1rem, 9vw, 2.9rem);
-  line-height: 1.08;
+  font-size: var(--text-event);
+  line-height: 1.1;
   letter-spacing: -0.01em;
   text-align: center;
   overflow-wrap: anywhere;
@@ -306,8 +319,8 @@ label.btn {
 
 .field label {
   display: block;
-  margin-bottom: 6px;
-  font-size: 0.9rem;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-small);
   font-weight: 600;
 }
 
@@ -315,33 +328,27 @@ label.btn {
   width: 100%;
   height: 52px;
   padding: 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
   background: var(--surface);
   font-size: 16px; /* 16px stops iOS from zooming on focus */
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s;
   -webkit-appearance: none;
   appearance: none;
 }
 
 .field input:focus {
-  outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 4px rgba(164, 85, 60, 0.14);
 }
 
 .field input[aria-invalid='true'] {
   border-color: var(--danger);
 }
 
-.field input[aria-invalid='true']:focus {
-  box-shadow: 0 0 0 4px rgba(179, 38, 30, 0.12);
-}
-
 .field-error {
-  margin-top: 6px;
+  margin-top: var(--space-2);
   color: var(--danger);
-  font-size: 0.85rem;
+  font-size: var(--text-small);
 }
 
 .enter-form .btn {
@@ -391,8 +398,8 @@ label.btn {
   margin: 22px auto 0;
   border-radius: 28px;
   overflow: hidden;
-  background: linear-gradient(160deg, #f3e4d8, #e7d3c4);
-  box-shadow: 0 18px 40px -24px rgba(90, 45, 30, 0.6);
+  background: var(--sunken);
+  box-shadow: 0 18px 40px -24px rgba(43, 38, 35, 0.5);
 }
 
 .frame-video,
@@ -417,7 +424,7 @@ label.btn {
   inset: 0;
   display: grid;
   place-items: center;
-  color: rgba(140, 68, 48, 0.45);
+  color: var(--muted);
 }
 
 .frame-guide {
@@ -441,7 +448,7 @@ label.btn {
   justify-content: center;
   gap: 14px;
   padding: 24px;
-  background: rgba(43, 33, 28, 0.55);
+  background: color-mix(in srgb, var(--viewer) 72%, transparent);
   color: #fff;
   text-align: center;
   font-weight: 600;
@@ -478,9 +485,7 @@ label.btn {
   top: 0;
   z-index: 10;
   padding-top: var(--safe-top);
-  background: rgba(251, 247, 242, 0.92);
-  -webkit-backdrop-filter: saturate(1.4) blur(14px);
-  backdrop-filter: saturate(1.4) blur(14px);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 
@@ -523,7 +528,7 @@ label.btn {
   padding: 4px;
   margin-bottom: 10px;
   margin-inline: 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sunken);
 }
 
@@ -536,9 +541,9 @@ label.btn {
 
 .tab {
   flex: 1;
-  min-height: 44px;
+  min-height: var(--target);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-weight: 600;
@@ -548,7 +553,7 @@ label.btn {
 .tab[aria-selected='true'] {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(43, 33, 28, 0.08), 0 2px 8px -2px rgba(43, 33, 28, 0.1);
+  box-shadow: 0 1px 2px rgba(43, 38, 35, 0.08), 0 2px 8px -2px rgba(43, 38, 35, 0.1);
 }
 
 .toolbar {
@@ -574,12 +579,12 @@ label.btn {
 }
 
 .chip {
-  min-height: 44px;
+  min-height: var(--target);
   padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
   background: var(--surface);
-  font-size: 0.9rem;
+  font-size: var(--text-small);
   font-weight: 600;
   transition: opacity 0.15s, background-color 0.15s;
 }
@@ -644,6 +649,21 @@ label.btn {
   background: var(--sunken);
 }
 
+/* Focus on photography: a solid ring with a white inner edge, drawn inside the tile. */
+.tile:focus-visible {
+  outline: none;
+}
+
+.tile:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 3px var(--focus),
+    inset 0 0 0 5px #fff;
+  pointer-events: none;
+}
+
 .tile img {
   display: block;
   width: 100%;
@@ -676,7 +696,7 @@ label.btn {
   height: 26px;
   border: 2px solid #fff;
   border-radius: 50%;
-  background: rgba(43, 33, 28, 0.22);
+  background: rgba(23, 21, 19, 0.3);
   color: transparent;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   transition: background-color 0.15s, color 0.15s;
@@ -688,7 +708,7 @@ label.btn {
 }
 
 .skeleton {
-  background: linear-gradient(100deg, var(--sunken) 30%, #f8f1ea 50%, var(--sunken) 70%);
+  background: linear-gradient(100deg, var(--sunken) 30%, var(--bg) 50%, var(--sunken) 70%);
   background-size: 300% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
 }
@@ -745,11 +765,9 @@ label.btn {
   display: grid;
   gap: 6px;
   padding: 6px 16px calc(12px + var(--safe-bottom));
-  background: rgba(255, 255, 255, 0.96);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: var(--surface);
   border-top: 1px solid var(--line);
-  box-shadow: 0 -10px 30px -20px rgba(43, 33, 28, 0.5);
+  box-shadow: 0 -10px 30px -20px rgba(43, 38, 35, 0.5);
   animation: slide-up 0.2s ease both;
 }
 
@@ -787,10 +805,10 @@ label.btn {
   width: max-content;
   max-width: calc(100% - 32px);
   padding: 12px 18px;
-  border-radius: 14px;
-  background: rgba(43, 33, 28, 0.92);
+  border-radius: var(--radius-card);
+  background: var(--ink);
   color: #fff;
-  font-size: 0.92rem;
+  font-size: var(--text-small);
   text-align: center;
   transform: translateX(-50%);
   animation: fade-in 0.2s ease both;
@@ -804,7 +822,7 @@ label.btn {
   z-index: 40;
   display: flex;
   flex-direction: column;
-  background: #0f0c0b;
+  background: var(--viewer);
   color: #fff;
   animation: fade-in 0.18s ease both;
 }
@@ -891,7 +909,7 @@ label.btn {
   margin-top: -24px;
   border: 0;
   border-radius: 50%;
-  background: rgba(20, 16, 14, 0.45);
+  background: color-mix(in srgb, var(--viewer) 55%, transparent);
   color: #fff;
   transition: opacity 0.15s;
 }
@@ -911,7 +929,7 @@ label.btn {
 
 @media (hover: none) {
   .viewer-nav {
-    background: rgba(20, 16, 14, 0.25);
+    background: color-mix(in srgb, var(--viewer) 30%, transparent);
   }
 }
 
@@ -932,6 +950,26 @@ label.btn {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* Stop the indefinite loops outright; the text beside them still says what is happening. */
+  .spinner,
+  .skeleton {
+    animation: none;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+
+  .skeleton {
+    background: var(--sunken);
+  }
+
+  .selectbar {
+    animation: none;
   }
 }
