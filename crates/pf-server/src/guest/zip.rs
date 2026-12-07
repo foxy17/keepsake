@@ -15,6 +15,9 @@
 //! `MISSING.txt` under the source's path. A name that collides with another entry (ignoring
 //! case) gets the photo id added, as for previews.
 //!
+//! An approved guest upload is read from the data folder (`pf_core::sources::resolve`) and
+//! named `Guest uploads/<guest folder>/<upload id>-<file name>` in the archive.
+//!
 //! Only photos shared with guests are included: the request is resolved with the shared-only
 //! query, and each entry is checked again just before its file is opened, so a photo the owner
 //! stops sharing while a long download is streaming is left out (silently, like an unknown id).
@@ -41,6 +44,8 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
 use futures_util::StreamExt;
 use pf_core::api::{DownloadMode, LogKind};
+use pf_core::config::UPLOAD_PREFIX;
+use pf_core::sources::resolve;
 use pf_core::types::{EventId, PhotoId};
 use serde::Deserialize;
 use serde_json::json;
@@ -56,6 +61,7 @@ use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db};
 use crate::inflight::TunnelBudget;
 use crate::state::AppState;
+use crate::uploads::GUEST_UPLOADS_DIR;
 
 /// Pipe and read buffer size.
 const CHUNK: usize = 64 * 1024;
@@ -78,8 +84,12 @@ struct Item {
 enum Source {
     /// A file the server wrote itself (the preview JPEG in the cache).
     Cache(PathBuf),
-    /// `rel_path` inside this event folder, opened with [`open_original`].
-    Original(Arc<str>),
+    /// `rel_path` inside `folder`, opened with [`open_original`]: the event's photo folder, or
+    /// the approved uploads folder for a guest upload (both from `pf_core::sources::resolve`).
+    Original {
+        folder: Arc<std::path::Path>,
+        rel_path: String,
+    },
     /// The JPEG copy of a converted (HEIC) photo of `event` under the cache folder `cache`,
     /// opened with [`open_converted`]. Never the HEIC source.
     Converted {
@@ -154,7 +164,8 @@ async fn start(
         .filter(|p| may_open(&state, &session, p.id))
         .collect();
 
-    let folder: Arc<str> = session.event.photo_dir.as_str().into();
+    let photo_dir = PathBuf::from(&session.event.photo_dir);
+    let uploads_dir = state.uploads_dir();
     let cache: Arc<std::path::Path> = state.cache_dir().into();
     let mut names = HashSet::new();
     let items: Vec<Item> = photos
@@ -164,17 +175,28 @@ async fn start(
                 DownloadMode::Previews => {
                     let (_, preview) =
                         pf_indexer::cache_paths(&state.cache_dir(), p.event_id, p.id);
-                    (with_jpg_ext(&p.rel_path), Source::Cache(preview))
+                    (
+                        with_jpg_ext(&entry_path(&p.rel_path)),
+                        Source::Cache(preview),
+                    )
                 }
                 // A converted (HEIC) photo is sent only as its JPEG copy, named `<stem>.jpg`.
                 _ if p.converted => (
-                    with_jpg_ext(&p.rel_path),
+                    with_jpg_ext(&entry_path(&p.rel_path)),
                     Source::Converted {
                         cache: cache.clone(),
                         event: p.event_id,
                     },
                 ),
-                _ => (p.rel_path.clone(), Source::Original(folder.clone())),
+                _ => {
+                    let (folder, rel_path) =
+                        resolve(&photo_dir, &uploads_dir, p.event_id, &p.rel_path);
+                    let source = Source::Original {
+                        folder: folder.into(),
+                        rel_path: rel_path.to_owned(),
+                    };
+                    (entry_path(&p.rel_path), source)
+                }
             };
             // A path that could leave the folder is never used as an entry name either.
             let source = is_inside(&name).then_some(source);
@@ -255,6 +277,16 @@ fn zip_body(reader: DuplexStream, done: oneshot::Receiver<std::io::Result<()>>) 
     Body::from_stream(ReaderStream::with_capacity(reader, CHUNK).chain(outcome))
 }
 
+/// The archive path of a stored `rel_path`: an approved guest upload goes under
+/// `Guest uploads/` (the stored `.keepsake-uploads/` would be a hidden folder once extracted);
+/// any other photo keeps its path in the photo folder.
+fn entry_path(rel_path: &str) -> String {
+    match rel_path.strip_prefix(UPLOAD_PREFIX) {
+        Some(below) => format!("{GUEST_UPLOADS_DIR}/{below}"),
+        None => rel_path.to_owned(),
+    }
+}
+
 /// `name`, or `name` with the photo id (and, if that is taken too, a counter) added before its
 /// extension when an earlier entry already took it. `taken` holds lowercased names: Windows and
 /// macOS extract names that differ only in case (`IMG_1.jpg`, `IMG_1.JPG`) to the same file.
@@ -320,7 +352,9 @@ where
         }
         let opened = match &item.source {
             Some(Source::Cache(path)) => open_regular(path).await,
-            Some(Source::Original(folder)) => open_original(folder, &item.rel_path).await.ok(),
+            Some(Source::Original { folder, rel_path }) => {
+                open_original(folder, rel_path).await.ok()
+            }
             Some(Source::Converted { cache, event }) => {
                 open_converted(cache, *event, item.photo_id).await.ok()
             }
@@ -853,7 +887,7 @@ mod unit {
     #[tokio::test]
     async fn zip_skips_photos_excluded_mid_download() {
         let dir = tempfile::tempdir().unwrap();
-        let folder: Arc<str> = dir.path().to_str().unwrap().into();
+        let folder: Arc<std::path::Path> = dir.path().into();
         let items: Vec<Item> = (1..=3)
             .map(|i| {
                 let name = format!("{i}.txt");
@@ -862,8 +896,11 @@ mod unit {
                 Item {
                     photo_id: i,
                     name: name.clone(),
-                    rel_path: name,
-                    source: Some(Source::Original(folder.clone())),
+                    rel_path: name.clone(),
+                    source: Some(Source::Original {
+                        folder: folder.clone(),
+                        rel_path: name,
+                    }),
                 }
             })
             .collect();
