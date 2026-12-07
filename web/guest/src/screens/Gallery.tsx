@@ -6,6 +6,7 @@ import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectBar } from '../components/SelectBar';
 import { Viewer } from '../components/Viewer';
 import { Selection } from '../lib/selection';
+import './Gallery.css';
 
 export const PAGE_SIZE = 60;
 export const ADJUST_MAX = 2;
@@ -329,18 +330,19 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
             </button>
           )}
         </div>
-        <div class="tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            class="tab"
-            data-testid="tab-mine"
-            aria-selected={scope === 'mine'}
-            onClick={() => switchTab('mine')}
-          >
-            Your photos
-          </button>
-          {!allOff && (
+        {/* A switch only when there is something to switch to; otherwise a heading below. */}
+        {!allOff && (
+          <div class="tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="tab"
+              data-testid="tab-mine"
+              aria-selected={scope === 'mine'}
+              onClick={() => switchTab('mine')}
+            >
+              Your photos
+            </button>
             <button
               type="button"
               role="tab"
@@ -351,11 +353,16 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
             >
               All photos
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </header>
 
       <section class="toolbar">
+        {allOff && (
+          <h1 class="gallery-heading" data-testid="mine-heading">
+            Your photos
+          </h1>
+        )}
         <div class="toolbar-row">
           <span class="photo-count" data-testid="photo-count">
             {countText}

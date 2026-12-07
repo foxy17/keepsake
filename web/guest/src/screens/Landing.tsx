@@ -1,5 +1,8 @@
 import type { EventPublic, GuestSessionInfo } from '@photofinder/shared';
+// The Keepsake mark (stacked photos), shared with the admin app.
+import markUrl from '@photofinder/shared/mark.svg';
 import { useRef, useState } from 'preact/hooks';
+import './Landing.css';
 import { enterErrorMessage, type GuestApi } from '../api';
 import { RetryImg } from '../components/RetryImg';
 import { passwordFromHash } from '../lib/password';
@@ -37,7 +40,18 @@ export function Landing({ api, event, initialName, notice, onEntered }: Props) {
     password: useRef<HTMLInputElement>(null),
   };
   const [coverFailed, setCoverFailed] = useState(false);
+  // Natural width of a cover narrower than the screen: shown inset at up to that width instead
+  // of being enlarged edge to edge. Null until it loads, or when it is wide enough.
+  const [insetWidth, setInsetWidth] = useState<number | null>(null);
   const showCover = event.has_cover && !coverFailed;
+  const inset = showCover && insetWidth !== null;
+
+  function coverLoaded(e: Event) {
+    const img = e.currentTarget as HTMLImageElement;
+    const width = img.naturalWidth;
+    const viewport = typeof window !== 'undefined' ? window.innerWidth : 0;
+    setInsetWidth(width > 0 && viewport > 0 && width < viewport ? width : null);
+  }
   const blocked = BLOCKED[event.status];
 
   async function submit(e: Event) {
@@ -92,27 +106,34 @@ export function Landing({ api, event, initialName, notice, onEntered }: Props) {
   }
 
   return (
-    <main class={`landing${showCover ? ' has-cover' : ''}`}>
+    <main class={`landing${showCover ? ' has-cover' : ''}${inset ? ' cover-inset' : ''}`}>
       {showCover && (
-        <div class="cover">
-          <RetryImg src={api.coverUrl()} alt="" onGiveUp={() => setCoverFailed(true)} />
+        <div class={`cover${inset ? ' is-inset' : ''}`} data-testid="cover">
+          <div class="cover-frame" style={inset ? { maxWidth: `${insetWidth}px` } : undefined}>
+            <RetryImg src={api.coverUrl()} alt="" onLoad={coverLoaded} onGiveUp={() => setCoverFailed(true)} />
+          </div>
         </div>
       )}
       <div class="landing-body">
         <div class="ornament" aria-hidden="true">
           <span />
-          <svg viewBox="0 0 24 24" width="14" height="14">
-            <path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z" fill="currentColor" />
-          </svg>
+          <img class="ornament-mark" src={markUrl} alt="" width={28} height={28} />
           <span />
         </div>
         <h1 class="event-name">{event.name}</h1>
         <p class="tagline">See the photos from the celebration. Yours are picked out for you.</p>
 
         {blocked ? (
-          <p class="alert" role="alert">
-            {blocked}
-          </p>
+          <>
+            {notice && (
+              <p class="alert" role="status" data-testid="signed-out">
+                {notice}
+              </p>
+            )}
+            <p class="alert" role="alert">
+              {blocked}
+            </p>
+          </>
         ) : (
           <form class="enter-form" onSubmit={submit} noValidate>
             {notice && (

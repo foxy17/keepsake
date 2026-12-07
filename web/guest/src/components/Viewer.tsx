@@ -26,6 +26,50 @@ function Icon({ d, size = 22 }: { d: string; size?: number }) {
   );
 }
 
+const FOCUSABLE = 'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Makes everything outside `el` inert (each sibling of `el` and of its ancestors up to body).
+ * Returns what it changed, so only those are restored.
+ */
+function inertOutside(el: HTMLElement | null): Element[] {
+  const changed: Element[] = [];
+  for (let node = el; node && node !== document.body && node.parentElement; node = node.parentElement) {
+    for (const sibling of Array.from(node.parentElement.children)) {
+      if (sibling === node || sibling.hasAttribute('inert') || sibling.tagName === 'SCRIPT') continue;
+      sibling.setAttribute('inert', '');
+      changed.push(sibling);
+    }
+  }
+  return changed;
+}
+
+/**
+ * Keeps Tab inside `root`: from the last control (or from outside) to the first, and Shift+Tab
+ * the other way. Returns true when it moved focus itself and the browser should not.
+ */
+function trapTab(root: HTMLElement | null, back: boolean): boolean {
+  if (!root) return false;
+  // Sorted, since not every engine returns a selector list in document order.
+  const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).sort((a, b) =>
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+  if (items.length === 0) return true;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement;
+  const inside = active instanceof Node && root.contains(active);
+  if (back && (!inside || active === first)) {
+    last.focus();
+    return true;
+  }
+  if (!back && (!inside || active === last)) {
+    first.focus();
+    return true;
+  }
+  return false;
+}
+
 export function Viewer(props: Props) {
   const { items, index, total, hasMore, thumbUrl, previewUrl, downloadUrl, onClose, onNeedMore } = props;
   const photo = items[index];
@@ -36,6 +80,7 @@ export function Viewer(props: Props) {
   const [dragX, setDragX] = useState(0);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
 
@@ -45,14 +90,18 @@ export function Viewer(props: Props) {
     if (next >= 0 && next < list.length) set(next);
   };
 
-  // Keyboard, focus and page scroll are owned by the viewer while it is open.
+  // Keyboard, focus and page scroll are owned by the viewer while it is open: Tab stays inside,
+  // the page behind is inert, and focus goes back to whatever opened it.
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
+    const inerted = inertOutside(dialog.current);
     closeBtn.current?.focus();
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') go(1);
+      if (e.key === 'Tab') {
+        if (!trapTab(dialog.current, e.shiftKey)) return;
+      } else if (e.key === 'ArrowRight') go(1);
       else if (e.key === 'ArrowLeft') go(-1);
       else if (e.key === 'Escape') latest.current.onClose();
       else return;
@@ -62,7 +111,8 @@ export function Viewer(props: Props) {
     return () => {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = overflow;
-      opener?.focus?.();
+      inerted.forEach((el) => el.removeAttribute('inert'));
+      if (opener?.isConnected) opener.focus?.();
     };
   }, []);
 
@@ -103,7 +153,7 @@ export function Viewer(props: Props) {
   }
 
   return (
-    <div class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" data-testid="viewer">
+    <div ref={dialog} class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" data-testid="viewer">
       <div class="viewer-bar">
         <button type="button" ref={closeBtn} class="icon-btn" data-testid="viewer-close" aria-label="Close" onClick={onClose}>
           <Icon d="M6 6l12 12M18 6L6 18" />

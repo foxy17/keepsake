@@ -9,7 +9,17 @@ export const HEARTBEAT_MS = 15_000;
 
 const UNKNOWN_LINK = "This link doesn't match an event.";
 const CLOSED = 'This event is closed.';
-const SIGNED_OUT = 'Your session ended (the password may have changed). Please sign in again.';
+// Why a session ended mid-visit. The server only says why to a verified session of this event;
+// anything else (an unknown session, another event's cookie) gets the plain sign-in prompt.
+export const HOST_SIGNED_OUT = 'The host signed you out. Contact the host if you need access again.';
+export const PASSWORD_CHANGED = 'The event password changed. Ask the host for the new password.';
+export const SIGN_IN_AGAIN = 'Please sign in again.';
+
+function signedOutNotice(e: ApiError): string {
+  if (e.code === 'signed_out') return HOST_SIGNED_OUT;
+  if (e.code === 'password_changed') return PASSWORD_CHANGED;
+  return SIGN_IN_AGAIN;
+}
 
 type View =
   | { kind: 'loading' }
@@ -26,8 +36,8 @@ export function App({ api }: { api: GuestApi | null }) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [hasSelfie, setHasSelfie] = useState(false);
   const [guestName, setGuestName] = useState('');
-  // Set when a session ends mid-visit (revoked, or the event password changed).
-  const [signedOut, setSignedOut] = useState(false);
+  // Set when a session ends mid-visit: why, for the sign-in form.
+  const [signedOut, setSignedOut] = useState<string | null>(null);
   const page = useRef<GuestPage>('landing');
   // The event's exclusion revision from the last heartbeat; a change means the owner changed what is shared.
   // A new object every beat, so the gallery can retry a refresh that failed even when the revision repeats.
@@ -61,7 +71,7 @@ export function App({ api }: { api: GuestApi | null }) {
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
     if (e.status === 401) {
-      setSignedOut(true);
+      setSignedOut(signedOutNotice(e));
       setView({ kind: 'landing' });
       return true;
     }
@@ -133,10 +143,9 @@ export function App({ api }: { api: GuestApi | null }) {
         api={guestApi}
         event={ev}
         initialName={guestName}
-        notice={signedOut ? SIGNED_OUT : null}
+        notice={signedOut}
         onEntered={(s) => {
-          setSignedOut(false);
-          setSignedOut(false);
+          setSignedOut(null);
           setGuestName(s.name);
           setHasSelfie(s.has_selfie);
           setView({ kind: s.has_selfie ? 'gallery' : 'selfie' });
