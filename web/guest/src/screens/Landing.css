@@ -11,10 +11,10 @@
   width: min(100%, 1030px);
   display: grid;
   grid-template-columns: 1.05fr 1fr;
-  border: 1.5px solid var(--wine);
+  border: 1.5px solid var(--ink);
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: 6px 6px 0 var(--wine);
+  box-shadow: 6px 6px 0 var(--shadow-ink);
 }
 
 .album-cover {
@@ -25,9 +25,9 @@
   justify-items: center;
   gap: 25px;
   border-radius: var(--radius-card) 0 0 var(--radius-card);
-  border-right: 1.5px solid var(--wine);
-  background: var(--blush);
-  color: var(--wine);
+  border-right: 1.5px solid var(--ink);
+  background: var(--jacket);
+  color: var(--ink);
   text-align: center;
 }
 
@@ -42,7 +42,7 @@
 .album-illustration,
 .cover-frame {
   border: 7px solid var(--surface);
-  outline: 1px solid var(--wine);
+  outline: 1px solid var(--ink);
   box-shadow: var(--print-shadow);
   transform: rotate(-3deg);
 }
@@ -51,6 +51,8 @@
   width: min(80%, 245px);
   aspect-ratio: 1;
   background: var(--album-print) center / cover;
+  background-color: var(--print-tint);
+  background-blend-mode: var(--print-blend);
 }
 
 .cover {
@@ -92,7 +94,7 @@
 
 .album-welcome {
   margin: 0;
-  color: var(--wine);
+  color: var(--ink);
   font: 650 clamp(1.6rem, 3vw, 2.4rem) / 1.13 var(--serif);
   letter-spacing: -.04em;
 }
@@ -131,7 +133,7 @@
     gap: 12px 14px;
     padding: 22px 18px;
     border-right: 0;
-    border-bottom: 1.5px solid var(--wine);
+    border-bottom: 1.5px solid var(--ink);
     border-radius: var(--radius-card) var(--radius-card) 0 0;
   }
 

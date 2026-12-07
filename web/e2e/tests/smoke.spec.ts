@@ -153,6 +153,21 @@ test('admin: create event and index the sample folder', async () => {
   await expect(admin.getByTestId('index-errors-toggle')).toHaveCount(0);
 });
 
+test('the event theme follows the guest link independently of the dashboard', async () => {
+  await guest.goto(`/e/${SLUG}/`);
+  await expect(guest.locator('html')).toHaveAttribute('data-theme', 'ledger');
+  await admin.goto('/admin/#/settings');
+  await admin.getByRole('radio', { name: 'Limon' }).check();
+  await admin.reload();
+  await expect(admin.locator('html')).toHaveAttribute('data-theme', 'limon');
+  await eventSettings();
+  await saved(() => admin.getByRole('radio', { name: 'Nocturne' }).check());
+  await guest.reload();
+  await expect(guest.locator('html')).toHaveAttribute('data-theme', 'nocturne');
+  await expect(admin.locator('html')).toHaveAttribute('data-theme', 'limon');
+  await expect(guest.getByRole('radio')).toHaveCount(0);
+});
+
 test('guest: wrong password then enter', async () => {
   await guest.goto(`/e/${SLUG}/`);
   await expect(guest.getByRole('heading', { name: EVENT_NAME, exact: true })).toBeVisible();

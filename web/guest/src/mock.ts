@@ -101,6 +101,7 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
     has_cover: true,
     status: 'open',
     require_contact: false,
+    theme: 'ledger',
     allow_all_photos: true,
     download_mode: 'originals',
     session: null,

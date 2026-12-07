@@ -51,6 +51,7 @@ export function App({ api }: { api: GuestApi | null }) {
     setView({ kind: 'loading' });
     try {
       const ev = await api.event();
+      document.documentElement.dataset.theme = ev.theme;
       setEvent(ev);
       document.title = ev.name;
       setGuestName(ev.session?.name ?? '');

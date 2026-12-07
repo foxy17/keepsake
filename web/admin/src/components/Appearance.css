@@ -1,0 +1,45 @@
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 12px;
+  border: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.theme-option {
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  cursor: pointer;
+}
+.theme-option:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 3px 3px 0 var(--shadow-ink);
+}
+.theme-option:has(:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.theme-swatch {
+  display: block;
+  height: 44px;
+  border-radius: 2px;
+  background:
+    radial-gradient(circle at 76% 100%, var(--accent) 0 21px, transparent 22px),
+    repeating-linear-gradient(90deg, transparent 0 4px, var(--ink) 4px 5px) left / 14px 100% no-repeat,
+    linear-gradient(120deg, var(--jacket) 46%, var(--highlight) 46% 80%, var(--surface) 80%);
+}
+.theme-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px 3px;
+  font-weight: 650;
+}
+.theme-name input {
+  margin: 0;
+  accent-color: var(--accent);
+}

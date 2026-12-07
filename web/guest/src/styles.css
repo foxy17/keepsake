@@ -5,7 +5,6 @@
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  color-scheme: light;
 }
 
 *,
@@ -113,8 +112,8 @@ label:focus-within {
 
 .btn-primary {
   background: var(--accent);
-  color: #fff;
-  border-color: var(--wine);
+  color: var(--on-accent);
+  border-color: var(--ink);
   box-shadow: var(--print-shadow);
 }
 
@@ -179,7 +178,7 @@ label.btn {
   height: 18px;
   border-width: 2.5px;
   border-color: rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
+  border-top-color: var(--on-accent);
 }
 
 .spinner-light {
@@ -285,7 +284,7 @@ label.btn {
   font-family: var(--serif);
   font-weight: 680;
   letter-spacing: -.04em;
-  color: var(--wine);
+  color: var(--ink);
   font-size: clamp(1.75rem, 6vw, 2.45rem);
   line-height: 1.15;
   text-align: center;
@@ -307,7 +306,7 @@ label.btn {
   aspect-ratio: 4 / 5;
   margin: 22px auto 0;
   border: 5px solid var(--surface);
-  outline: 1px solid var(--wine);
+  outline: 1px solid var(--ink);
   border-radius: var(--radius-control);
   overflow: hidden;
   background: var(--sunken);
@@ -398,9 +397,9 @@ label.btn {
   top: 0;
   z-index: 10;
   padding-top: var(--safe-top);
-  background: var(--wine);
-  color: var(--surface);
-  border-bottom: 3px solid var(--blush);
+  background: var(--header);
+  color: var(--header-ink);
+  border-bottom: 3px solid var(--jacket);
 }
 
 .topbar-row,
@@ -436,12 +435,12 @@ label.btn {
 .topbar-action {
   flex: none;
   padding: 0 14px;
-  color: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--blush);
+  color: var(--header-ink);
+  box-shadow: inset 0 0 0 1px var(--header-edge);
   border-radius: var(--radius-control);
 }
 .topbar :focus-visible {
-  outline-color: var(--butter);
+  outline-color: var(--header-ink);
 }
 
 .tabs {
@@ -458,13 +457,13 @@ label.btn {
   border: 1px solid transparent;
   border-radius: var(--radius-control) var(--radius-control) 0 0;
   background: transparent;
-  color: var(--surface);
+  color: var(--header-ink);
   font-weight: 600;
 }
 
 .tab[aria-selected='true'] {
-  background: var(--blush);
-  color: var(--wine);
+  background: var(--nav-active, var(--jacket));
+  color: var(--nav-active-ink, var(--ink));
 }
 
 .toolbar {
@@ -482,7 +481,7 @@ label.btn {
 .photo-count {
   font: 650 clamp(1.2rem, 2.5vw, 1.65rem) / 1.2 var(--serif);
   letter-spacing: -.035em;
-  color: var(--wine);
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -574,7 +573,7 @@ label.btn {
   inset: 0;
   box-shadow:
     inset 0 0 0 3px var(--focus),
-    inset 0 0 0 5px #fff;
+    inset 0 0 0 5px var(--on-accent);
   pointer-events: none;
 }
 
@@ -618,7 +617,7 @@ label.btn {
 
 .tile.is-picked .tile-check {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .skeleton {
@@ -722,7 +721,7 @@ label.btn {
   padding: 12px 18px;
   border-radius: var(--radius-card);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   font-size: var(--text-small);
   text-align: center;
   transform: translateX(-50%);
@@ -824,7 +823,7 @@ label.btn {
   margin-top: -24px;
   border: 0;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--viewer) 55%, transparent);
+  background: color-mix(in srgb, var(--viewer) 68%, transparent);
   color: #fff;
   transition: opacity 0.15s;
 }
@@ -842,11 +841,6 @@ label.btn {
   pointer-events: none;
 }
 
-@media (hover: none) {
-  .viewer-nav {
-    background: color-mix(in srgb, var(--viewer) 30%, transparent);
-  }
-}
 
 @keyframes fade-in {
   from {
@@ -887,4 +881,11 @@ label.btn {
   .selectbar {
     animation: none;
   }
+}
+
+html:not([data-theme]), html:not([data-theme]) body {
+  background: #edede9;
+}
+html:not([data-theme]) .spinner {
+  border-top-color: #555953;
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi } from '../api';
 import { navigate } from '../router';
 import { cleanPath } from '../screens/Events';
+import { Appearance } from './Appearance';
 import { CoverPicker } from './CoverPicker';
 import { Dialog } from './Dialog';
 import './EventSettings.css';
@@ -54,6 +55,7 @@ type Patch = (p: EventPatch, key: string, ok: string) => Promise<boolean>;
 export function EventSettings({ event, onChange }: { event: EventAdmin; onChange: (ev: EventAdmin) => void }) {
   const api = useApi();
   const { fb, show } = useSaveFeedback();
+  const [pendingTheme, setPendingTheme] = useState<EventAdmin['theme'] | null>(null);
   const [threshold, setThreshold] = useState(event.match_threshold);
   const [dialog, setDialog] = useState<'password' | 'delete' | null>(null);
   useEffect(() => setThreshold(event.match_threshold), [event.match_threshold]);
@@ -85,6 +87,14 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
 
   return (
     <div class="settings">
+
+      <Appearance scope="event" value={pendingTheme ?? event.theme} disabled={pendingTheme !== null} onChange={async (theme) => {
+        setPendingTheme(theme);
+        await patch({ theme }, 'theme', 'Event theme saved.');
+        setPendingTheme(null);
+      }}>
+        <SaveNote fb={fb} k="theme" />
+      </Appearance>
 
       <Details event={event} patch={patch} fb={fb} />
 

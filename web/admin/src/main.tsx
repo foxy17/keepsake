@@ -2,8 +2,10 @@ import { APP_NAME } from '@photofinder/shared';
 import { render } from 'preact';
 import { type AdminApi, httpAdminApi } from './api';
 import { App } from './app';
+import { dashboardTheme } from './lib/theme';
 import './styles.css';
 
+document.documentElement.dataset.theme = dashboardTheme();
 document.title = `${APP_NAME} dashboard`;
 const root = document.getElementById('app')!;
 const start = (api: AdminApi) => render(<App api={api} />, root);

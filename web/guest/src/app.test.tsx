@@ -16,6 +16,7 @@ const baseEvent: EventPublic = {
   has_cover: false,
   status: 'open',
   require_contact: false,
+  theme: 'ledger',
   allow_all_photos: true,
   download_mode: 'originals',
   session: null,
@@ -92,6 +93,12 @@ describe('landing', () => {
     fireEvent.click(screen.getByTestId('enter-submit'));
     expect(enter).not.toHaveBeenCalled();
     expect(screen.getByTestId('enter-name').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('applies the event theme before displaying the guest form', async () => {
+    render(<App api={mockGuestApi(withEvent({ theme: 'limon' }))} />);
+    await screen.findByTestId('enter-submit');
+    expect(document.documentElement.dataset.theme).toBe('limon');
   });
 
   it('shows the cover image only when has_cover', async () => {

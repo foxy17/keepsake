@@ -550,6 +550,27 @@ describe('photos', () => {
   });
 });
 
+describe('appearance', () => {
+  it('saves the dashboard theme for this browser', async () => {
+    show(mockAdminApi(), '#/settings');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Nocturne' }));
+    expect(document.documentElement.dataset.theme).toBe('nocturne');
+    expect(localStorage.getItem('keepsake.dashboard.theme')).toBe('nocturne');
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
+  });
+
+  it('restores the saved event theme if a change fails', async () => {
+    const api = mockAdminApi();
+    vi.spyOn(api, 'patchEvent').mockRejectedValue(new Error('Offline'));
+    show(api, '#/events/1');
+    await openTab('settings');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Blush' }));
+    expect((await screen.findByTestId('setting-saved')).textContent).toContain('Not saved');
+    expect((screen.getByRole('radio', { name: 'Ledger' }) as HTMLInputElement).checked).toBe(true);
+  });
+});
+
 describe('event settings', () => {
   it('patches event settings', async () => {
     const api = mockAdminApi();

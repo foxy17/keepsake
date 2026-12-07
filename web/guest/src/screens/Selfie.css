@@ -38,7 +38,7 @@
   margin-block: auto;
   padding: clamp(20px, 4vw, 42px);
   background: var(--surface);
-  border: 1px solid var(--wine);
+  border: 1px solid var(--ink);
   border-radius: var(--radius-card);
   box-shadow: var(--print-shadow);
 }
@@ -50,9 +50,11 @@
   aspect-ratio: 1;
   margin: 0 auto 24px;
   background: var(--album-print) center / cover;
+  background-color: var(--print-tint);
+  background-blend-mode: var(--print-blend);
   border: 4px solid var(--surface);
-  outline: 1px solid var(--wine);
-  box-shadow: 2px 2px 0 var(--wine);
+  outline: 1px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--shadow-ink);
   transform: rotate(-4deg);
 }
 .selfie.is-no-camera .selfie-sub {

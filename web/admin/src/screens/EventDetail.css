@@ -1,9 +1,9 @@
 /* Event header: counts on one line, then the folder name with its full path on request. */
 .event-masthead {
   background: var(--accent-soft);
-  border: 1px solid var(--wine);
+  border: 1px solid var(--ink);
   border-radius: var(--radius-card);
-  box-shadow: 3px 3px 0 var(--blush);
+  box-shadow: 3px 3px 0 var(--jacket);
   padding: clamp(16px, 2.5vw, 32px) clamp(16px, 3vw, 40px) 4px;
 }
 .event-head {

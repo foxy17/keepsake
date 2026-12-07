@@ -3,6 +3,8 @@ import type { ComponentChildren } from 'preact';
 import { useContext, useRef, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 import { SaveNote, useSaveFeedback } from '../components/EventSettings';
+import { Appearance } from '../components/Appearance';
+import { DASHBOARD_THEME_KEY, dashboardTheme } from '../lib/theme';
 import '../components/EventSettings.css';
 
 const RESTART_HINT = `Applies after restarting ${APP_NAME}.`;
@@ -19,6 +21,7 @@ function localPort(): number | null {
 /** `#/settings`: app-wide settings and the admin password. */
 export function Settings({ version }: { version: string }) {
   const api = useApi();
+  const [theme, setTheme] = useState(dashboardTheme);
   const settings = usePoll(() => api.settings(), () => null, [api]);
   const models = useContext(ModelsContext);
   const { fb, show } = useSaveFeedback();
@@ -53,6 +56,19 @@ export function Settings({ version }: { version: string }) {
         <h1>App settings</h1>
         <p class="muted">These apply to all events. Each event has its own Event settings tab.</p>
       </div>
+
+      <Appearance scope="dashboard" value={theme} onChange={(next) => {
+        document.documentElement.dataset.theme = next;
+        setTheme(next);
+        try {
+          localStorage.setItem(DASHBOARD_THEME_KEY, next);
+          show({ key: 'theme', ok: true, text: 'Dashboard theme saved.' });
+        } catch {
+          show({ key: 'theme', ok: false, text: 'Theme applied for this visit. Browser storage is unavailable.' });
+        }
+      }}>
+        <SaveNote fb={fb} k="theme" />
+      </Appearance>
 
       <section class="card">
         <h2>This computer</h2>
