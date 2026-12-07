@@ -8,6 +8,8 @@ image at `/usr/share/doc/keepsake/THIRD-PARTY-NOTICES.md`.
 
 Both web apps bundle Latin WOFF2 files for the two typefaces credited under Brand artwork below.
 The fonts come from Fontsource 5.3.1 and use the SIL Open Font License 1.1 reproduced here.
+The two files are limited to the weights the apps use: 400 to 800 for DM Sans and 600 to 800
+for Fraunces.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
@@ -148,6 +150,15 @@ Face detection and recognition run on ONNX Runtime (MIT, Microsoft), linked into
 The face models it runs are licensed for non-commercial use only. The Windows download also
 includes Microsoft's `DirectML.dll` and the Visual C++ runtime files. See the "Model licence"
 section of [README.md](README.md) for the details.
+
+## JPEG encoder
+
+Thumbnails, previews and the phone-sized cover are encoded with the `jpeg-encoder` crate
+(version 0.6.1, copyright 2021 Volker Ströbel), linked into the program. Its licence is
+`(MIT OR Apache-2.0) AND IJG`: MIT or Apache-2.0 for the crate, plus the Independent JPEG
+Group's licence for the parts based on the IJG's code, which asks for this notice:
+
+This software is based in part on the work of the Independent JPEG Group.
 
 ## Brand artwork
 
