@@ -4,8 +4,9 @@ import type { EventPublic, GuestSessionInfo } from '@photofinder/shared';
 import markUrl from '@photofinder/shared/keepsake-mark.svg';
 import { useRef, useState } from 'preact/hooks';
 import './Landing.css';
-import { enterErrorMessage, type GuestApi } from '../api';
+import { ApiError, enterErrorMessage, type GuestApi } from '../api';
 import { RetryImg } from '../components/RetryImg';
+import { closedErrorMessage } from '../lib/closed';
 import { passwordFromHash } from '../lib/password';
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   /** Shown above the form, e.g. why the guest is back here. */
   notice?: string | null;
   onEntered(session: GuestSessionInfo): void;
+  /** The link expired before the guest got in: the page shows the closed album instead. */
+  onExpired?(): void;
 }
 
 type Field = 'name' | 'contact' | 'password';
@@ -28,7 +31,7 @@ const BLOCKED: Partial<Record<EventPublic['status'], string>> = {
   closed: 'This event is closed.',
 };
 
-export function Landing({ api, event, initialName, notice, onEntered }: Props) {
+export function Landing({ api, event, initialName, notice, onEntered, onExpired }: Props) {
   const [name, setName] = useState(initialName);
   const [contact, setContact] = useState('');
   const [password, setPassword] = useState(() => passwordFromHash(location.hash) ?? '');
@@ -80,8 +83,12 @@ export function Landing({ api, event, initialName, notice, onEntered }: Props) {
       const session = await api.enter({ name: name.trim(), contact: contact.trim() || null, password });
       onEntered(session);
     } catch (err) {
-      setError(enterErrorMessage(err));
       setBusy(false);
+      if (onExpired && err instanceof ApiError && err.code === 'event_expired') {
+        onExpired();
+        return;
+      }
+      setError(closedErrorMessage(err) ?? enterErrorMessage(err));
     }
   }
 

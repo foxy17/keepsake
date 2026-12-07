@@ -116,6 +116,10 @@ async fn start(
     if mode == DownloadMode::None {
         return Err(downloads_disabled());
     }
+    // Checked once, here: a zip that has started runs to the end.
+    if crate::expiry::downloads_closed(&session.event, crate::error::now()) {
+        return Err(crate::expiry::downloads_closed_error());
+    }
     // Held by the producer task, so it is released when the stream ends or the client leaves.
     let permit = if one_per_guest {
         let permit = state.inflight.try_zip(session.guest.id).ok_or_else(|| {
@@ -930,7 +934,7 @@ mod limit_tests {
 
     /// An event "Zips" with one 300 KB original: far more than the 64 KB pipe, so an unread
     /// download keeps its producer waiting. Returns the app and the photo ids as a form value.
-    async fn zips() -> (TestApp, String) {
+    pub(super) async fn zips() -> (TestApp, String) {
         let app = test_app().await;
         let rel_path = "big.png";
         let seed = SeedPhoto {
@@ -962,7 +966,7 @@ mod limit_tests {
             .unwrap();
     }
 
-    async fn post_zip(router: &Router, cookie: &str, ids: &str, html: bool) -> Response {
+    pub(super) async fn post_zip(router: &Router, cookie: &str, ids: &str, html: bool) -> Response {
         let mut req = Request::post("/e/zips/api/zip")
             .header(header::COOKIE, cookie)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
@@ -1053,5 +1057,38 @@ mod limit_tests {
         let second = post_zip(&lan, &cookie, &ids, true).await;
         assert_eq!(first.status(), StatusCode::OK);
         assert_eq!(second.status(), StatusCode::OK);
+    }
+}
+
+/// A zip that has started is not cut off when the link expires.
+#[cfg(test)]
+mod expiry_tests {
+    use axum::http::StatusCode;
+    use pf_store::EventRow;
+
+    use super::limit_tests::{post_zip, zips};
+    use crate::error::now;
+    use crate::expiry::test_times::set_expiry;
+    use crate::testing::{body_bytes, body_json};
+
+    #[tokio::test]
+    async fn a_zip_in_flight_finishes() {
+        let (app, ids) = zips().await;
+        let ev: EventRow = app.state.store.get_event_by_slug("zips").unwrap().unwrap();
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        // 300 KB against a 64 KB pipe: the producer waits for the reader.
+        let resp = post_zip(&app.public, &cookie, &ids, false).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        set_expiry(&app, &ev, Some(now() - 1));
+        let bytes = body_bytes(resp).await;
+        let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.len(), 1);
+        let entry = archive.by_name("big.png").unwrap();
+        assert_eq!(entry.size(), 300 * 1024);
+
+        let again = post_zip(&app.public, &cookie, &ids, false).await;
+        assert_eq!(again.status(), StatusCode::GONE);
+        assert_eq!(body_json(again).await["error"], "event_expired");
     }
 }

@@ -176,7 +176,9 @@ fn password_changed() -> ApiError {
 /// entered. The code is `unauthorized` for a missing, tampered or unknown cookie and for a
 /// cookie of another event; a cookie of this event gets `signed_out` (revoked by the host) or
 /// `password_changed` (stale password version) instead. 403 `event_closed` when the event is
-/// closed. `Option<GuestSession>` yields `None` instead of those rejections.
+/// closed, then 410 `event_expired` when its link has expired (checked on every request, so
+/// extending the link brings the session back). `Option<GuestSession>` yields `None` instead of
+/// those rejections.
 #[derive(Clone, Debug)]
 pub struct GuestSession {
     pub guest: GuestRow,
@@ -225,6 +227,11 @@ impl FromRequestParts<AppState> for GuestSession {
                 "event_closed",
                 "This event is closed.",
             ));
+        }
+        // After Closed, so a closed event still says so; a Locked one keeps its sessions until
+        // the link expires.
+        if crate::expiry::link_expired(&event, now()) {
+            return Err(crate::expiry::expired_error());
         }
         Ok(GuestSession { guest, event })
     }
@@ -280,6 +287,7 @@ fn optional<T>(r: ApiResult<T>) -> ApiResult<Option<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expiry::test_times::set_expiry;
     use crate::testing::{SeedPhoto, TestApp, body_json, call, test_app};
     use axum::Router;
     use axum::body::Body;
@@ -528,6 +536,82 @@ mod tests {
             .unwrap();
         let (s, _) = get_with(&r, &format!("/e/{}/api/probe", ev.slug), Some(&cookie)).await;
         assert_eq!(s, StatusCode::OK);
+    }
+
+    fn set_status(app: &TestApp, ev: &EventRow, status: EventStatus) {
+        let u = EventUpdate {
+            status: Some(status),
+            ..Default::default()
+        };
+        app.state.store.update_event(ev.id, u).unwrap();
+    }
+
+    /// Status and JSON body of a probe request.
+    async fn probe_json(r: &Router, uri: &str, cookie: &str) -> (StatusCode, serde_json::Value) {
+        let req = Request::get(uri).header("cookie", cookie);
+        let resp = call(r, req.body(Body::empty()).unwrap()).await;
+        (resp.status(), body_json(resp).await)
+    }
+
+    #[tokio::test]
+    async fn an_expired_link_is_410_for_sessions() {
+        let app = test_app().await;
+        let ev = seeded(&app, "Alpha").await;
+        let cookie = app.guest_cookie(&ev.slug, "Asha").await;
+        set_expiry(&app, &ev, Some(now() - 1));
+        let r = probe(&app);
+        let (s, body) = probe_json(&r, &format!("/e/{}/api/probe", ev.slug), &cookie).await;
+        assert_eq!(s, StatusCode::GONE);
+        assert_eq!(body["error"], "event_expired");
+        assert_eq!(body["message"], "This album has closed.");
+        let (s, body) = get_with(&r, &format!("/e/{}/api/maybe", ev.slug), Some(&cookie)).await;
+        assert_eq!((s, body.as_str()), (StatusCode::OK, "none"));
+    }
+
+    #[tokio::test]
+    async fn extending_brings_sessions_back() {
+        let app = test_app().await;
+        let ev = seeded(&app, "Alpha").await;
+        let cookie = app.guest_cookie(&ev.slug, "Asha").await;
+        let r = probe(&app);
+        let uri = format!("/e/{}/api/probe", ev.slug);
+        set_expiry(&app, &ev, Some(now() - 1));
+        assert_eq!(get_with(&r, &uri, Some(&cookie)).await.0, StatusCode::GONE);
+        set_expiry(&app, &ev, Some(now() + 3600));
+        assert_eq!(
+            get_with(&r, &uri, Some(&cookie)).await,
+            (StatusCode::OK, "Asha".to_string())
+        );
+        set_expiry(&app, &ev, None);
+        assert_eq!(
+            get_with(&r, &uri, Some(&cookie)).await,
+            (StatusCode::OK, "Asha".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn closed_and_locked_come_first() {
+        let app = test_app().await;
+        let ev = seeded(&app, "Alpha").await;
+        let cookie = app.guest_cookie(&ev.slug, "Asha").await;
+        let r = probe(&app);
+        let uri = format!("/e/{}/api/probe", ev.slug);
+        set_expiry(&app, &ev, Some(now() - 1));
+
+        set_status(&app, &ev, EventStatus::Closed);
+        let (s, body) = probe_json(&r, &uri, &cookie).await;
+        assert_eq!(
+            (s, body["error"].as_str()),
+            (StatusCode::FORBIDDEN, Some("event_closed"))
+        );
+
+        // Locked keeps existing sessions, so an expired link is what stops them.
+        set_status(&app, &ev, EventStatus::Locked);
+        let (s, body) = probe_json(&r, &uri, &cookie).await;
+        assert_eq!(
+            (s, body["error"].as_str()),
+            (StatusCode::GONE, Some("event_expired"))
+        );
     }
 
     #[tokio::test]

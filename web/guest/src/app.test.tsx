@@ -2,6 +2,7 @@ import type { EventPublic, PhotoPage, SelfieStatus } from '@photofinder/shared';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { App, HEARTBEAT_MS } from './app';
 import { ApiError, type GuestApi } from './api';
+import { closedText } from './lib/closed';
 import { mockGuestApi } from './mock';
 
 // jsdom has no canvas: skip the real re-encode.
@@ -27,6 +28,8 @@ function withEvent(patch: Partial<EventPublic> = {}): Pick<GuestApi, 'event'> {
 }
 
 const signedIn = { session: { name: 'Mia', has_selfie: true } };
+// 14 March 2027.
+const EXPIRED_AT = 1805000000;
 
 function page(ids: number[], total = ids.length, next: number | null = null): PhotoPage {
   return { items: ids.map((id) => ({ id, width: 600, height: 400, score: 0.5 })), total, next_offset: next };
@@ -217,6 +220,38 @@ describe('landing', () => {
     render(<App api={mockGuestApi(withEvent({ status: 'closed' }))} />);
     expect(await screen.findByText('This event is closed.')).toBeTruthy();
     expect(screen.queryByTestId('enter-submit')).toBeNull();
+  });
+
+  it('shows the closed date when the event has expired', async () => {
+    render(<App api={mockGuestApi(withEvent({ ...signedIn, expires_at: EXPIRED_AT, expired: true }))} />);
+    const text = closedText(EXPIRED_AT);
+    expect(text.startsWith('This album closed on ')).toBe(true);
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getByText('Asha & Rohan')).toBeTruthy();
+    expect(screen.queryByTestId('enter-submit')).toBeNull();
+    expect(screen.queryByTestId('photo-tile')).toBeNull();
+  });
+
+  it('a closed event says closed even when its link has also expired', async () => {
+    render(<App api={mockGuestApi(withEvent({ status: 'closed', expires_at: EXPIRED_AT, expired: true }))} />);
+    expect(await screen.findByText('This event is closed.')).toBeTruthy();
+  });
+
+  it('an event_expired answer to entering shows the closed view', async () => {
+    const event = vi
+      .fn()
+      .mockResolvedValueOnce(baseEvent)
+      .mockResolvedValue({ ...baseEvent, expires_at: EXPIRED_AT, expired: true });
+    const enter = vi.fn(async () => {
+      throw new ApiError(410, 'event_expired', 'This album has closed.');
+    });
+    render(<App api={mockGuestApi({ event, enter })} />);
+    await screen.findByTestId('enter-submit');
+    fill('enter-name', 'Mia');
+    fill('enter-password', 'rose');
+    fireEvent.click(screen.getByTestId('enter-submit'));
+    expect(await screen.findByText(closedText(EXPIRED_AT))).toBeTruthy();
+    expect(event).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -457,6 +492,37 @@ describe('gallery', () => {
     fireEvent.click(tiles[2]);
     await waitFor(() => expect(screen.getByTestId('download-selected').textContent).toBe('Download selected (2)'));
     expect(screen.queryByTestId('viewer')).toBeNull();
+  });
+
+  it('an event_expired error from a list call shows the closed view', async () => {
+    const event = vi
+      .fn()
+      .mockResolvedValueOnce({ ...baseEvent, ...signedIn })
+      .mockResolvedValue({ ...baseEvent, expires_at: EXPIRED_AT, expired: true });
+    const photos = vi.fn(async (): Promise<PhotoPage> => {
+      throw new ApiError(410, 'event_expired', 'This album has closed.');
+    });
+    render(<App api={mockGuestApi({ event, photos })} />);
+    expect(await screen.findByText(closedText(EXPIRED_AT))).toBeTruthy();
+    expect(event).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('photo-tile')).toBeNull();
+    expect(screen.queryByTestId('enter-submit')).toBeNull();
+  });
+
+  it('hides download controls when downloads have closed', async () => {
+    render(
+      <App
+        api={mockGuestApi({ ...withEvent({ ...signedIn, downloads_closed: true }), photos: async () => page([1, 2]) })}
+      />,
+    );
+    const tiles = await screen.findAllByTestId('photo-tile');
+    expect(screen.queryByTestId('select-toggle')).toBeNull();
+    expect(screen.queryByTestId('select-all')).toBeNull();
+    expect(screen.queryByTestId('download-selected')).toBeNull();
+    expect(screen.getByTestId('downloads-closed').textContent).toBe('Downloads for this album have closed.');
+    fireEvent.click(tiles[0]);
+    expect(await screen.findByTestId('viewer')).toBeTruthy();
+    expect(screen.queryByTestId('viewer-download')).toBeNull();
   });
 
   it('returns to landing on a 401 from photos', async () => {
