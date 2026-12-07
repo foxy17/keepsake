@@ -1,4 +1,13 @@
-import { ApiError, errorMessage, httpGuestApi, isOverloaded, isTransient, networkTooManyTries, retryDelay } from './api';
+import {
+  ApiError,
+  errorMessage,
+  httpGuestApi,
+  isOverloaded,
+  isTransient,
+  networkTooManyTries,
+  retryDelay,
+  retryWait,
+} from './api';
 
 describe('errorMessage', () => {
   it('has specific text for the codes guests can hit mid-session', () => {
@@ -12,6 +21,12 @@ describe('errorMessage', () => {
 
   it('says the gallery is busy when the tunnel refuses a request', () => {
     expect(errorMessage(new ApiError(429, 'http_429', ''))).toBe(
+      'Lots of guests are here right now. Please try again in a moment.',
+    );
+  });
+
+  it("says the gallery is busy when the gallery itself answers busy", () => {
+    expect(errorMessage(new ApiError(429, 'busy', '', 2))).toBe(
       'Lots of guests are here right now. Please try again in a moment.',
     );
   });
@@ -44,11 +59,32 @@ describe('isTransient', () => {
     expect(isOverloaded(new ApiError(0, 'network', ''))).toBe(false);
   });
 
+  it("treats the gallery's busy answer like the tunnel's 429", () => {
+    expect(isOverloaded(new ApiError(429, 'busy', '', 2))).toBe(true);
+    expect(isTransient(new ApiError(429, 'busy', '', 2))).toBe(true);
+  });
+
   it('backs off, and a Retry-After header wins up to 10 s', () => {
     expect(retryDelay(new ApiError(429, 'http_429', ''), 0)).toBe(500);
     expect(retryDelay(new ApiError(429, 'http_429', ''), 1)).toBe(1500);
     expect(retryDelay(new ApiError(429, 'http_429', '', 3), 0)).toBe(3000);
     expect(retryDelay(new ApiError(429, 'http_429', '', 120), 0)).toBe(10_000);
+  });
+});
+
+describe('retryWait', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('spreads retries of API reads', () => {
+    const random = vi.spyOn(Math, 'random');
+    random.mockReturnValue(0);
+    expect(retryWait(new ApiError(429, 'http_429', ''), 0)).toBe(250);
+    expect(retryWait(new ApiError(429, 'busy', '', 3), 0)).toBe(3000);
+    random.mockReturnValue(1);
+    expect(retryWait(new ApiError(429, 'http_429', ''), 0)).toBe(500);
+    expect(retryWait(new ApiError(429, 'busy', '', 3), 0)).toBe(3750);
   });
 });
 
@@ -137,5 +173,51 @@ describe('httpGuestApi heartbeat', () => {
 
     vi.stubGlobal('fetch', reply({ 'X-Exclusion-Rev': 'soon' }));
     await expect(httpGuestApi('e').heartbeat('mine')).resolves.toBeNull();
+  });
+});
+
+describe('httpGuestApi image addresses', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubEvent(extra: Record<string, unknown>) {
+    const body = {
+      slug: 'e',
+      name: 'E',
+      has_cover: false,
+      theme: 'ledger',
+      status: 'open',
+      require_contact: false,
+      allow_all_photos: true,
+      download_mode: 'originals',
+      session: null,
+      ...extra,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })),
+    );
+  }
+
+  it('image addresses carry the revision after a rebuild', async () => {
+    stubEvent({ derivative_rev: 4 });
+    const api = httpGuestApi('e');
+    await api.event();
+    expect(api.thumbUrl(7)).toBe('/e/e/api/photos/7/thumb?v=4');
+    expect(api.previewUrl(7)).toBe('/e/e/api/photos/7/preview?v=4');
+    expect(api.downloadUrl(7)).toBe('/e/e/api/photos/7/download');
+    expect(api.zipUrl()).toBe('/e/e/api/zip');
+    expect(api.coverUrl()).toBe('/e/e/api/cover');
+  });
+
+  it('image addresses have no query for an event never rebuilt', async () => {
+    for (const extra of [{ derivative_rev: 0 }, {}]) {
+      stubEvent(extra);
+      const api = httpGuestApi('e');
+      await api.event();
+      expect(api.thumbUrl(7)).toBe('/e/e/api/photos/7/thumb');
+      expect(api.previewUrl(7)).toBe('/e/e/api/photos/7/preview');
+    }
   });
 });

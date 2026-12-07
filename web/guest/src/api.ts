@@ -82,12 +82,13 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 /**
- * True when the tunnel turned the request away before it reached the gallery: Cloudflare's
- * own 429 (the free link carries about 200 requests at once) or 503. The gallery's own 429
- * and 503 carry a code (`rate_limited`, `queue_full`, ...) and are not this.
+ * True when the request was turned away for load before the gallery did any work: Cloudflare's
+ * own 429 (the free link carries about 200 requests at once) or 503, or the gallery's `busy`
+ * answer when the free link is nearly full. The gallery's other 429 and 503 carry their own
+ * code (`rate_limited`, `queue_full`, ...) and are not this.
  */
 export function isOverloaded(e: unknown): boolean {
-  return e instanceof ApiError && (e.code === 'http_429' || e.code === 'http_503');
+  return e instanceof ApiError && (e.code === 'http_429' || e.code === 'http_503' || e.code === 'busy');
 }
 
 /** True for failures that may clear up on their own: no connection, a busy tunnel, or a proxy/tunnel error page. */
@@ -95,7 +96,10 @@ export function isTransient(e: unknown): boolean {
   return e instanceof ApiError && (e.code === 'network' || isOverloaded(e) || (e.status >= 500 && e.code.startsWith('http_')));
 }
 
-/** Waits between tries of a request that failed transiently (a Retry-After header wins, up to 10 s). */
+/**
+ * Waits between tries of a request that failed transiently. A Retry-After wins, capped at 10 s;
+ * {@link retryWait} then adds up to a quarter (so up to 12.5 s), or spreads our own wait over its lower half.
+ */
 export const RETRY_DELAYS_MS = [500, 1500, 4000];
 const MAX_RETRY_AFTER_MS = 10_000;
 
@@ -104,6 +108,17 @@ export function retryDelay(e: unknown, attempt: number): number {
   const fallback = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
   if (e instanceof ApiError && e.retryAfterSecs != null) return Math.min(e.retryAfterSecs * 1000, MAX_RETRY_AFTER_MS);
   return fallback;
+}
+
+/**
+ * {@link retryDelay} with jitter, so phones turned away at the same moment do not all come back
+ * at the same moment. A server-given wait is never shortened, only stretched by up to a quarter;
+ * our own back-off is spread over its lower half.
+ */
+export function retryWait(e: unknown, attempt: number): number {
+  const delay = retryDelay(e, attempt);
+  if (e instanceof ApiError && e.retryAfterSecs != null) return delay * (1 + 0.25 * Math.random());
+  return delay * (0.5 + 0.5 * Math.random());
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -115,7 +130,7 @@ export async function withRetry<T>(op: () => Promise<T>, retryable: (e: unknown)
       return await op();
     } catch (e) {
       if (attempt >= RETRY_DELAYS_MS.length || !retryable(e)) throw e;
-      await sleep(retryDelay(e, attempt));
+      await sleep(retryWait(e, attempt));
     }
   }
 }
@@ -129,8 +144,16 @@ export function httpGuestApi(slug: string): GuestApi {
   // Reads are retried on any transient failure. Writes only when the tunnel refused them
   // (they never reached the gallery), so a dropped connection cannot enter a guest twice.
   const get = <T,>(url: string) => withRetry(() => json<T>(url));
+  // The event's derivative revision, from the last `event()`. Image addresses carry it once the
+  // owner has rebuilt thumbnails and previews, so copies cached under the old address are not used.
+  let rev = 0;
+  const imageQuery = () => (rev > 0 ? `?v=${rev}` : '');
   return {
-    event: () => get(`${base}/event`),
+    event: async () => {
+      const ev = await get<EventPublic>(`${base}/event`);
+      rev = ev.derivative_rev ?? 0;
+      return ev;
+    },
     enter: (req) => withRetry(() => json(`${base}/enter`, post(req)), isOverloaded),
     uploadSelfie: (jpeg) => {
       const form = new FormData();
@@ -144,12 +167,12 @@ export function httpGuestApi(slug: string): GuestApi {
     photoIds: (scope, adjust) => get(`${base}/photo-ids?${new URLSearchParams({ scope, adjust: `${adjust}` })}`),
     heartbeat: async (page) => {
       const res = await call(`${base}/heartbeat`, post({ page }));
-      const rev = res.headers.get('X-Exclusion-Rev');
-      const n = rev === null || rev.trim() === '' ? NaN : Number(rev);
+      const header = res.headers.get('X-Exclusion-Rev');
+      const n = header === null || header.trim() === '' ? NaN : Number(header);
       return Number.isFinite(n) ? n : null;
     },
-    thumbUrl: (id) => `${base}/photos/${id}/thumb`,
-    previewUrl: (id) => `${base}/photos/${id}/preview`,
+    thumbUrl: (id) => `${base}/photos/${id}/thumb${imageQuery()}`,
+    previewUrl: (id) => `${base}/photos/${id}/preview${imageQuery()}`,
     downloadUrl: (id) => `${base}/photos/${id}/download`,
     zipUrl: () => `${base}/zip`,
     coverUrl: (size) => `${base}/cover${size === 'phone' ? '?size=phone' : ''}`,

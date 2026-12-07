@@ -88,4 +88,21 @@ describe('RetryImg', () => {
     // Preact runs effect cleanups of unmounted components after the next paint.
     await waitFor(() => expect(q.running).toBe(0));
   });
+
+  it('drops a load in progress when unmounted', async () => {
+    vi.useRealTimers();
+    const view = render(<RetryImg src="/p/1" alt="" />);
+    const el = view.container.querySelector('img')!;
+    expect(el.getAttribute('src')).toBe('/p/1');
+
+    // A new src replaces the old one in place; nothing removes it.
+    view.rerender(<RetryImg src="/p/2" alt="" />);
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(view.container.querySelector('img')).toBe(el);
+    expect(el.getAttribute('src')).toBe('/p/2');
+
+    view.unmount();
+    // Preact runs effect cleanups of unmounted components after the next paint.
+    await waitFor(() => expect(el.hasAttribute('src')).toBe(false));
+  });
 });

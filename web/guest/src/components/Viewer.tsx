@@ -75,14 +75,28 @@ export function Viewer(props: Props) {
   const photo = items[index];
   const hasPrev = index > 0;
   const hasNext = index < items.length - 1;
-  // Keyed by id: a cached preview can fire load before any effect runs.
-  const [loadedId, setLoadedId] = useState<number | null>(null);
+  // Each time a different photo is shown is a new visit, numbered here during render, so a
+  // revisited photo counts as loaded only once its new preview element has loaded. Set from
+  // `onLoad` alone (never reset in an effect): a cached preview can fire load before any effect runs.
+  const visit = useRef({ id: photo?.id, n: 0 });
+  if (visit.current.id !== photo?.id) visit.current = { id: photo?.id, n: visit.current.n + 1 };
+  const shownVisit = visit.current.n;
+  const [loadedVisit, setLoadedVisit] = useState<number | null>(null);
+  const loaded = loadedVisit === shownVisit;
   const [dragX, setDragX] = useState(0);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
+  // The next photo's preview, loading in the background.
+  const prefetch = useRef<{ id: number; img: HTMLImageElement } | null>(null);
+
+  /** Stops the prefetch: an `Image` without a source drops its load. */
+  const cancelPrefetch = () => {
+    if (prefetch.current) prefetch.current.img.src = '';
+    prefetch.current = null;
+  };
 
   const go = (delta: number) => {
     const { index: i, items: list, onIndex: set } = latest.current;
@@ -116,11 +130,24 @@ export function Viewer(props: Props) {
     };
   }, []);
 
+  // One preview at a time: the next one is fetched only once the shown one has loaded, and
+  // dropped as soon as the guest goes anywhere but to it, or closes the viewer.
   useEffect(() => {
-    const next = items[index + 1];
-    if (next) new Image().src = previewUrl(next.id);
+    if (prefetch.current?.id !== photo?.id) cancelPrefetch();
     if (hasMore && index >= items.length - 3) onNeedMore();
   }, [index, photo?.id]);
+
+  const nextId = items[index + 1]?.id;
+  useEffect(() => {
+    if (!photo || !loaded || nextId === undefined || prefetch.current?.id === nextId) return;
+    // A prefetch for the shown photo has done its job; any other is no longer wanted.
+    if (prefetch.current?.id !== photo.id) cancelPrefetch();
+    const img = new Image();
+    img.src = previewUrl(nextId);
+    prefetch.current = { id: nextId, img };
+  }, [loaded, photo?.id, nextId]);
+
+  useEffect(() => cancelPrefetch, []);
 
   if (!photo) return null;
 
@@ -182,15 +209,15 @@ export function Viewer(props: Props) {
         }}
       >
         <div class={`viewer-slide${dragX ? ' is-dragging' : ''}`} style={{ transform: `translateX(${dragX}px)` }}>
-          {loadedId !== photo.id && (
+          {!loaded && (
             <RetryImg key={`t${photo.id}`} class="viewer-thumb" src={thumbUrl(photo.id)} alt="" aria-hidden="true" />
           )}
           <RetryImg
             key={photo.id}
-            class={`viewer-img${loadedId === photo.id ? ' is-loaded' : ''}`}
+            class={`viewer-img${loaded ? ' is-loaded' : ''}`}
             src={previewUrl(photo.id)}
             alt={`Photo ${index + 1} of ${total}`}
-            onLoad={() => setLoadedId(photo.id)}
+            onLoad={() => setLoadedVisit(shownVisit)}
           />
         </div>
         <button
