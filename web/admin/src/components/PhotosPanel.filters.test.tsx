@@ -66,6 +66,23 @@ describe('photos filters and analysis', () => {
     expect(folderLabel('reception')).toBe('reception');
   });
 
+  it('a guest upload tile is labelled by its Guest uploads folder', async () => {
+    const api = mockAdminApi({
+      eventPhotos: async () => ({
+        items: [{ id: 301, rel_path: '.keepsake-uploads/7-Priya/12-IMG_5.jpg', face_count: 1, excluded: false }],
+        total: 1,
+        next_offset: null,
+      }),
+    });
+    const [tile] = await openPhotos(api);
+    const name = 'Guest uploads/7-Priya/12-IMG_5.jpg';
+    expect(tile.getAttribute('title')).toBe(name);
+    expect(within(tile).getByRole('button', { name, pressed: false })).toBeTruthy();
+    expect(within(tile).getByRole('button', { name: `Don't share ${name}` })).toBeTruthy();
+    expect(within(tile).getByRole('button', { name: `Analysis of ${name}` })).toBeTruthy();
+    expect(tile.outerHTML).not.toContain('.keepsake-uploads');
+  });
+
   it('Analysis opens the panel for that photo', async () => {
     const api = mockAdminApi();
     const load = vi.spyOn(api, 'photoAnalysis');

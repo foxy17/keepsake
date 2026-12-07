@@ -319,6 +319,8 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
           <div class="photo-grid" ref={gridRef}>
             {items.map((p, i) => {
               const selected = sel.ids.has(p.id);
+              // Guest uploads read "Guest uploads/…" in the tooltip and the screen-reader labels.
+              const name = folderLabel(p.rel_path);
               return (
                 <div
                   key={p.id}
@@ -326,10 +328,10 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                   data-testid="admin-photo"
                   data-photo-id={p.id}
                   data-excluded={String(p.excluded)}
-                  title={p.rel_path}
+                  title={name}
                   onClick={(e) => clickTile(i, e.shiftKey)}
                 >
-                  <button type="button" class="photo-select" aria-pressed={selected} aria-label={p.rel_path}>
+                  <button type="button" class="photo-select" aria-pressed={selected} aria-label={name}>
                     <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt="" loading="lazy" draggable={false} />
                   </button>
                   <span class="photo-check" aria-hidden="true" />
@@ -339,7 +341,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                     class="photo-toggle"
                     data-testid="photo-toggle"
                     title={p.excluded ? 'Share again' : "Don't share"}
-                    aria-label={p.excluded ? `Share ${p.rel_path} again` : `Don't share ${p.rel_path}`}
+                    aria-label={p.excluded ? `Share ${name} again` : `Don't share ${name}`}
                     disabled={busy}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -352,7 +354,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                     type="button"
                     class="photo-analysis"
                     data-testid="photo-analysis"
-                    aria-label={`Analysis of ${p.rel_path}`}
+                    aria-label={`Analysis of ${name}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       setAnalysisOf(p.id);
