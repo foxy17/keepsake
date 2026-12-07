@@ -93,12 +93,21 @@ A few days before:
 - **Check the matching on your own photos.** The default strictness was chosen on small
   tests. Follow [Check the matching on your own photos](#check-the-matching-on-your-own-photos)
   (about an hour) and set the slider from the result.
-- **Decide which link to use.** The free public link handles about 200 requests at the same
-  moment (see [Sharing with the public link](#sharing-with-the-public-link)). If many guests
-  will open the gallery at once, for example from a QR code on every table, set up the
-  [permanent link](#a-permanent-link-optional-manual) (Option 1), which has no such limit.
+- **Decide which link to use.** Each phone loads a screen of thumbnails in one request, so the
+  free public link takes on the order of a hundred guests opening the gallery in the same few
+  seconds. Beyond that, photos wait a moment and then load by themselves (see
+  [Sharing with the public link](#sharing-with-the-public-link)). If many guests will open the
+  gallery at once, for example from a QR code on every table, set up the
+  [permanent link](#a-permanent-link-optional-manual) (Option 1), which has none of these
+  limits.
+- **Rebuild thumbnails if you indexed the event with an earlier version of Keepsake.** Open
+  the event's **Indexing** tab and click **Rebuild thumbnails** once. Guests then get the
+  new, smaller thumbnails and previews. It leaves your original photos alone, and guests can
+  keep browsing while it runs. Do it before you share the link: after a rebuild every phone
+  downloads the photos again.
 - **Do a dress rehearsal**: index all the photos, start the link, and have 5 to 10 phones on
-  the same Wi-Fi scan the QR code at the same moment.
+  the same Wi-Fi scan the QR code at the same moment. Watch **Live now** on the PC while the
+  phones load.
 - Go through the Photos tab and mark anything you don't want shared.
 
 On the day:
@@ -161,16 +170,27 @@ Things to know:
 - **Guests still need the event password.** Each event has its own password, and one
   event's password never opens another. If you type the password in the Sharing tab, the QR
   code and invite message include it, so guests get in with one tap.
-- **It carries about 200 requests at the same moment.** Cloudflare's free quick tunnels are
-  meant for testing and turn away anything beyond about 200 requests in flight. Each guest's
-  phone loads several thumbnails at once, so a few dozen guests opening the gallery in the
-  same minute can reach that. Guests' phones wait and try again by themselves, so the
-  gallery gets slow rather than broken, but for a big moment (a QR code on every table, an
-  announcement) use the [permanent link](#a-permanent-link-optional-manual) (Option 1): a
-  named tunnel has no such limit.
+- **It takes about a hundred guests opening the gallery at once.** Cloudflare's free quick
+  tunnels are meant for testing and turn away anything beyond about 200 requests in flight.
+  Each phone loads a screen of thumbnails in one request, so the free link takes on the order
+  of a hundred guests opening the gallery in the same few seconds. When it gets close to the
+  limit, Keepsake asks phones to wait a moment, and the photos then load by themselves. The
+  gallery gets slow rather than broken.
+- **Live now shows how busy the free link is.** The **Free link load** card shows the
+  requests in flight, for example "37 of 200 requests", and the highest number in the last
+  minute. It only appears while the free link is running.
+- **Each guest can run one zip download at a time.** Many guests downloading zips at once
+  share your upload speed and slow the gallery for everyone, so for a big event set
+  downloads to smaller copies.
+- For a big moment (a QR code on every table, an announcement) use the
+  [permanent link](#a-permanent-link-optional-manual) (Option 1). A named tunnel or your own
+  reverse proxy has none of these limits.
 - **Downloads use your home upload speed.** If photos load slowly for guests, open the event's
   **Settings** tab and set downloads to smaller copies. **Live now** shows how much upload
-  speed is in use.
+  speed is in use. Smaller copies are the same files guests see when they open a photo, and
+  they are about 30% smaller than in earlier versions of Keepsake (for an older event, after
+  you rebuild its thumbnails). Full-size photos are sent exactly as they are in your folder.
+  The only exception is HEIC photos, which are sent as their full-size JPEG copies.
 - The dashboard is not reachable through the public link unless you turn that on under
   **Settings > Security** (it still asks for the admin password).
 
@@ -511,6 +531,9 @@ another network. Antivirus software sometimes blocks the downloaded `cloudflared
 
 **Guests say the page is closed or locked.** Check the event status in the event's
 **Settings** tab.
+
+**A guest sees "Your download is already running".** On the free public link each guest can
+download one zip at a time. They should wait for the first zip to finish, then try again.
 
 **I forgot the admin password.** Close Keepsake, move `data\photofinder.db` somewhere safe
 and start again. This starts from scratch: you set a new password and recreate the events
