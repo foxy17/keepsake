@@ -157,14 +157,18 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     add(null, 'enter_failed', { name: 'Smoke Tester' }, 900, 'Smoke Tester');
     add(guests[0], 'enter', {}, 880);
     add(guests[0], 'search', { matches: 24 }, 860);
-    add(guests[0], 'view', { photo_id: 12 }, 840);
-    add(guests[0], 'download', { photo_id: 12, mode: 'originals' }, 820);
+    // Views and downloads name the photo (the delivered file for downloads), as the server logs them.
+    add(guests[0], 'view', { photo_id: 12, name: 'IMG_1011.jpg' }, 840);
+    add(guests[0], 'download', { photo_id: 12, mode: 'originals', name: 'IMG_1011.jpg' }, 820);
     add(guests[0], 'zip', { count: 3, mode: 'originals' }, 800);
     add(guests[1], 'enter', {}, 3000);
     add(guests[1], 'search', { matches: 41 }, 2950);
-    for (let i = 0; i < 6; i++) add(guests[1], 'view', { photo_id: 40 + i }, 2900 - i * 30);
+    for (let i = 0; i < 6; i++) add(guests[1], 'view', { photo_id: 40 + i, name: `IMG_${1039 + i}.jpg` }, 2900 - i * 30);
+    add(guests[1], 'download', { photo_id: 41, mode: 'previews', name: 'IMG_1040.jpg' }, 2700);
     add(guests[2], 'enter', {}, 5000);
     add(guests[2], 'search', { matches: 9 }, 4990);
+    // An entry from before photo names were logged.
+    add(guests[2], 'view', { photo_id: 7 }, 4980);
     log.sort((a, b) => b.ts - a.ts);
   }
 

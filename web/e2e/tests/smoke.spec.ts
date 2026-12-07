@@ -32,7 +32,8 @@ test.beforeAll(async ({ browser }) => {
   adminCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: ADMIN });
   // The device profile without its preferred engine: the project runs Chromium.
   const { defaultBrowserType: _engine, ...iphone } = devices['iPhone 13'];
-  guestCtx = await browser.newContext({ ...iphone, baseURL: GUEST });
+  // Camera allowed: with the fake device from playwright.config.ts the selfie screen goes live.
+  guestCtx = await browser.newContext({ ...iphone, baseURL: GUEST, permissions: ['camera'] });
   admin = await adminCtx.newPage();
   guest = await guestCtx.newPage();
 });
@@ -84,7 +85,8 @@ async function saved(change: () => Promise<void>) {
   const patch = admin.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/admin/api/events/'));
   await change();
   expect((await patch).ok()).toBe(true);
-  await expect(admin.getByTestId('setting-saved')).toHaveText('Saved');
+  // "Browsing setting saved.", "Download setting saved.", ...
+  await expect(admin.getByTestId('setting-saved')).toHaveText(/ saved\.$/);
 }
 
 /**
@@ -162,6 +164,8 @@ test('guest: wrong password then enter', async () => {
   await guest.getByTestId('enter-password').fill(EVENT_PASSWORD);
   await guest.getByTestId('enter-submit').click();
   await expect(guest.getByRole('heading', { name: 'Take a selfie to find your photos', exact: true })).toBeVisible();
+  // The fake camera is live, so the capture button shows and the upload is the secondary way in.
+  await expect(guest.getByTestId('selfie-capture')).toBeVisible();
 });
 
 test('guest: selfie upload finds photos', async () => {
@@ -289,12 +293,15 @@ test('admin: turning off All photos hides the tab for the guest', async () => {
   await expect(allowAll).toBeChecked();
   await saved(() => allowAll.uncheck());
   await guest.reload();
-  await expect(guest.getByTestId('tab-mine')).toBeVisible();
+  // With nothing to switch to, the tabs give way to a plain heading.
+  await expect(guest.getByTestId('mine-heading')).toHaveText('Your photos');
+  await expect(guest.getByTestId('tab-mine')).toHaveCount(0);
   await expect(guest.getByTestId('tab-all')).toHaveCount(0);
 
   await saved(() => allowAll.check());
   await guest.reload();
   await expect(guest.getByTestId('tab-all')).toBeVisible();
+  await expect(guest.getByTestId('mine-heading')).toHaveCount(0);
 });
 
 test('admin: downloads set to none hides guest download controls', async () => {
@@ -408,6 +415,43 @@ test('admin: revoke sends the guest back to the password page', async () => {
   // the password form by itself.
   await expect(guest.getByTestId('enter-password')).toBeVisible({ timeout: 25_000 });
   await expect(guest.getByTestId('enter-submit')).toBeVisible();
+});
+
+test('admin: no page scrolls sideways on a 390 px phone', async () => {
+  const phone = await adminCtx.newPage();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  const fits = async (what: string) => {
+    const { scroll, client } = await phone.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(scroll, `${what}: page width ${scroll} > viewport ${client}`).toBeLessThanOrEqual(client);
+  };
+  try {
+    const pages: [string, string][] = [
+      ['/admin/#/events', 'Events'],
+      ['/admin/#/live', 'Live now'],
+      ['/admin/#/log', 'Access log'],
+      ['/admin/#/settings', 'App settings'],
+    ];
+    for (const [url, heading] of pages) {
+      await phone.goto(url);
+      await expect(phone.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+      if (url.endsWith('/log')) await expect(phone.getByTestId('log-row').first()).toBeVisible();
+      await fits(heading);
+    }
+    await phone.goto(eventUrl(eventId!));
+    await expect(phone.getByRole('heading', { name: EVENT_NAME })).toBeVisible();
+    for (const tab of ['indexing', 'photos', 'sharing', 'settings', 'guests']) {
+      await phone.getByTestId(`tab-${tab}`).click();
+      await expect(phone.getByTestId(`tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
+      if (tab === 'photos') await expect(phone.getByTestId('admin-photo').first()).toBeVisible();
+      if (tab === 'guests') await expect(phone.getByTestId('guest-row').first()).toBeVisible();
+      await fits(`event ${tab} tab`);
+    }
+  } finally {
+    await phone.close();
+  }
 });
 
 test('public port never serves admin', async () => {
