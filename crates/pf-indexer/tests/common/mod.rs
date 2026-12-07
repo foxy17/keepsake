@@ -279,6 +279,26 @@ pub async fn wait_rebuild(e: &Env, want: RebuildState) -> RebuildStatus {
     }
 }
 
+/// Polls the backfill until it reaches `want` (20 s); panics on an unexpected `Error`.
+pub async fn wait_analysis(e: &Env, want: RebuildState) -> RebuildStatus {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = e.mgr.analysis_status(e.event);
+        if s.state == want {
+            return s;
+        }
+        assert!(
+            want == RebuildState::Error || s.state != RebuildState::Error,
+            "analysis failed: {s:?}"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {want:?}; last status {s:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 /// Polls `cond` every 5 ms for up to 10 s.
 pub async fn wait_until(what: &str, cond: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
