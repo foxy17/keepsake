@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pf_core::api::{DetectorModel, ModelFileStatus, ModelsState, ModelsStatus};
 use pf_core::fake::{FakeAnalyzer, FakeGrader};
+use pf_core::models::{EXTRA, RemoteFile};
 use pf_core::{AnalyzerSlot, FaceAnalyzer, FaceGrader, GraderSlot};
 use pf_inference::{
     EngineConfig, FaceEngine, Grader, ensure_extras, ensure_models, extras_present, models_present,
@@ -25,6 +26,9 @@ pub struct ModelsTracker {
     inner: Mutex<Inner>,
     /// Held while a load downloads or opens files, so two loads never write the same file.
     work: Mutex<()>,
+    /// Held by whoever writes the on/off setting and then starts or stops the load, so the
+    /// last writer wins for both (see [`ModelsTracker::switch_lock`]).
+    switch: tokio::sync::Mutex<()>,
 }
 
 struct Inner {
@@ -54,6 +58,7 @@ impl Default for ModelsTracker {
                 generation: 0,
             }),
             work: Mutex::new(()),
+            switch: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -91,6 +96,11 @@ impl ModelsTracker {
     /// it reports from now on is ignored.
     pub fn reset(&self) {
         self.lock().forget_load();
+    }
+
+    /// Serialises "store the on/off setting, then load or unload": hold it across both.
+    pub async fn switch_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.switch.lock().await
     }
 
     /// Starts a load: `None` if one is already downloading or loading, or the models are ready.
@@ -257,7 +267,19 @@ pub fn load_extras_with(
             tokio::task::spawn_blocking(move || -> pf_core::Result<Arc<dyn FaceGrader>> {
                 let _work = t.work.lock().unwrap_or_else(|e| e.into_inner());
                 if !extras_present(&models_dir) {
-                    t.update(generation, |st| st.state = ModelsState::Downloading);
+                    t.update(generation, |st| {
+                        st.state = ModelsState::Downloading;
+                        // Files already here count as done, so the total adds up.
+                        for f in EXTRA {
+                            let size = f.size.unwrap_or(0);
+                            let done = if file_present(&models_dir, f) {
+                                size
+                            } else {
+                                0
+                            };
+                            set_file(st, f.name, done, size);
+                        }
+                    });
                     ensure(&models_dir, &mut |name, done, total| {
                         t.update(generation, |st| {
                             set_file(st, name, done, total.unwrap_or(0));
@@ -265,7 +287,15 @@ pub fn load_extras_with(
                     })?;
                 }
                 t.update(generation, |st| st.state = ModelsState::Loading);
-                Ok(Arc::new(Grader::load(&models_dir, threads.max(1))?))
+                match Grader::load(&models_dir, threads.max(1)) {
+                    Ok(grader) => Ok(Arc::new(grader)),
+                    Err(e) => {
+                        // A file of the right size can still be damaged: remove the three so
+                        // "Try again" downloads them afresh.
+                        remove_extra_files(&models_dir);
+                        Err(e)
+                    }
+                }
             })
             .await
         };
@@ -292,6 +322,24 @@ pub fn load_extras_with(
                 st.state = ModelsState::Error;
                 st.error = Some(format!("model loading failed: {e}"));
             }
+        }
+    }
+}
+
+/// True if `file` is in `dir` with its expected size (what `extras_present` checks per file).
+fn file_present(dir: &Path, file: &RemoteFile) -> bool {
+    std::fs::metadata(dir.join(file.name))
+        .is_ok_and(|m| m.is_file() && file.size.is_none_or(|size| m.len() == size))
+}
+
+/// Deletes the extra model files from `dir`, and nothing else.
+fn remove_extra_files(dir: &Path) {
+    for f in EXTRA {
+        let path = dir.join(f.name);
+        match std::fs::remove_file(&path) {
+            Ok(()) => tracing::warn!("removed {} so it is downloaded again", path.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("could not remove {}: {e}", path.display()),
         }
     }
 }
@@ -501,7 +549,7 @@ mod tests {
             .iter()
             .map(|f| (f.name.clone(), f.done, f.total))
             .collect();
-        assert_eq!(files, vec![("a.onnx".to_string(), 5, 10)]);
+        assert!(files.contains(&("a.onnx".to_string(), 5, 10)), "{files:?}");
         // The files never arrived, so loading them fails and says so.
         assert_eq!(tracker.status().state, ModelsState::Error);
         assert!(graded(&slot).is_none());
@@ -545,5 +593,84 @@ mod tests {
         load_extras(extras_job(&slot, &tracker, dir.path().join("models"), true)).await;
         assert_eq!(tracker.status().state, ModelsState::Ready);
         assert!(graded(&slot).is_some());
+    }
+
+    #[tokio::test]
+    async fn files_already_here_count_as_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let first = EXTRA[0];
+        let size = first.size.unwrap();
+        std::fs::write(models.join(first.name), vec![0u8; size as usize]).unwrap();
+        let slot = GraderSlot::default();
+        let tracker = Arc::new(ModelsTracker::default());
+        let job = extras_job(&slot, &tracker, models, false);
+        load_extras_with(
+            job,
+            |_dir: &Path, _progress: &mut dyn FnMut(&str, u64, Option<u64>)| {
+                Err(pf_core::Error::Net("offline".into()))
+            },
+        )
+        .await;
+        let files = tracker.status().files;
+        let done: u64 = files.iter().map(|f| f.done).sum();
+        let total: u64 = files.iter().map(|f| f.total).sum();
+        assert_eq!(done, size, "the file already here counts: {files:?}");
+        assert_eq!(total, pf_core::models::extra_total_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_damaged_model_is_downloaded_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = dir.path().join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        // Right sizes, wrong bytes: "present", but no model loads from them.
+        for f in EXTRA {
+            std::fs::write(models.join(f.name), vec![0u8; f.size.unwrap() as usize]).unwrap();
+        }
+        std::fs::write(models.join("glintr100.onnx"), b"face model").unwrap();
+        assert!(extras_present(&models));
+        let slot = GraderSlot::default();
+        let tracker = Arc::new(ModelsTracker::default());
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let c = called.clone();
+        let job = extras_job(&slot, &tracker, models.clone(), false);
+        load_extras_with(
+            job,
+            move |_dir: &Path, _progress: &mut dyn FnMut(&str, u64, Option<u64>)| {
+                c.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await;
+        assert!(
+            !called.load(std::sync::atomic::Ordering::SeqCst),
+            "present files are not downloaded"
+        );
+        let s = tracker.status();
+        assert_eq!(s.state, ModelsState::Error);
+        assert!(s.error.is_some());
+        assert!(graded(&slot).is_none());
+        for f in EXTRA {
+            assert!(!models.join(f.name).exists(), "{} was kept", f.name);
+        }
+        assert!(
+            models.join("glintr100.onnx").exists(),
+            "only the extra models are removed"
+        );
+
+        // "Try again" downloads them.
+        let c = called.clone();
+        let job = extras_job(&slot, &tracker, models.clone(), false);
+        load_extras_with(
+            job,
+            move |_dir: &Path, _progress: &mut dyn FnMut(&str, u64, Option<u64>)| {
+                c.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err(pf_core::Error::Net("offline".into()))
+            },
+        )
+        .await;
+        assert!(called.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

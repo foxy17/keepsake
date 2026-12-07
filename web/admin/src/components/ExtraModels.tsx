@@ -26,10 +26,11 @@ export function extrasLine(enabled: boolean, x: ExtrasStatus | undefined): strin
       return 'Getting the extra models ready…';
     case 'ready':
       return "On. Photos indexed earlier need Analyse photos on the event's Indexing tab.";
+    case 'missing':
+      // On, but nothing is loading them (they were never started, or stopped without a reason).
+      return 'Extra photo analysis is on, but its models are not loaded.';
     case 'error':
       return x.error ? `The extra models could not be set up. ${x.error}` : 'The extra models could not be set up.';
-    default:
-      return null;
   }
 }
 
@@ -53,13 +54,20 @@ export function ExtraModels({ settings, onChange }: ExtraModelsProps) {
     setPending(extra_models);
     setSaveError(null);
     try {
-      onChange(await api.patchSettings({ extra_models }));
+      const next = await api.patchSettings({ extra_models });
+      // The server has started (or stopped) the models by now: show where they are before the
+      // switch flips, so an old status never shows next to the new setting.
+      try {
+        models.set(await api.models());
+      } catch {
+        models.reload();
+      }
+      onChange(next);
     } catch (e) {
       setSaveError(`Not saved. ${errorText(e)}`);
+      models.reload();
     } finally {
       setPending(null);
-      // The server has started (or stopped) the models by now; show where they are.
-      models.reload();
     }
   }
 
@@ -85,7 +93,7 @@ export function ExtraModels({ settings, onChange }: ExtraModelsProps) {
           {line}
         </small>
       )}
-      {enabled && extras?.state === 'error' && (
+      {enabled && (extras?.state === 'error' || extras?.state === 'missing') && (
         <button type="button" class="btn small" data-testid="extra-models-retry" disabled={busy} onClick={() => void save(true)}>
           Try again
         </button>

@@ -90,6 +90,15 @@ describe('ExtraModels', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ extra_models: true })));
   });
 
+  it('offers a retry when it is on but nothing is loading', async () => {
+    const api = mockAdminApi({ models: withExtras({ state: 'missing' }) });
+    const patch = vi.spyOn(api, 'patchSettings');
+    show(api, { ...SETTINGS, extra_models: true });
+    await waitFor(() => expect(status()?.textContent).toBe('Extra photo analysis is on, but its models are not loaded.'));
+    fireEvent.click(screen.getByTestId('extra-models-retry'));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith({ extra_models: true }));
+  });
+
   it('tells the owner to analyse older photos when ready', async () => {
     show(mockAdminApi({ models: withExtras({ state: 'ready' }) }), { ...SETTINGS, extra_models: true });
     await waitFor(() => expect(status()?.textContent).toBe("On. Photos indexed earlier need Analyse photos on the event's Indexing tab."));
