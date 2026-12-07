@@ -1,6 +1,6 @@
 import type { EventPublic, PhotoPage, SelfieStatus } from '@photofinder/shared';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
-import { App, HEARTBEAT_MS } from './app';
+import { App, CLOSED_POLL_MS, HEARTBEAT_MS } from './app';
 import { ApiError, type GuestApi } from './api';
 import { closedText } from './lib/closed';
 import { mockGuestApi } from './mock';
@@ -252,6 +252,94 @@ describe('landing', () => {
     fireEvent.click(screen.getByTestId('enter-submit'));
     expect(await screen.findByText(closedText(EXPIRED_AT))).toBeTruthy();
     expect(event).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('closed view recovers when the host reopens', () => {
+  const expired = { ...baseEvent, ...signedIn, expires_at: EXPIRED_AT, expired: true };
+  const reopened = { ...baseEvent, ...signedIn, expires_at: null, expired: false };
+
+  it('returns to the gallery once the link is extended, one request per 30 s', async () => {
+    useFakeClock();
+    const event = vi.fn().mockResolvedValueOnce(expired).mockResolvedValueOnce(expired).mockResolvedValue(reopened);
+    render(<App api={mockGuestApi({ event, photos: async () => page([1, 2]) })} />);
+    await advance(0);
+    expect(screen.getByText(closedText(EXPIRED_AT))).toBeTruthy();
+    expect(event).toHaveBeenCalledTimes(1);
+
+    await advance(CLOSED_POLL_MS - 1);
+    expect(event).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(event).toHaveBeenCalledTimes(2);
+    // Still expired: the closed view stays.
+    expect(screen.getByText(closedText(EXPIRED_AT))).toBeTruthy();
+
+    await advance(CLOSED_POLL_MS);
+    expect(event).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(closedText(EXPIRED_AT))).toBeNull();
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(2);
+
+    // Open again: no more event reads.
+    await advance(CLOSED_POLL_MS * 3);
+    expect(event).toHaveBeenCalledTimes(3);
+  });
+
+  it('polls a closed event too, and shows the gallery when it opens', async () => {
+    useFakeClock();
+    const event = vi
+      .fn()
+      .mockResolvedValueOnce({ ...baseEvent, ...signedIn, status: 'closed' })
+      .mockResolvedValue({ ...baseEvent, ...signedIn });
+    render(<App api={mockGuestApi({ event, photos: async () => page([1]) })} />);
+    await advance(0);
+    expect(screen.getByText('This event is closed.')).toBeTruthy();
+    await advance(CLOSED_POLL_MS);
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(1);
+  });
+
+  it('goes to the sign-in form when the session did not survive', async () => {
+    useFakeClock();
+    const event = vi.fn().mockResolvedValueOnce(expired).mockResolvedValue({ ...reopened, session: null });
+    render(<App api={mockGuestApi({ event })} />);
+    await advance(0);
+    await advance(CLOSED_POLL_MS);
+    expect(screen.getByTestId('enter-name')).toBeTruthy();
+  });
+
+  it('keeps the closed view and keeps polling when a poll fails', async () => {
+    useFakeClock();
+    const event = vi
+      .fn()
+      .mockResolvedValueOnce(expired)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(reopened);
+    render(<App api={mockGuestApi({ event, photos: async () => page([1]) })} />);
+    await advance(0);
+    await advance(CLOSED_POLL_MS);
+    expect(screen.getByText(closedText(EXPIRED_AT))).toBeTruthy();
+    await advance(CLOSED_POLL_MS);
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(1);
+  });
+
+  it('stops polling on unmount', async () => {
+    useFakeClock();
+    const event = vi.fn().mockResolvedValue(expired);
+    const { unmount } = render(<App api={mockGuestApi({ event })} />);
+    await advance(0);
+    unmount();
+    await advance(CLOSED_POLL_MS * 3);
+    expect(event).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not poll for other messages', async () => {
+    useFakeClock();
+    const event = vi.fn(async () => {
+      throw new ApiError(404, 'not_found', 'Not found');
+    });
+    render(<App api={mockGuestApi({ event })} />);
+    await advance(0);
+    await advance(CLOSED_POLL_MS * 2);
+    expect(event).toHaveBeenCalledTimes(1);
   });
 });
 
