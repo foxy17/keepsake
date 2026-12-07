@@ -51,3 +51,11 @@ Face detection and recognition run on ONNX Runtime (MIT, Microsoft), linked into
 The face models it runs are licensed for non-commercial use only. The Windows download also
 includes Microsoft's `DirectML.dll` and the Visual C++ runtime files. See the "Model licence"
 section of [README.md](README.md) for the details.
+
+## Brand artwork
+
+The README banner uses outlined lettering from two fonts licensed under the SIL Open Font
+License 1.1. The banner SVG contains the letter shapes and can render without installed fonts.
+
+- Fraunces, copyright 2018 The Fraunces Project Authors. [Source and licence](https://github.com/google/fonts/tree/main/ofl/fraunces)
+- DM Sans, copyright 2014 The DM Sans Project Authors. [Source and licence](https://github.com/google/fonts/tree/main/ofl/dmsans)
