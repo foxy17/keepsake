@@ -134,7 +134,7 @@ struct Run {
 /// The run's task: works through the photos, then publishes what changed and records how
 /// the run ended.
 async fn drive(ctx: Arc<Ctx>, cell: RebuildCell) {
-    let _guard = StopGuard(Arc::clone(&cell));
+    let mut guard = StopGuard(Some(Arc::clone(&cell)));
     let mut message = run(&ctx, &cell).await.err();
     if let Some(msg) = &message {
         tracing::warn!(
@@ -167,6 +167,9 @@ async fn drive(ctx: Arc<Ctx>, cell: RebuildCell) {
         RebuildState::Done
     };
     rebuild.finish(state, message);
+    // Final state written: once the lock is released a new run may start on this cell, and
+    // the guard must not touch it.
+    guard.disarm();
 }
 
 /// Clears leftovers, lists the photos and runs the workers. `Err` carries the message shown
@@ -334,12 +337,21 @@ fn publish(ctx: &Ctx) -> pf_core::Result<()> {
 }
 
 /// Marks the run stopped if its task ends without reaching a final state (a panic or an
-/// abort).
-struct StopGuard(RebuildCell);
+/// abort). Disarmed when the run writes its final state, so it never stops a later run.
+struct StopGuard(Option<RebuildCell>);
+
+impl StopGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
 
 impl Drop for StopGuard {
     fn drop(&mut self) {
-        let mut rebuild = self.0.lock();
+        let Some(cell) = self.0.take() else {
+            return;
+        };
+        let mut rebuild = cell.lock();
         if rebuild.running {
             rebuild.finish(
                 RebuildState::Error,
@@ -352,6 +364,40 @@ impl Drop for StopGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn running() -> Rebuild {
+        Rebuild {
+            state: RebuildState::Running,
+            running: true,
+            ..Rebuild::new()
+        }
+    }
+
+    /// A run that wrote its final state and released the cell may still be dropping its guard
+    /// when the next run starts on the same cell: that guard must leave the new run alone.
+    #[test]
+    fn a_finished_run_never_stops_the_next_one() {
+        let cell: RebuildCell = Arc::new(Mutex::new(running()));
+        let mut guard = StopGuard(Some(Arc::clone(&cell)));
+        cell.lock().finish(RebuildState::Done, None);
+        guard.disarm();
+        // The next run starts before the old task's guard is dropped.
+        *cell.lock() = running();
+        drop(guard);
+        let next = cell.lock();
+        assert!(next.running);
+        assert_eq!(next.status().state, RebuildState::Running);
+    }
+
+    #[test]
+    fn an_armed_guard_stops_a_run_that_never_finished() {
+        let cell: RebuildCell = Arc::new(Mutex::new(running()));
+        drop(StopGuard(Some(Arc::clone(&cell))));
+        let run = cell.lock();
+        assert!(!run.running);
+        assert_eq!(run.status().state, RebuildState::Error);
+        assert!(run.status().message.is_some());
+    }
 
     #[test]
     fn a_failed_rename_keeps_the_old_file_and_removes_the_tmp() {

@@ -233,7 +233,7 @@ impl IndexManager {
         cell: JobCell,
         analyzer: Arc<dyn FaceAnalyzer>,
     ) {
-        let _guard = StopGuard(Arc::clone(&cell));
+        let mut guard = StopGuard(Some(Arc::clone(&cell)));
         loop {
             let cancel = Arc::clone(&cell.lock().cancel);
             let outcome = self.run_once(event, &cell, &analyzer, cancel).await;
@@ -253,6 +253,9 @@ impl IndexManager {
                 }
             }
             job.running = false;
+            // Final state written: once the lock is released a new job may start on this
+            // cell, and the guard must not touch it.
+            guard.disarm();
             return;
         }
     }
@@ -443,11 +446,21 @@ fn scan(store: &pf_store::Store, event: EventId, cache_dir: &Path) -> Result<Sca
 }
 
 /// Marks the job stopped if its task ends without reaching a final state (a panic or an abort).
-struct StopGuard(JobCell);
+/// Disarmed when the job writes its final state, so it never stops a later job.
+struct StopGuard(Option<JobCell>);
+
+impl StopGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
 
 impl Drop for StopGuard {
     fn drop(&mut self) {
-        let mut job = self.0.lock();
+        let Some(cell) = self.0.take() else {
+            return;
+        };
+        let mut job = cell.lock();
         if job.running {
             job.running = false;
             job.progress.finish(
@@ -455,5 +468,56 @@ impl Drop for StopGuard {
                 Some("Indexing stopped unexpectedly".into()),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running() -> JobCell {
+        let mut progress = Progress::scanning(Instant::now());
+        progress.running(3, 0, Instant::now());
+        Arc::new(Mutex::new(Job {
+            progress,
+            running: true,
+            restart: false,
+            cancel: Arc::default(),
+            handle: None,
+        }))
+    }
+
+    /// A job that wrote its final state and released the cell may still be dropping its guard
+    /// when the next job starts on the same cell: that guard must leave the new job alone
+    /// (or a rebuild could start alongside it).
+    #[test]
+    fn a_finished_job_never_stops_the_next_one() {
+        let cell = running();
+        let mut guard = StopGuard(Some(Arc::clone(&cell)));
+        {
+            let mut job = cell.lock();
+            job.progress.finish(IndexState::Done, None);
+            job.running = false;
+        }
+        guard.disarm();
+        // The next job starts before the old task's guard is dropped.
+        {
+            let mut job = cell.lock();
+            job.running = true;
+            job.progress = Progress::scanning(Instant::now());
+        }
+        drop(guard);
+        let job = cell.lock();
+        assert!(job.running);
+        assert_eq!(job.progress.state, IndexState::Scanning);
+    }
+
+    #[test]
+    fn an_armed_guard_stops_a_job_that_never_finished() {
+        let cell = running();
+        drop(StopGuard(Some(Arc::clone(&cell))));
+        let job = cell.lock();
+        assert!(!job.running);
+        assert_eq!(job.progress.state, IndexState::Error);
     }
 }

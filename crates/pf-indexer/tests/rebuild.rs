@@ -1,6 +1,7 @@
 //! Integration tests for rebuilding an event's thumbnails and previews.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -377,6 +378,9 @@ async fn files_are_always_complete_while_rebuilding() {
         .into_iter()
         .map(|(id, _)| cache_paths(&e.cache, e.event, id).0)
         .collect();
+    // A guest's download that has the old thumbnail open for the whole rebuild.
+    let held_path = thumbs[0].clone();
+    let mut held = fs::File::open(&held_path).unwrap();
 
     let stop = Arc::new(AtomicBool::new(false));
     let reader = {
@@ -405,10 +409,17 @@ async fn files_are_always_complete_while_rebuilding() {
     };
 
     e.mgr.rebuild(e.event).unwrap();
-    wait_rebuild(&e, RebuildState::Done).await;
+    let s = wait_rebuild(&e, RebuildState::Done).await;
     stop.store(true, Ordering::SeqCst);
     let (reads, new) = reader.join().expect("reader saw a broken file");
     assert!(reads > 0 && new > 0, "reads {reads}, rebuilt reads {new}");
+    assert_eq!((s.done, s.skipped), (30, 0), "{s:?}");
+
+    // The open file was replaced under its name, and the open handle still reads it whole.
+    assert!(is_complete_jpeg(&fs::read(&held_path).unwrap()));
+    let mut old = Vec::new();
+    held.read_to_end(&mut old).unwrap();
+    assert_eq!(old, MARKER);
 }
 
 #[tokio::test]
