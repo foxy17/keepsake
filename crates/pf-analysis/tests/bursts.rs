@@ -380,3 +380,39 @@ fn plan_keeps_input_order_and_ids() {
     assert!(row(&rows, 7).auto_hidden);
     assert!(plan_cleanup(&[], Strictness::Normal).is_empty());
 }
+
+#[test]
+fn a_turned_face_with_narrow_eyes_is_not_a_fault() {
+    let perfect = face(120.0, Some(0.30), Some(1.0), Some(1.0), 1.0);
+    let frontal = face(120.0, Some(0.05), Some(0.0), Some(0.0), 1.0);
+    let mut turned = frontal;
+    turned.yaw = 0.5;
+    // Control: facing the camera, the same eyes are a blink and the frame goes.
+    assert!(pair(perfect, frontal, Strictness::Loose).1.auto_hidden);
+    // Turned away, the eyes are "can't tell": no fault, so it stays even far below the best.
+    let (best, other) = pair(perfect, turned, Strictness::Loose);
+    assert!(best.burst_best);
+    assert!(1.0 - other.score.unwrap() >= 0.35);
+    assert!(!other.auto_hidden);
+}
+
+#[test]
+fn a_nan_score_ranks_lowest() {
+    let broken = face(f32::NAN, None, None, None, 1.0);
+    let soft = face(30.0, None, None, None, 1.0);
+    let photos = [
+        photo(1, Some(10), Some(0), vec![with(broken)]),
+        photo(2, Some(11), Some(0), vec![with(soft)]),
+    ];
+    let rows = plan_cleanup(&photos, Strictness::Normal);
+    assert!(rows[0].score.unwrap().is_nan());
+    assert_eq!(bursts(&rows), [Some(1), Some(1)]);
+    assert!(!rows[0].burst_best && rows[1].burst_best);
+    // The best frame may itself be the only finite one; a NaN-only burst keeps its first frame.
+    let photos = [
+        photo(1, Some(10), Some(0), vec![with(broken)]),
+        photo(2, Some(11), Some(0), vec![with(broken)]),
+    ];
+    let rows = plan_cleanup(&photos, Strictness::Normal);
+    assert!(rows[0].burst_best && !rows[1].burst_best);
+}

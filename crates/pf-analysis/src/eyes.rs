@@ -12,7 +12,9 @@ pub fn eye_state(eye_ratio: Option<f32>, yaw: f32, pitch: f32) -> EyeState {
     let Some(ratio) = eye_ratio else {
         return EyeState::Unknown;
     };
-    if yaw.abs() > EYES_YAW_MAX || !(EYES_PITCH_MIN..=EYES_PITCH_MAX).contains(&pitch) {
+    // Written as "inside the limits" so that a NaN yaw or pitch is never frontal.
+    let frontal = yaw.abs() <= EYES_YAW_MAX && (EYES_PITCH_MIN..=EYES_PITCH_MAX).contains(&pitch);
+    if !frontal {
         return EyeState::Unknown;
     }
     if ratio < EYE_CLOSED_BELOW {

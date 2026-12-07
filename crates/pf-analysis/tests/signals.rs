@@ -247,3 +247,10 @@ fn small_faces_weigh_less() {
     assert!(close(small, 0.75 * 0.6 / 1.6, 1e-5), "{small}");
     assert!(close(large, 0.75 / 2.0, 1e-5), "{large}");
 }
+
+#[test]
+fn a_nan_pose_is_never_closed() {
+    assert_eq!(eye_state(Some(0.05), f32::NAN, 0.49), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.05), 0.0, f32::NAN), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.30), f32::NAN, 0.49), EyeState::Unknown);
+}
