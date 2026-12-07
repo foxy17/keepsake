@@ -27,11 +27,15 @@ export function Settings({ version }: { version: string }) {
 
   /** Saves one setting and reports it beside its control; on failure `restore` puts the control back. */
   async function patch(p: GlobalSettingsPatch, key: string, ok: string, restore?: () => void) {
+    // Show the new value while it saves, so a re-render meanwhile can't flip the control back.
+    const before = settings.data;
+    if (before) settings.set({ ...before, ...p });
     show(null);
     try {
       settings.set(await api.patchSettings(p));
       show({ key, ok: true, text: ok });
     } catch (e) {
+      if (before) settings.set(before);
       show({ key, ok: false, text: `Not saved. ${errorText(e)}` });
       restore?.();
     }

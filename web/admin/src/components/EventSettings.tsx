@@ -70,9 +70,17 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
     }
   };
 
-  /** Saves a select or checkbox; on failure puts the control back to the saved value. */
+  /**
+   * Saves a select or checkbox; on failure puts the control back to the saved value. The event
+   * shows the new value while it saves, so a re-render meanwhile (the note clearing, say) can't
+   * flip the control back.
+   */
   async function saveOrRestore(p: EventPatch, key: string, ok: string, restore: () => void) {
-    if (!(await patch(p, key, ok))) restore();
+    onChange({ ...event, ...p });
+    if (!(await patch(p, key, ok))) {
+      onChange(event);
+      restore();
+    }
   }
 
   return (
