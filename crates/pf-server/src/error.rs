@@ -64,6 +64,12 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Not found.")
     }
 
+    /// 429 `busy`: turned away to keep the tunnel under its request cap; `retry_after_secs` says
+    /// when to try again.
+    pub fn busy(message: impl Into<String>, retry_after_secs: u32) -> Self {
+        Self::new(StatusCode::TOO_MANY_REQUESTS, "busy", message).retry_after(retry_after_secs)
+    }
+
     /// 500 `internal`; the cause is logged, not sent to the client.
     pub fn internal(cause: impl fmt::Display) -> Self {
         tracing::error!("internal error: {cause}");

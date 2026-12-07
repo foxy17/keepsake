@@ -15,6 +15,7 @@ use pf_tunnel::TunnelManager;
 
 use crate::config::ServerConfig;
 use crate::guest_mem::GuestMemory;
+use crate::inflight::InFlight;
 use crate::models_task::ModelsTracker;
 
 #[derive(Clone)]
@@ -32,6 +33,8 @@ pub struct AppState {
     pub meter: Arc<BandwidthMeter>,
     pub selfie_jobs: Arc<JobQueue<SelfieStatus>>,
     pub guest_mem: Arc<GuestMemory>,
+    /// Guest requests in flight on the public listener (tunnel budget mode).
+    pub inflight: Arc<InFlight>,
     pub models: Arc<ModelsTracker>,
     pub cookie_key: Key,
 }
@@ -70,6 +73,7 @@ impl AppState {
             meter: BandwidthMeter::new(),
             selfie_jobs: JobQueue::new(SELFIE_WORKERS, SELFIE_QUEUE_CAP),
             guest_mem: GuestMemory::new(),
+            inflight: InFlight::new(),
             models: Arc::new(ModelsTracker::default()),
             cookie_key,
         }

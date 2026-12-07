@@ -12,6 +12,7 @@ pub mod counting;
 pub mod error;
 pub mod guest;
 pub mod guest_mem;
+pub mod inflight;
 pub mod models_task;
 pub mod router;
 pub mod state;

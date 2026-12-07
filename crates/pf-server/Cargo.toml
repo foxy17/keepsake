@@ -27,6 +27,7 @@ rust-embed.workspace = true
 mime_guess.workspace = true
 argon2.workspace = true
 futures-util.workspace = true
+http-body.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rand.workspace = true
