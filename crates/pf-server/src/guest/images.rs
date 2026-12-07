@@ -6,6 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use pf_core::api::{DownloadMode, LogKind};
+use pf_core::sources::resolve;
 use pf_core::types::PhotoId;
 use serde::Deserialize;
 use serde_json::json;
@@ -145,7 +146,14 @@ async fn send_download(
                 let opened = open_converted(&state.cache_dir(), photo.event_id, photo.id).await;
                 (opened, "image/jpeg".to_owned(), with_jpg_ext(name))
             } else {
-                let opened = open_original(&session.event.photo_dir, &photo.rel_path).await;
+                // An approved guest upload lives in the data folder, not the photo folder.
+                let (folder, rel) = resolve(
+                    std::path::Path::new(&session.event.photo_dir),
+                    &state.uploads_dir(),
+                    photo.event_id,
+                    &photo.rel_path,
+                );
+                let opened = open_original(&folder, rel).await;
                 let mime = mime_guess::from_path(&photo.rel_path).first_or_octet_stream();
                 (opened, mime.as_ref().to_owned(), name.to_owned())
             };

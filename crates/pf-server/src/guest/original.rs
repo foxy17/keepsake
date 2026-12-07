@@ -1,5 +1,6 @@
 //! The one way a guest route opens a photo's downloadable file (single download and zip):
-//! [`open_original`] for the file in the event folder, [`open_converted`] for the JPEG copy of a
+//! [`open_original`] for the file in the event folder (or, for an approved guest upload, in the
+//! approved uploads folder of the data folder), [`open_converted`] for the JPEG copy of a
 //! converted (HEIC) photo in the data folder. A converted photo is only ever served through
 //! [`open_converted`], so its HEIC source never leaves the server.
 //!
@@ -33,8 +34,9 @@ pub(super) struct Opened {
     pub modified: Option<SystemTime>,
 }
 
-/// Opens `<photo_dir>/<rel_path>` if, with every link resolved, it is a regular file inside
-/// `photo_dir`.
+/// Opens `<folder>/<rel_path>` if, with every link resolved, it is a regular file inside
+/// `folder`: the event's photo folder, or the approved uploads folder for an upload (callers
+/// get both from `pf_core::sources::resolve`).
 ///
 /// `ErrorKind::InvalidInput` when `rel_path` itself could leave the folder (`..`, a root or a
 /// drive prefix); any other error when the file is missing, unreadable, not a regular file,
@@ -43,8 +45,8 @@ pub(super) struct Opened {
 /// HEIC is only ever served as its JPEG copy. A photo indexed as a plain image whose file was
 /// later replaced by a HEIC (not yet rescanned) still has `converted = false`, so the content
 /// is sniffed here, on the opened handle, which is then rewound for the caller.
-pub(super) async fn open_original(photo_dir: &str, rel_path: &str) -> io::Result<Opened> {
-    let mut opened = open_under(PathBuf::from(photo_dir), rel_path.to_owned(), Exact::No).await?;
+pub(super) async fn open_original(folder: &Path, rel_path: &str) -> io::Result<Opened> {
+    let mut opened = open_under(folder.to_path_buf(), rel_path.to_owned(), Exact::No).await?;
     if is_heic(&mut opened.file).await? {
         tracing::warn!("{rel_path:?} not served: its content is HEIC");
         return Err(io::Error::new(
