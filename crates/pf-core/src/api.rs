@@ -493,7 +493,9 @@ pub struct LiveStatus {
     pub tunnel_load: Option<TunnelLoad>,
 }
 
-/// Guest requests in flight through the free link, shown in "Live now".
+/// Guest requests from the free link that Keepsake is answering right now, shown in "Live now".
+/// Counted at Keepsake: a response handed to cloudflared stops counting while Cloudflare may
+/// still be sending it to a slow phone, so this is not Cloudflare's own in-flight count.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct TunnelLoad {

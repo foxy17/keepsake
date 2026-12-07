@@ -12,6 +12,13 @@
 //! loopback are counted or limited (see [`TunnelBudget`]). LAN guests reaching the public port
 //! directly (`--bind 0.0.0.0`) bypass all of it. The peer comes from the connection, never from
 //! a header.
+//!
+//! The count is what this server is answering, not what Cloudflare counts against its cap: hyper
+//! takes a small or medium body into its write buffer at once, and cloudflared and Cloudflare's
+//! edge buffer the rest, so a response stops counting long before a slow phone has it.
+//! cloudflared's own `cloudflared_tunnel_concurrent_requests_per_tunnel` gauge behaves the same
+//! (on a real quick tunnel, 20 downloads throttled to 20 kB/s took 50 s to drain while the gauge
+//! read 0 after the first second), so it is no better a measure and is not used.
 
 use std::collections::HashSet;
 use std::convert::Infallible;

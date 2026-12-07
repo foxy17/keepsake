@@ -170,13 +170,16 @@ Things to know:
 - **It takes about a hundred guests opening the gallery at once.** Cloudflare's free quick
   tunnels are meant for testing and turn away anything beyond about 200 requests in flight.
   Each phone loads a screen of thumbnails in one request, so the free link takes on the order
-  of a hundred guests opening the gallery in the same few seconds. When it gets close to the
-  limit, Keepsake asks phones to wait a moment, and the photos then load by themselves. The
-  gallery gets slow rather than broken.
-- **Live now shows how busy the free link is.** The **Free link load** card shows the
-  requests in flight, for example "37 of 200 requests", and the highest number in the last
-  minute. At 150 or more it says "Busy: photos are waiting a moment before they load"
-  instead. The card only appears while the free link is running.
+  of a hundred guests opening the gallery in the same few seconds. When your PC is answering
+  150 requests at once, Keepsake asks phones to wait a moment, and the photos then load by
+  themselves. Cloudflare's count can be higher than your PC's, because Cloudflare keeps
+  counting a photo while it is still on its way to a slow phone, so on a slow connection
+  guests can still meet Cloudflare's limit first.
+- **Live now shows the requests your PC is answering.** The **Requests your PC is
+  answering** card shows how many guest requests from the free link Keepsake is answering
+  right now, for example "37 right now", and the highest number in the last minute. It is
+  not Cloudflare's count. When the last minute reached 150 it says "Busy: photos are waiting
+  a moment before they load" instead. The card only appears while the free link is running.
 - **Each guest can run one zip download at a time.** Many guests downloading zips at once
   share your upload speed and slow the gallery for everyone.
 - For a big moment (a QR code on every table, an announcement) use the
