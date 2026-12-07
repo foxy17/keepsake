@@ -3,8 +3,25 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { guestLink, inviteMessage } from '../lib/invite';
 import { QrCode, qrPngDataUrl } from './QrCode';
+import './SharePanel.css';
 
 const settling = (t: TunnelStatus | undefined) => t?.state === 'downloading' || t?.state === 'starting';
+
+/** One message per link state (review S1). The connector is shared by every event, so the running text says so. */
+function stateMessage(t: TunnelStatus): string {
+  switch (t.state) {
+    case 'stopped':
+      return 'Start a public link so guests can open their invitations.';
+    case 'downloading':
+      return 'Downloading the connector for the first time.';
+    case 'starting':
+      return 'Starting the public link. This can take up to 30 seconds.';
+    case 'running':
+      return `Keep this computer awake and ${APP_NAME} open. Stopping the public link disconnects all events from this link.`;
+    case 'error':
+      return 'The public link is unavailable. Check your internet connection and try again.';
+  }
+}
 
 /** Puts text on the clipboard; falls back to a hidden textarea where the async API is missing or refused. */
 async function copyText(text: string): Promise<boolean> {
@@ -59,6 +76,8 @@ export function SharePanel({ event }: { event: EventAdmin }) {
     clearTimeout(copiedTimer.current);
     setCopied(ok ? what : 'failed');
     copiedTimer.current = setTimeout(() => setCopied(null), 2500);
+    // A failed copy shared nothing, so keep any changed-link notice in place.
+    if (!ok) return;
     // Copying means the owner is sharing this link: remember it so a later change gets flagged.
     try {
       await api.tunnelAck();
@@ -78,45 +97,44 @@ export function SharePanel({ event }: { event: EventAdmin }) {
   const qrLink = running ? guestLink(t.url!, event.slug, password) : '';
   const invite = running ? inviteMessage(event.name, link, password || undefined) : '';
 
+  const message = stateMessage(t);
+  const action =
+    t.state === 'stopped' || t.state === 'error' ? (
+      <button class="btn primary" data-testid="tunnel-start" disabled={busy} onClick={() => command('start')}>
+        {t.state === 'error' ? 'Try again' : 'Start public link'}
+      </button>
+    ) : (
+      // The server has no separate cancel: stopping also ends a download or start in progress.
+      <button class="btn" data-testid="tunnel-stop" disabled={busy} onClick={() => command('stop')}>
+        {t.state === 'running' ? 'Stop public link' : 'Cancel'}
+      </button>
+    );
+
   return (
     <div class="share">
       <div class="card">
         <div class="row space">
           <div>
             <h2>Public link</h2>
-            <p class="muted">
-              {running
-                ? `Guests can open this link on their phones from anywhere. It stays up while ${APP_NAME} and the link are running.`
-                : 'Start a public link so guests can open the photos on their phones from anywhere. It is free and needs no account.'}
+            {/* Polite live region: the text changes only when the state does, so each change (a failure included) is announced once. */}
+            <p
+              class={t.state === 'error' ? 'error share-status' : settling(t) ? 'status-line share-status' : 'muted share-status'}
+              data-testid="tunnel-status"
+              role="status"
+              aria-live="polite"
+            >
+              {settling(t) && <span class="spinner" aria-hidden="true" />}
+              {message}
             </p>
           </div>
-          <div class="actions">
-            {t.state === 'stopped' || t.state === 'error' ? (
-              <button class="btn primary" data-testid="tunnel-start" disabled={busy} onClick={() => command('start')}>
-                Start public link
-              </button>
-            ) : (
-              <button class="btn" data-testid="tunnel-stop" disabled={busy} onClick={() => command('stop')}>
-                Stop public link
-              </button>
-            )}
-          </div>
+          <div class="actions">{action}</div>
         </div>
 
-        {t.state === 'downloading' && (
-          <p class="status-line">
-            <span class="spinner" aria-hidden="true" /> Getting ready (first time only: downloading the Cloudflare connector)…
-          </p>
-        )}
-        {t.state === 'starting' && (
-          <p class="status-line">
-            <span class="spinner" aria-hidden="true" /> Starting the public link… this can take up to 30 seconds.
-          </p>
-        )}
-        {t.state === 'error' && (
-          <p class="error" role="alert">
-            The public link stopped: {t.error ?? 'unknown error'}. Check the internet connection and start it again.
-          </p>
+        {t.state === 'error' && t.error && (
+          <details class="share-details" data-testid="tunnel-error-details">
+            <summary>Technical details</summary>
+            <pre>{t.error}</pre>
+          </details>
         )}
         {error && (
           <p class="error" role="alert">
@@ -171,17 +189,19 @@ export function SharePanel({ event }: { event: EventAdmin }) {
             <h2>Invite guests</h2>
             <div class="field">
               <label>
-                <span>Include password in QR and invite (type it here)</span>
+                <span>Optional guest password</span>
                 <input
                   data-testid="share-password"
                   placeholder="Leave empty to keep the password out"
+                  autocomplete="off"
+                  spellcheck={false}
+                  aria-describedby="share-password-hint"
                   value={password}
                   onInput={(e) => setPassword(e.currentTarget.value)}
                 />
               </label>
-              <small class="hint">
-                {APP_NAME} can't show the event password (it's stored safely scrambled), so type it here if you want guests to get in
-                with one tap.
+              <small class="hint" id="share-password-hint">
+                The QR code fills in this password. The invite message includes it as text. Copy link shares only the link.
               </small>
             </div>
             <p class="invite-text" data-testid="share-invite-text">

@@ -1,0 +1,24 @@
+/* Sharing tab: link status and the collapsed raw connector error. */
+.share-status {
+  margin: var(--space-2) 0 0;
+}
+.share-details {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+.share-details summary {
+  cursor: pointer;
+  min-height: var(--target);
+  padding: var(--space-3) 0;
+  box-sizing: border-box;
+}
+.share-details pre {
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--sunken);
+  border-radius: var(--radius-control);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-small);
+}
