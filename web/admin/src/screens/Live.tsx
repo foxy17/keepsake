@@ -56,7 +56,8 @@ export function Live() {
               <div class="card stat">
                 <span class="stat-label">Free link load</span>
                 <span class="stat-value" data-testid="tunnel-load">
-                  {d.tunnel_load.in_flight} of {d.tunnel_load.cap} requests
+                  {d.tunnel_load.in_flight}
+                  <span class="muted small nowrap"> of {d.tunnel_load.cap} requests</span>
                 </span>
                 <span class="muted small">
                   {d.tunnel_load.in_flight >= d.tunnel_load.soft_limit
