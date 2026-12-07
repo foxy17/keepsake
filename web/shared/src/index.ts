@@ -47,6 +47,7 @@ export type * from './generated/SelfieFailure';
 export type * from './generated/SelfieStatus';
 export type * from './generated/SelfieTicket';
 export type * from './generated/serde_json/JsonValue';
+export type * from './generated/Theme';
 export type * from './generated/TunnelAction';
 export type * from './generated/TunnelCommand';
 export type * from './generated/TunnelPhase';

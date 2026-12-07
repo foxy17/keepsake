@@ -110,7 +110,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
 }
 
 #[test]
@@ -137,6 +137,7 @@ fn create_event_uses_defaults_and_lists_newest_first() {
     assert!(a.allow_all_photos);
     assert_eq!(a.download_mode, DownloadMode::Originals);
     assert!(!a.require_contact);
+    assert_eq!(a.theme, pf_core::api::Theme::Ledger);
     assert_eq!(a.created_at, 100);
 
     let ids: Vec<EventId> = s.list_events().unwrap().iter().map(|e| e.id).collect();
@@ -207,6 +208,7 @@ fn update_event_sets_every_field() {
                 allow_all_photos: Some(false),
                 download_mode: Some(DownloadMode::Previews),
                 require_contact: Some(true),
+                theme: Some(pf_core::api::Theme::Nocturne),
             },
         )
         .unwrap();
@@ -216,6 +218,7 @@ fn update_event_sets_every_field() {
     assert!(!u.allow_all_photos);
     assert_eq!(u.download_mode, DownloadMode::Previews);
     assert!(u.require_contact);
+    assert_eq!(u.theme, pf_core::api::Theme::Nocturne);
     assert_eq!(s.get_event(e.id).unwrap(), Some(u));
 
     let u = s
@@ -1044,7 +1047,7 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
     assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
     assert!(s.list_index_errors(1).unwrap().is_empty());

@@ -32,6 +32,7 @@ pub(super) async fn event_info(
         name: ev.name,
         status: ev.status,
         require_contact: ev.require_contact,
+        theme: ev.theme,
         allow_all_photos: ev.allow_all_photos,
         download_mode: ev.download_mode,
         session,

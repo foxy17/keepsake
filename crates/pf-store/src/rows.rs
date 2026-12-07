@@ -1,6 +1,6 @@
 //! Row and parameter types returned by and passed to [`crate::Store`].
 
-use pf_core::api::{DownloadMode, EventStatus, LogKind};
+use pf_core::api::{DownloadMode, EventStatus, LogKind, Theme};
 use pf_core::types::{BBox, EventId, FaceId, GuestId, PhotoId};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +17,7 @@ pub struct EventRow {
     pub allow_all_photos: bool,
     pub download_mode: DownloadMode,
     pub require_contact: bool,
+    pub theme: Theme,
     pub created_at: i64,
 }
 
@@ -42,6 +43,7 @@ pub struct EventUpdate {
     pub allow_all_photos: Option<bool>,
     pub download_mode: Option<DownloadMode>,
     pub require_contact: Option<bool>,
+    pub theme: Option<Theme>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

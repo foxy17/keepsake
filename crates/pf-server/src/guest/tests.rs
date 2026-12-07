@@ -295,6 +295,16 @@ async fn event_info_public_and_unknown_slug_404() {
     assert_eq!(ev.status, EventStatus::Open);
     assert!(!ev.has_cover);
     assert!(!ev.require_contact);
+    assert_eq!(ev.theme, pf_core::api::Theme::Ledger);
+    fx.update(
+        &fx.a,
+        EventUpdate {
+            theme: Some(pf_core::api::Theme::Limon),
+            ..Default::default()
+        },
+    );
+    let updated = body_json(get(&fx.app.public, "/e/alpha/api/event", None).await).await;
+    assert_eq!(updated["theme"], "limon");
     assert!(ev.allow_all_photos);
     assert_eq!(ev.download_mode, DownloadMode::Originals);
     assert_eq!(ev.session, None);

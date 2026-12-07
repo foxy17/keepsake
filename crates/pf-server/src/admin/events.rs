@@ -39,6 +39,7 @@ async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
         allow_all_photos: ev.allow_all_photos,
         download_mode: ev.download_mode,
         require_contact: ev.require_contact,
+        theme: ev.theme,
         created_at: ev.created_at,
         photo_count: counts.photos,
         face_count: counts.faces,
@@ -198,6 +199,7 @@ pub(crate) async fn patch(
         allow_all_photos: p.allow_all_photos,
         download_mode: p.download_mode,
         require_contact: p.require_contact,
+        theme: p.theme,
     };
     // The store re-checks the cover inside its transaction, in case it was excluded meanwhile.
     let ev = db(&state, move |s| s.update_event(id, update))

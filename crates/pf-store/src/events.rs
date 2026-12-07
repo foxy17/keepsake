@@ -1,5 +1,6 @@
 //! Events.
 
+use pf_core::api::Theme;
 use pf_core::config::DEFAULT_MATCH_THRESHOLD;
 use pf_core::types::EventId;
 use pf_core::{Error, Result};
@@ -11,7 +12,7 @@ use crate::{
 };
 
 const EVENT_COLS: &str = "id, slug, name, photo_dir, password_hash, password_version, cover_photo_id, \
-     status, match_threshold, allow_all_photos, download_mode, require_contact, created_at";
+     status, match_threshold, allow_all_photos, download_mode, require_contact, created_at, theme";
 
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
     let status: String = r.get(7)?;
@@ -32,6 +33,13 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
             .ok_or_else(|| bad_column(10, format!("unknown download mode {download_mode:?}")))?,
         require_contact: r.get(11)?,
         created_at: r.get(12)?,
+        theme: match r.get::<_, String>(13)?.as_str() {
+            "ledger" => Theme::Ledger,
+            "nocturne" => Theme::Nocturne,
+            "limon" => Theme::Limon,
+            "blush" => Theme::Blush,
+            other => return Err(bad_column(13, format!("unknown event theme {other:?}"))),
+        },
     })
 }
 
@@ -149,10 +157,13 @@ impl Store {
         if let Some(v) = u.require_contact {
             ev.require_contact = v;
         }
+        if let Some(theme) = u.theme {
+            ev.theme = theme;
+        }
         tx.execute(
             "UPDATE events SET name = ?2, photo_dir = ?3, password_hash = ?4, password_version = ?5,
                  cover_photo_id = ?6, status = ?7, match_threshold = ?8, allow_all_photos = ?9,
-                 download_mode = ?10, require_contact = ?11
+                 download_mode = ?10, require_contact = ?11, theme = ?12
              WHERE id = ?1",
             params![
                 id,
@@ -165,7 +176,13 @@ impl Store {
                 f64::from(ev.match_threshold),
                 ev.allow_all_photos,
                 download_mode_str(ev.download_mode),
-                ev.require_contact
+                ev.require_contact,
+                match ev.theme {
+                    Theme::Ledger => "ledger",
+                    Theme::Nocturne => "nocturne",
+                    Theme::Limon => "limon",
+                    Theme::Blush => "blush",
+                }
             ],
         )
         .db()?;

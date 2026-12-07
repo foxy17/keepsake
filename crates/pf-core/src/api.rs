@@ -28,6 +28,16 @@ pub enum EventStatus {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
+pub enum Theme {
+    Ledger,
+    Nocturne,
+    Limon,
+    Blush,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum DownloadMode {
     Originals,
     Previews,
@@ -59,6 +69,7 @@ pub struct EventPublic {
     pub slug: String,
     pub name: String,
     pub has_cover: bool,
+    pub theme: Theme,
     pub status: EventStatus,
     pub require_contact: bool,
     pub allow_all_photos: bool,
@@ -198,6 +209,7 @@ pub struct EventAdmin {
     pub require_contact: bool,
     #[ts(type = "number")]
     pub created_at: i64,
+    pub theme: Theme,
     pub photo_count: u32,
     pub face_count: u32,
     pub guest_count: u32,
@@ -241,6 +253,8 @@ pub struct EventPatch {
     pub download_mode: Option<DownloadMode>,
     #[ts(optional)]
     pub require_contact: Option<bool>,
+    #[ts(optional)]
+    pub theme: Option<Theme>,
 }
 
 /// Present-but-`null` becomes `Some(None)`; with `#[serde(default)]`, absent stays `None`.

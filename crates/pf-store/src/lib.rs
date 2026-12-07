@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002_autoincrement_ids.sql"),
     include_str!("../migrations/003_photo_exclusions.sql"),
     include_str!("../migrations/004_heic.sql"),
+    include_str!("../migrations/005_event_theme.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
@@ -282,6 +283,10 @@ mod tests {
         assert_eq!(count(&conn, "photos"), 1);
 
         let s = Store::init(conn).unwrap();
+        assert_eq!(
+            s.get_event(1).unwrap().unwrap().theme,
+            pf_core::api::Theme::Ledger
+        );
         let conn = s.conn();
         let v: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))

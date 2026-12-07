@@ -1072,9 +1072,18 @@ async fn patch_clamps_threshold_and_validates_cover() {
     )
     .await;
     assert_eq!(e["cover_photo_id"], a_photo);
+    let e = expect_json(patch(json!({"theme": "blush"})).await, StatusCode::OK).await;
+    assert_eq!(e["theme"], "blush");
+    expect_error(
+        patch(json!({"theme": "unknown"})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid",
+    )
+    .await;
     // Absent = unchanged; null = cleared.
     let e = expect_json(patch(json!({"allow_all_photos": false, "download_mode": "previews", "require_contact": true})).await, StatusCode::OK).await;
     assert_eq!(e["cover_photo_id"], a_photo);
+    assert_eq!(e["theme"], "blush");
     assert_eq!(
         (
             e["allow_all_photos"].clone(),
