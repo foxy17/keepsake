@@ -12,6 +12,7 @@ heic = ["dep:libheif-rs"]
 [dependencies]
 pf-core.workspace = true
 image.workspace = true
+jpeg-encoder.workspace = true
 fast_image_resize.workspace = true
 kamadak-exif.workspace = true
 libheif-rs = { workspace = true, optional = true }

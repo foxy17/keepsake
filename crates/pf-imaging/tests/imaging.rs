@@ -4,8 +4,9 @@ use std::path::Path;
 use image::{ImageBuffer, ImageFormat, Rgb, RgbImage, Rgba};
 use pf_core::Error;
 use pf_imaging::{
-    HeicMeta, decode_oriented, encode_full_jpeg, encode_jpeg, heic_compiled, is_supported,
-    load_oriented, make_derivatives, reset_exif_orientation, resize_long_edge, sniff_heic,
+    HeicMeta, decode_oriented, encode_derivative, encode_full_jpeg, encode_jpeg, heic_compiled,
+    is_supported, load_oriented, make_derivatives, reset_exif_orientation, resize_long_edge,
+    sniff_heic,
 };
 
 const RED: [u8; 3] = [230, 20, 20];
@@ -547,4 +548,128 @@ fn real_sample_photos_decode() {
         decoded += 1;
     }
     eprintln!("decoded {decoded} sample photos from {}", dir.display());
+}
+
+/// A deterministic `width` x `height` image that compresses like a photograph: smooth colour
+/// gradients with pseudo-random brightness noise on top.
+fn photo_like(width: u32, height: u32) -> RgbImage {
+    let mut state: u32 = 0x2545_f491;
+    RgbImage::from_fn(width, height, |x, y| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let noise = (state % 25) as i32 - 12;
+        let base = [
+            (x * 255 / width) as i32,
+            (y * 255 / height) as i32,
+            ((x + y) * 255 / (width + height)) as i32,
+        ];
+        Rgb(base.map(|c| (c + noise).clamp(0, 255) as u8))
+    })
+}
+
+/// The marker segments of a JPEG up to its first SOS, as (marker, payload without the length).
+fn jpeg_segments(jpeg: &[u8]) -> Vec<(u8, &[u8])> {
+    assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "not a JPEG");
+    let mut segments = Vec::new();
+    let mut i = 2;
+    while i + 4 <= jpeg.len() {
+        assert_eq!(jpeg[i], 0xFF, "expected a marker at byte {i}");
+        let marker = jpeg[i + 1];
+        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+        segments.push((marker, &jpeg[i + 4..i + 2 + len]));
+        if marker == 0xDA {
+            break;
+        }
+        i += 2 + len;
+    }
+    segments
+}
+
+/// Every quantisation table of a JPEG as (precision and id byte, 64 values in file order).
+fn quant_tables(jpeg: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut tables = Vec::new();
+    for (_, mut payload) in jpeg_segments(jpeg).into_iter().filter(|(m, _)| *m == 0xDB) {
+        while !payload.is_empty() {
+            let pq_tq = payload[0];
+            assert_eq!(pq_tq >> 4, 0, "8-bit tables only");
+            tables.push((pq_tq, payload[1..65].to_vec()));
+            payload = &payload[65..];
+        }
+    }
+    tables
+}
+
+/// The frame header: (SOF marker, per component (horizontal, vertical) sampling factors).
+fn frame(jpeg: &[u8]) -> (u8, Vec<(u8, u8)>) {
+    let (marker, sof) = jpeg_segments(jpeg)
+        .into_iter()
+        .find(|(m, _)| (0xC0..=0xCF).contains(m) && ![0xC4, 0xC8, 0xCC].contains(m))
+        .expect("no frame header");
+    let components = sof[5] as usize;
+    let factors = (0..components)
+        .map(|c| {
+            let hv = sof[6 + c * 3 + 1];
+            (hv >> 4, hv & 0x0F)
+        })
+        .collect();
+    (marker, factors)
+}
+
+#[test]
+fn derivatives_use_420_and_todays_quality_tables() {
+    let img = photo_like(640, 480);
+    for quality in [80, 85] {
+        let ours = encode_derivative(&img, quality).unwrap();
+        let today = encode_jpeg(&img, quality).unwrap();
+        assert_eq!(
+            quant_tables(&ours),
+            quant_tables(&today),
+            "quality {quality}"
+        );
+        assert_eq!(quant_tables(&ours).len(), 2);
+        let (sof, factors) = frame(&ours);
+        assert_eq!(sof, 0xC0, "baseline frame expected");
+        assert_eq!(factors, vec![(2, 2), (1, 1), (1, 1)], "4:2:0 expected");
+        let markers: Vec<u8> = jpeg_segments(&ours).iter().map(|(m, _)| *m).collect();
+        assert!(
+            !markers.contains(&0xE1) && !markers.contains(&0xE2),
+            "no EXIF or ICC: {markers:x?}"
+        );
+        let back = image::load_from_memory_with_format(&ours, ImageFormat::Jpeg).unwrap();
+        assert_eq!((back.width(), back.height()), (640, 480));
+    }
+}
+
+#[test]
+fn odd_sizes_keep_their_dimensions() {
+    let jpeg = encode_derivative(&photo_like(401, 267), 80).unwrap();
+    let back = decode_oriented(&jpeg, 1_000_000).unwrap();
+    assert_eq!(back.dimensions(), (401, 267));
+}
+
+#[test]
+fn derivatives_are_smaller() {
+    let img = photo_like(640, 480);
+    for quality in [80, 85] {
+        let ours = encode_derivative(&img, quality).unwrap().len();
+        let today = encode_jpeg(&img, quality).unwrap().len();
+        assert!(
+            ours * 100 <= today * 85,
+            "quality {quality}: {ours} bytes against {today} today"
+        );
+    }
+}
+
+#[test]
+fn oversized_image_is_an_error_not_a_panic() {
+    let img = RgbImage::from_pixel(70_000, 1, Rgb([10, 20, 30]));
+    assert_image_err(encode_derivative(&img, 80));
+}
+
+#[test]
+fn originals_encoder_is_untouched() {
+    let jpeg = encode_jpeg(&photo_like(640, 480), 85).unwrap();
+    let (_, factors) = frame(&jpeg);
+    assert_eq!(factors, vec![(1, 1), (1, 1), (1, 1)]);
 }
