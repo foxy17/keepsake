@@ -71,7 +71,7 @@ fn exclusion_contract_json() {
 #[test]
 fn brand_is_the_same_in_rust_and_web() {
     assert_eq!(APP_NAME, "Keepsake");
-    assert_eq!(APP_TAGLINE, "Wedding photos, shared with every guest.");
+    assert_eq!(APP_TAGLINE, "Event photos, shared with every guest.");
     let web = include_str!("../../../web/shared/src/brand.ts");
     assert!(web.contains(&format!("APP_NAME = '{APP_NAME}'")), "{web}");
     assert!(
