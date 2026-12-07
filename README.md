@@ -147,6 +147,91 @@ Things to know:
   have it on their phone.
 - If you hide the event's cover photo, the event has no cover until you pick another one.
 
+## Closing the link on a date
+
+An event's link can stop working by itself. Open the event's **Event settings** tab and use
+the **Access** card:
+
+- **Link works until:** the date and time the gallery closes. Times are in your computer's
+  time zone. After that moment guests who open the link see "This album closed on" and the
+  date, and nothing else works for them: no photos, no downloads, no new guests. The
+  **Events** list shows "Closes in 3 days" (or hours) before it, and "Closed" after it.
+- **Downloads close at:** an earlier time from which guests can still look at the photos but
+  no longer download them. The download buttons go away and the gallery says "Downloads for
+  this album have closed." Leave it empty to close downloads when the link closes.
+- **Clear** removes a time. A time in the past closes the link (or downloads) at once.
+
+Closing is not deleting. Nothing is removed, and the event's status (Open, Locked, Closed)
+stays as you set it. To reopen, set a later time or click **Clear**: guests who were already
+in carry on where they were, without typing the password again. A zip download that has
+already started finishes. Keepsake refuses a download or upload end that comes after the
+link's end, and says so beside the field.
+
+## Letting guests add photos
+
+Guests can send you their own photos from the gallery. It is off for every event until you
+turn it on.
+
+1. In the event's **Event settings** tab, tick **Guests can add photos** (under **Guest
+   uploads**). You can also set **Uploads per guest** (50 by default, up to 500), **Max upload
+   size (MB)** (40 by default, up to 90) and **Uploads open until** (empty keeps them open as
+   long as the link works).
+2. Guests then see **Add your photos** in the gallery (in the menu on a phone). They pick
+   photos and watch them upload. The page counts how many they have added ("3 of 50 added").
+3. Their photos wait in the event's **Uploads** tab, where the tab shows how many are waiting.
+   Select photos and click **Approve** or **Reject**. Approved photos are indexed by
+   themselves (after any indexing that is already running) and then join the album. In the
+   **Photos** tab they are in a folder called "Guest uploads". Rejected photos are deleted
+   and don't count against the guest's limit.
+
+Things to know:
+
+- **Only JPEG and PNG photos.** Keepsake looks at the file's content, not its name, so a
+  renamed file is refused too. HEIC photos and videos are refused with "Only JPEG and PNG
+  photos can be added."
+- **Your photo folder is never written to.** Guests' photos are kept in Keepsake's own `data`
+  folder, under `data/uploads` (waiting ones in `pending`, approved ones in `approved`). To
+  back them up or move the gallery, copy `data` as usual.
+- **To get the photos out**, open the **Uploads** tab, set **Show** to **Approved**, type a
+  folder in **Folder on this computer** (it must already exist) and click **Export guest
+  uploads**. Keepsake copies every approved photo into `Guest uploads\<guest name>\` inside
+  that folder, as the guest sent it. Running it again copies only new photos and never
+  overwrites a file. With Docker the folder is a path inside the container: use one under
+  `/data`, such as `/data/export`, which is `data/export` on the server.
+- **Uploads share the link with the gallery.** At most four photos are received at once
+  across all guests, and one per guest, so uploads never crowd out guests looking at photos
+  on the free link. A guest whose turn has not come yet sees "Waiting for a turn" and the
+  photo goes when a slot is free. Each photo can be at most 90 MB, under Cloudflare's 100 MB
+  limit.
+
+## Photo analysis
+
+While indexing, Keepsake also notes when each photo was taken, how sharp each face is, which
+way it is turned, and which photos are near copies of each other taken seconds apart (a
+"burst"). In the **Photos** tab, **Show** has two more choices, **In a burst** and
+**Hidden**, and each thumbnail has an **Analysis** button. It shows the photo with a box on
+every face (solid for the people the photo is of, dashed for faces in the background), a row
+of measurements per face, and the photo's burst, with its best frame marked "Best". For now
+this is for you to check: guests still see every shared photo.
+
+**Extra photo analysis** (under **Settings**, off by default) adds three small models that
+tell whether eyes are open or closed, how usable each face is, and how much each person is
+smiling. Turning it on downloads them once (28 MB) into the `data` folder; the switch then
+reads "On". They run on the CPU, alongside the face models. Without them the eye, quality and
+smile columns read "not measured", and everything else still works.
+
+- **Photos indexed before** this version of Keepsake are not analysed, and photos indexed
+  before you turned the extra models on lack the eye, quality and smile readings. Open the
+  event's **Indexing** tab and click **Analyse photos**.
+  It goes through the photos again without changing them or the faces already found. Guests
+  can keep using the gallery while it runs.
+- In the event's **Event settings** tab, **Background faces** sets how small a face must be,
+  compared with the largest face in the photo, to count as background. **Cleanup strictness**
+  sets how alike photos must be to form a burst, and how much worse than the best frame a
+  shot must be to be marked hidden.
+- **The thresholds are untuned defaults.** They come from published research, not from
+  wedding photos. Check a few photos with the **Analysis** button before relying on them.
+
 ---
 
 ## Sharing with the public link
@@ -476,6 +561,19 @@ such as your own engagement or a family wedding. Using Keepsake for paid work (f
 example, as a photographer delivering client galleries) needs a different pair of models
 with a commercial-friendly licence, such as **YuNet + SFace** from the OpenCV Zoo. That swap
 isn't built in.
+
+**The extra photo analysis models** are downloaded only if you turn **Extra photo analysis**
+on, and they have their own terms:
+
+- InsightFace **2d106det** (eye contours): non-commercial research use only, the same terms
+  as the face models above.
+- **eDifFIQA(T)** from the OpenCV Zoo (face quality): CC-BY-4.0.
+- **HSEmotion EfficientNet-B0** (smiles): the library's code is Apache-2.0, but the weights
+  come with no licence of their own and were trained on AffectNet, a dataset offered for
+  research use only.
+
+So the extra analysis, like the face models, is for personal, non-commercial events. Sources,
+pinned versions and the full terms are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Keepsake's Windows build also includes Microsoft's `DirectML.dll` and the Visual C++
 runtime files (`MSVCP140*.dll`, `VCRUNTIME140*.dll`), which Microsoft allows applications to

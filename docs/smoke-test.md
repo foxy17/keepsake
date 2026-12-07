@@ -200,6 +200,90 @@ H11 Timing. Put 20 iPhone HEICs in `smoke-heic-timing\heic` and the same 20 phot
     size) in `smoke-heic-timing\jpeg`. Create one event per folder and time "Start indexing" to "Done" for each.
     Write both rates (photos per second) into the Facts block. Delete both events.
 
+## P. Phase 1: link expiry, guest uploads, photo analysis
+A separate run with its own data folder and a copy of the sample photos (Keepsake must not write into the real
+sample folder, and P4 adds files to the copy). The browser tests in `web/e2e/tests/suite-phase1.spec.ts` cover the
+same flows; this section is the check by eye.
+
+Facts for this section:
+- App: `target\release\photofinder.exe` (build with `pwsh scripts/build.ps1`).
+- Data folder: C:\Users\arnav\orca\projects\PhotoAI\dist\phase1-data (delete it before starting).
+- Photo folder: C:\Users\arnav\orca\projects\PhotoAI\dist\phase1-photos, a copy of the Sample photos made with
+  `robocopy "<Sample photos>" "<phase1-photos>" /E /COPY:DAT /DCOPY:T` (keeps the file dates, which decide bursts).
+- Upload test files: C:\Users\arnav\orca\projects\PhotoAI\assets\samples\t1.jpg and Tom_Hanks_54745.png, plus a
+  text file renamed to `.jpg`: `Set-Content $env:TEMP\notes.jpg "not a photo"`.
+- The sample photos alone make 29 bursts (77 photos) at the default Cleanup strictness (Normal). Measured by the
+  browser tests on 2026-12-08; P4's copies add one more.
+- Guest window: a phone-sized window (Chrome DevTools device toolbar, iPhone 12 Pro, 390 x 844).
+
+P0  Start: `& target\release\photofinder.exe --data-dir C:\Users\arnav\orca\projects\PhotoAI\dist\phase1-data`.
+    Set the admin password, create an event `Phase One` with the phase1-photos folder and password `rose-garden`,
+    index it ("Done · 293 photos · …"). In the guest window enter as `Phase Tester` and upload Selfie 1.
+    Record the photo folder's file list:
+    `Get-ChildItem -Recurse -File "<phase1-photos>" | Select-Object FullName,Length,LastWriteTime | Format-Table | Out-File $env:TEMP\p1-before.txt`
+P1  Event settings. Event settings tab. For each control below, change it and read the note beside it, then reload
+    the page (F5) and open the tab again: every value reads back as saved.
+    - Access: "Link works until" (a date next year; note "Link end saved."), "Downloads close at" (a day earlier;
+      "Download end saved."). Click into the year of "Link works until" and type a new year digit by digit: only the
+      full year is saved (after a reload the field shows the year typed, not 0002 or 0203).
+    - Photo analysis: "Background faces" slider ("Background faces saved."), "Cleanup strictness" ("Cleanup
+      strictness saved.").
+    - Guest uploads: tick "Guests can add photos" ("Guests can now add photos."); then "Uploads per guest",
+      "Max upload size (MB)" (type a value and press Tab) and "Uploads open until".
+    Refused values: set "Downloads close at" later than "Link works until". Expect: "Not saved. Downloads can't close
+    after the link does." and the field goes back. Type 0 in "Uploads per guest" and press Tab. Expect: "Not saved.
+    Uploads per guest must be between 1 and 500."
+    Put everything back: "Clear" on all three times, Uploads per guest 50, Max upload size 40. Leave "Guests can add
+    photos" ticked for P3.
+P2  Expiry. Set "Link works until" to two minutes from now. Keep the guest window open on "All photos" and do not
+    reload it. Expect: within about 15 s of that time passing (one heartbeat), the guest page changes by itself to
+    "This album closed on <today's date>." Events list: the card reads "Closed" (before the time it read "Closes in
+    under an hour"). Click "Clear" next to "Link works until" ("The link no longer closes."). Reload the guest window.
+    Expect: the gallery again, with no password asked.
+    Set "Downloads close at" to a minute ago. Reload the guest window. Expect: "Downloads for this album have closed.",
+    no "Select" button and no download icon in the full-screen view. Click "Clear" ("Downloads now close with the
+    link.") and reload: the download controls are back.
+P3  Uploads. Guest window: Album menu (the three dots) > "Add your photos". Expect: "0 of 50 added. The host looks at
+    each photo before it joins the album." Choose photos: t1.jpg, Tom_Hanks_54745.png and notes.jpg (all three at once
+    if the file dialog allows, else one by one). Expect: notes.jpg reads "Only JPEG and PNG photos can be added." and
+    is never sent (DevTools Network: two POST requests to `uploads`, not three); the other two read "Added";
+    "2 of 50 added." and "1 photo was not added.". Click "Done".
+    Dashboard: reload the event. Expect: the "Uploads" tab shows a badge "2". Open it: two photos with the guest's
+    name, file name and size. Select t1.jpg, click "Approve" ("Approved. They appear in the album once indexed."). Select
+    the PNG, click "Reject", then "Reject" in the dialog ("1 photo rejected."). Expect: "No photos are waiting.", no
+    badge.
+    Guest window: reload, "All photos" reads "294 photos" within about 30 s, and the new photo opens full screen.
+    "Add your photos" now reads "1 of 50 added." (the rejected photo no longer counts).
+    Dashboard Photos tab: the folder list has a "Guest uploads" entry holding that photo.
+    Run the P0 command again with `p1-after.txt`, then
+    `Compare-Object (Get-Content $env:TEMP\p1-before.txt) (Get-Content $env:TEMP\p1-after.txt)`. Expect: no output.
+    Uploads tab, Show "Approved": type an existing empty folder (for example `C:\Temp\p1-export`) in "Folder on this
+    computer" and click "Export guest uploads". Expect: "Copied 1, skipped 0 already there." and
+    `C:\Temp\p1-export\Guest uploads\Phase Tester\` holds the photo. Export again: "Copied 0, skipped 1 already there."
+P4  Analysis. Copy one photo three times into a new subfolder, 1 s apart:
+    `New-Item -ItemType Directory "<phase1-photos>\burst"; 1..3 | % { $f = "<phase1-photos>\burst\frame-$_.jpg";
+    Copy-Item "<phase1-photos>\George_W_Bush_0002.jpg" $f; (Get-Item $f).LastWriteTime = (Get-Date '2021-06-05 14:00').AddSeconds($_) }`
+    Indexing tab: "Rescan folder". Expect: it ends at "Done" and the Photos tab's folder list has `burst (3, 0 not shared)`.
+    Settings (top bar): tick "Extra photo analysis". Expect: "Downloading… n of 28 MB" (first time only), then
+    "On. Photos indexed earlier need Analyse photos on the event's Indexing tab."
+    Event > Indexing tab: "Analyse photos". Expect: "Analysing photos… n of 297" counting up, ending at
+    "Analysed 297, skipped 0."
+    Photos tab: Show "In a burst". Expect: 80 photos (the 77 of the Facts and the 3 copies; the browser tests saw
+    exactly this). Write down the number if it differs.
+    Open the "Analysis" panel of ten photos, including `group\t1.jpg`, `burst\frame-1.jpg` and the uploaded photo.
+    Expect for each: a box sits on every face; boxes of faces in the background are dashed; a face row per box; the
+    "Eyes" column reads "Open" on clearly open eyes and "Can't tell" on a face turned well to the side; on "Main" faces
+    "Eye opening", "Quality" and "Smile" show numbers, not "not measured". For `burst\frame-1.jpg`: "Its burst" shows three frames and
+    exactly one is marked "Best"; clicking another frame shows that photo.
+P5  Own photos (only if the owner offers some). Put one photo with a known blink and one with a known blurry face in
+    the photo folder, rescan, and open their Analysis panels. Expect: the blink reads "Closed" in "Eyes" and the blurry
+    face has a low "Sharpness" (well under 120). Write the "Eye opening" (`eye_ratio`) and "Sharpness" (`blur`) values
+    you see into the checkpoint notes.
+P6  Tunnel budget. Sharing tab: "Start public link". Open the link on four phones (or four private windows), enter,
+    and have each add 5 photos at the same time. Dashboard "Live now": the "Requests your PC is answering" card stays
+    well under 150 the whole time (each upload holds one request; at most four are received at once).
+    Stop the public link.
+
 ## Clean up
 A15 Press Ctrl+C in the console. Expect: `Get-Process photofinder,cloudflared -ErrorAction SilentlyContinue` prints nothing and
     `Get-NetTCPConnection -LocalPort 8470,8471 -ErrorAction SilentlyContinue` prints nothing.

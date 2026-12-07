@@ -548,7 +548,7 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
     await expect(phone.getByRole('button', { name: 'More' })).toBeFocused();
     await phone.goto(eventUrl(eventId!));
     await expect(phone.getByRole('heading', { name: EVENT_NAME })).toBeVisible();
-    for (const tab of ['indexing', 'photos', 'sharing', 'settings', 'guests']) {
+    for (const tab of ['indexing', 'photos', 'uploads', 'sharing', 'settings', 'guests']) {
       await phone.getByTestId(`tab-${tab}`).click();
       await expect(phone.getByTestId(`tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
       if (tab === 'photos') await expect(phone.getByTestId('admin-photo').first()).toBeVisible();
