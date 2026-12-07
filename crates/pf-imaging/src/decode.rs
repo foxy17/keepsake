@@ -17,12 +17,19 @@ const MAX_BYTES_PER_PIXEL: u64 = 8;
 /// Photo file extensions, compared without regard to case.
 const EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "heic", "heif", "hif"];
 
+/// Capture times before this (1980-01-01T00:00:00 as Unix seconds) are camera defaults, not
+/// real dates.
+const EARLIEST_CAPTURE: i64 = 315_532_800;
+
 /// A decoded photo: upright RGB8 pixels, plus the HEIC metadata when the content was HEIC.
 #[derive(Debug, Clone)]
 pub struct Photo {
     pub image: RgbImage,
     /// `Some` exactly when the file's content is HEIC/HEIF (whatever its extension).
     pub heic: Option<HeicMeta>,
+    /// EXIF DateTimeOriginal as written (no time zone), in seconds as if it were UTC. `None`
+    /// when the tag is missing or unparsable, or the date is before 1980.
+    pub taken_at: Option<i64>,
 }
 
 /// True when the extension is `jpg`, `jpeg`, `png`, `heic`, `heif` or `hif`, in any case.
@@ -58,15 +65,74 @@ pub fn decode_photo(bytes: &[u8], max_pixels: u64) -> Result<Photo> {
     }
     if sniff_heic(bytes) {
         let (image, meta) = heic::decode(bytes, max_pixels)?;
+        let taken_at = meta
+            .exif
+            .as_ref()
+            .and_then(|tiff| exif::Reader::new().read_raw(tiff.clone()).ok())
+            .and_then(|exif| capture_time(&exif));
         return Ok(Photo {
             image,
             heic: Some(meta),
+            taken_at,
         });
     }
+    let image = decode_raster(bytes, max_pixels)?;
+    let taken_at = exif::Reader::new()
+        .read_from_container(&mut Cursor::new(bytes))
+        .ok()
+        .and_then(|exif| capture_time(&exif));
     Ok(Photo {
-        image: decode_raster(bytes, max_pixels)?,
+        image,
         heic: None,
+        taken_at,
     })
+}
+
+/// DateTimeOriginal as Unix seconds, reading the wall-clock time as UTC. `None` when the tag is
+/// missing, is not a valid date and time, or is before 1980.
+fn capture_time(exif: &exif::Exif) -> Option<i64> {
+    let field = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)?;
+    let exif::Value::Ascii(ref parts) = field.value else {
+        return None;
+    };
+    let t = exif::DateTime::from_ascii(parts.first()?).ok()?;
+    let (month, day) = (u32::from(t.month), u32::from(t.day));
+    let year = i64::from(t.year);
+    if !(1..=12).contains(&month)
+        || day == 0
+        || day > days_in_month(year, month)
+        || t.hour > 23
+        || t.minute > 59
+        || t.second > 59
+    {
+        return None;
+    }
+    let secs = days_from_civil(year, month, day) * 86_400
+        + i64::from(t.hour) * 3_600
+        + i64::from(t.minute) * 60
+        + i64::from(t.second);
+    (secs >= EARLIEST_CAPTURE).then_some(secs)
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Days from 1970-01-01 to the given proleptic Gregorian date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// Decodes an in-memory JPEG or PNG, applies its EXIF orientation, and returns RGB8.

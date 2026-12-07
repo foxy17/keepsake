@@ -1,5 +1,6 @@
 //! Image decoding (JPEG, PNG and, with the `heic` feature, HEIC/HEIF), EXIF orientation,
-//! resizing, JPEG derivatives and the full-size JPEG copy of a HEIC.
+//! resizing, JPEG derivatives and the full-size JPEG copy of a HEIC. [`decode_photo`] also reads
+//! the capture time (EXIF DateTimeOriginal) for the analysis stage.
 //!
 //! HEIC is detected by content ([`sniff_heic`]), never by extension. [`decode_oriented`], used
 //! for guest selfies, refuses HEIC so libheif only ever parses the owner's files.

@@ -4,6 +4,9 @@
 //! A job indexes two sources: the event's photo folder (read-only), and the guest uploads the
 //! owner approved, which live in the data folder and are stored under `UPLOAD_PREFIX`
 //! (`pf_core::sources`).
+//!
+//! After every pass that added or removed a photo, however it ended, the event's bursts are
+//! regrouped ([`crate::recompute_cleanup`]).
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -17,7 +20,7 @@ use pf_core::api::{IndexState, IndexStatus, RebuildState, RebuildStatus};
 use pf_core::config::UPLOAD_PREFIX;
 use pf_core::sources::{approved_dir, is_upload};
 use pf_core::types::EventId;
-use pf_core::{Error, FaceAnalyzer, Result};
+use pf_core::{Error, FaceAnalyzer, FaceGrader, Result};
 use pf_store::{IndexErrorRow, PhotoFile};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -25,7 +28,7 @@ use crate::progress::Progress;
 use crate::rebuild::{self, Rebuild, RebuildCell};
 use crate::scan::{self, Scanned};
 use crate::worker::{self, Cancel, RunCtx, Transient, Work, blocking, remove_cache_files};
-use crate::{IndexerDeps, ensure_index_loaded, full_copy_path};
+use crate::{IndexerDeps, ensure_index_loaded, full_copy_path, recompute_cleanup};
 
 /// State of one event's job, shared by the manager, the job task and its workers.
 pub(crate) struct Job {
@@ -299,6 +302,23 @@ impl IndexManager {
         }
     }
 
+    /// The extra models as they are now (a snapshot for one run).
+    fn grader(&self) -> Option<Arc<dyn FaceGrader>> {
+        match self.deps.grader.read() {
+            Ok(slot) => slot.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// Regroups the event's bursts on the blocking pool. A failure is logged and changes
+    /// nothing else: the next run tries again.
+    async fn regroup(&self, event: EventId) {
+        let store = self.deps.store.clone();
+        if let Err(err) = blocking(move || recompute_cleanup(&store, event)).await {
+            tracing::warn!("could not regroup the bursts of event {event}: {err}");
+        }
+    }
+
     fn job(&self, event: EventId) -> Option<JobCell> {
         self.jobs.lock().get(&event).cloned()
     }
@@ -349,7 +369,7 @@ impl IndexManager {
     }
 
     /// One pass: scan and diff, apply the guards, drop missing photos, index new and changed
-    /// files.
+    /// files, then regroup bursts if any photo was added or removed.
     async fn run_once(
         &self,
         event: EventId,
@@ -361,8 +381,12 @@ impl IndexManager {
         let cache_dir = self.deps.cache_dir.clone();
         let uploads_dir = self.deps.uploads_dir.clone();
         let scanned = blocking(move || scan(&store, event, &cache_dir, &uploads_dir)).await;
-        let (dir, scanned) = match scanned {
-            Ok(Scan::Ready { dir, scanned }) => (dir, scanned),
+        let (dir, scanned, bg_face_ratio) = match scanned {
+            Ok(Scan::Ready {
+                dir,
+                scanned,
+                bg_face_ratio,
+            }) => (dir, scanned, bg_face_ratio),
             Ok(Scan::Refused { message, indexed }) => {
                 cell.lock()
                     .progress
@@ -401,6 +425,7 @@ impl IndexManager {
         // Only files that are really gone are dropped up front. Changed files keep their
         // current version until the new one is indexed (`insert_photo` swaps them).
         let missing = diff.missing;
+        let dropping = !missing.is_empty();
         let (store, registry, cache_dir) = (
             self.deps.store.clone(),
             Arc::clone(&self.deps.registry),
@@ -428,6 +453,8 @@ impl IndexManager {
             return Outcome::Failed(format!("Indexing failed: {err}"));
         }
 
+        let mut changed = dropping;
+        let mut stopped = None;
         let mut transient = Transient::default();
         if !work.is_empty() {
             let workers = self.deps.threads.clamp(1, work.len());
@@ -440,11 +467,14 @@ impl IndexManager {
                 gate: Arc::clone(&self.deps.gate),
                 cache_dir: self.deps.cache_dir.clone(),
                 analyzer: Arc::clone(analyzer),
+                grader: self.grader(),
+                bg_face_ratio,
                 cancel,
                 queue: Mutex::new(work),
                 job: Arc::clone(cell),
                 transient: Mutex::default(),
                 folder_lost: AtomicBool::new(false),
+                changed: AtomicBool::new(false),
             });
             let mut set = JoinSet::new();
             for _ in 0..workers {
@@ -455,13 +485,23 @@ impl IndexManager {
                     tracing::warn!("an index worker for event {event} failed: {err}");
                 }
             }
+            changed |= ctx.changed.load(Ordering::SeqCst);
             if ctx.folder_lost.load(Ordering::SeqCst) {
-                return Outcome::Failed(format!("Photo folder not found: {}", dir.display()));
+                stopped = Some(Outcome::Failed(format!(
+                    "Photo folder not found: {}",
+                    dir.display()
+                )));
+            } else if !ctx.queue.lock().is_empty() {
+                stopped = Some(Outcome::Paused);
+            } else {
+                transient = std::mem::take(&mut *ctx.transient.lock());
             }
-            if !ctx.queue.lock().is_empty() {
-                return Outcome::Paused;
-            }
-            transient = std::mem::take(&mut *ctx.transient.lock());
+        }
+        if changed {
+            self.regroup(event).await;
+        }
+        if let Some(outcome) = stopped {
+            return outcome;
         }
 
         let mut problems = Vec::new();
@@ -506,12 +546,11 @@ enum Scan {
     Ready {
         dir: PathBuf,
         scanned: Scanned,
+        /// The event's background-face ratio when the pass started.
+        bg_face_ratio: f32,
     },
     /// A guard tripped; nothing was changed. `indexed` = photos currently in the index.
-    Refused {
-        message: String,
-        indexed: u32,
-    },
+    Refused { message: String, indexed: u32 },
 }
 
 /// Lists the photo folder and the approved uploads and diffs each against the photos and
@@ -563,6 +602,7 @@ fn scan(
     Ok(Scan::Ready {
         dir,
         scanned: folder.merge(approved),
+        bg_face_ratio: row.features.bg_face_ratio,
     })
 }
 

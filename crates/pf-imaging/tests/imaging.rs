@@ -4,9 +4,9 @@ use std::path::Path;
 use image::{ImageBuffer, ImageFormat, Rgb, RgbImage, Rgba};
 use pf_core::Error;
 use pf_imaging::{
-    HeicMeta, decode_oriented, encode_derivative, encode_full_jpeg, encode_jpeg, heic_compiled,
-    is_supported, load_oriented, make_derivatives, reset_exif_orientation, resize_long_edge,
-    sniff_heic,
+    HeicMeta, decode_oriented, decode_photo, encode_derivative, encode_full_jpeg, encode_jpeg,
+    heic_compiled, is_supported, load_oriented, make_derivatives, reset_exif_orientation,
+    resize_long_edge, sniff_heic,
 };
 
 const RED: [u8; 3] = [230, 20, 20];
@@ -672,4 +672,72 @@ fn originals_encoder_is_untouched() {
     let jpeg = encode_jpeg(&photo_like(640, 480), 85).unwrap();
     let (_, factors) = frame(&jpeg);
     assert_eq!(factors, vec![(1, 1), (1, 1), (1, 1)]);
+}
+
+/// The source JPEG with an EXIF APP1 segment inserted after SOI: a little-endian TIFF whose
+/// IFD0 holds only the Exif IFD pointer, and whose Exif IFD holds DateTimeOriginal (0x9003) as
+/// ASCII. `datetime` is the 19-character `YYYY:MM:DD HH:MM:SS`.
+fn jpeg_with_exif(datetime: &str) -> Vec<u8> {
+    assert_eq!(datetime.len(), 19);
+    let mut tiff: Vec<u8> = Vec::new();
+    tiff.extend_from_slice(b"II\x2a\0");
+    tiff.extend_from_slice(&8u32.to_le_bytes()); // IFD0 at 8
+    // IFD0: one entry, ExifIFDPointer (0x8769, LONG) -> 26.
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    tiff.extend_from_slice(&0x8769u16.to_le_bytes());
+    tiff.extend_from_slice(&4u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&26u32.to_le_bytes());
+    tiff.extend_from_slice(&0u32.to_le_bytes()); // no IFD1
+    // Exif IFD at 26: one entry, DateTimeOriginal (ASCII, 20 bytes with the NUL) at 44.
+    assert_eq!(tiff.len(), 26);
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    tiff.extend_from_slice(&0x9003u16.to_le_bytes());
+    tiff.extend_from_slice(&2u16.to_le_bytes());
+    tiff.extend_from_slice(&20u32.to_le_bytes());
+    tiff.extend_from_slice(&44u32.to_le_bytes());
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(tiff.len(), 44);
+    tiff.extend_from_slice(datetime.as_bytes());
+    tiff.push(0);
+
+    let jpeg = plain_jpeg();
+    let len = u16::try_from(2 + 6 + tiff.len()).unwrap();
+    let mut out = Vec::with_capacity(jpeg.len() + usize::from(len) + 2);
+    out.extend_from_slice(&jpeg[..2]);
+    out.extend_from_slice(&[0xFF, 0xE1]);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(b"Exif\0\0");
+    out.extend_from_slice(&tiff);
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+
+#[test]
+fn capture_time_comes_from_exif() {
+    let taken = |bytes: &[u8]| decode_photo(bytes, 1_000_000).unwrap().taken_at;
+    assert_eq!(
+        taken(&jpeg_with_exif("2027:03:14 10:20:30")),
+        Some(1_805_019_630)
+    );
+    assert_eq!(taken(&plain_jpeg()), None);
+    assert_eq!(taken(&jpeg_with_exif("0000:00:00 00:00:00")), None);
+    // Before 1980, impossible dates and garbage are not capture times either.
+    assert_eq!(taken(&jpeg_with_exif("1979:12:31 23:59:59")), None);
+    assert_eq!(
+        taken(&jpeg_with_exif("1980:01:01 00:00:00")),
+        Some(315_532_800)
+    );
+    assert_eq!(taken(&jpeg_with_exif("2027:02:29 10:00:00")), None);
+    assert_eq!(taken(&jpeg_with_exif("2027:13:01 10:00:00")), None);
+    assert_eq!(taken(&jpeg_with_exif("2027:03:14 24:00:00")), None);
+    assert_eq!(taken(&jpeg_with_exif("abcd:ef:gh ij:kl:mn")), None);
+    // The leap day of a leap year is fine.
+    assert_eq!(
+        taken(&jpeg_with_exif("2028:02:29 00:00:00")),
+        Some(1_835_395_200)
+    );
+    // A PNG has no capture time here.
+    let png = png_bytes(&source());
+    assert_eq!(taken(&png), None);
 }
