@@ -142,15 +142,14 @@ describe('indexing', () => {
     }
   });
 
-  it('renders running progress "120 / 300 photos · 512 faces · 2 min 5 s left"', async () => {
+  it('renders running progress "120 of 300 files checked" with "512 faces found · 2 min 5 s left"', async () => {
     const api = mockAdminApi({
       indexStatus: async () => status({ state: 'running', total: 300, done: 120, faces: 512, eta_secs: 125, photos_per_sec: 2 }),
     });
     const command = vi.spyOn(api, 'indexCommand');
     show(api, '#/events/1');
-    await waitFor(() =>
-      expect(screen.getByTestId('index-status').textContent).toContain('120 / 300 photos · 512 faces · 2 min 5 s left'),
-    );
+    await waitFor(() => expect(screen.getByTestId('index-status').textContent).toBe('120 of 300 files checked'));
+    expect(screen.getByTestId('index-detail').textContent).toBe('512 faces found · 2 min 5 s left');
     expect(screen.queryByTestId('index-start')).toBeNull();
     fireEvent.click(screen.getByTestId('index-pause'));
     await waitFor(() => expect(command).toHaveBeenCalledWith(1, 'pause'));
@@ -179,10 +178,11 @@ describe('indexing', () => {
     const api = mockAdminApi({ models: async () => downloading, indexStatus: async () => status({ state: 'idle' }) });
     const command = vi.spyOn(api, 'indexCommand');
     show(api, '#/events/2');
-    await waitFor(() => expect(screen.getByTestId('models-banner').textContent).toContain('Downloading face models… 50 / 277 MB'));
+    await waitFor(() => expect(screen.getByTestId('models-banner').textContent).toContain('Downloading face recognition files… 50 / 277 MB'));
     const start = await screen.findByTestId('index-start');
     expect((start as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('Face models are still loading')).toBeTruthy();
+    expect(start.getAttribute('aria-describedby')).toBe('index-start-reason');
+    expect(screen.getByTestId('index-start-reason').textContent).toBe('Face recognition is still getting ready.');
     fireEvent.click(start);
     expect(command).not.toHaveBeenCalled();
   });
@@ -196,8 +196,11 @@ describe('indexing', () => {
       ],
     });
     show(api, '#/events/1');
-    await waitFor(() => expect(screen.getByTestId('index-status').textContent).toContain('Done · 300 photos · 512 faces'));
-    fireEvent.click(screen.getByText("2 files couldn't be read"));
+    await waitFor(() => expect(screen.getByTestId('index-status').textContent).toBe('Done · 300 photos indexed · 512 faces'));
+    const toggle = screen.getByTestId('index-errors-toggle');
+    expect(toggle.textContent).toBe('2 files skipped');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const list = await screen.findByTestId('index-errors');
     expect(list.textContent).toContain('DSC_0001.jpg');
     expect(list.textContent).toContain('party/IMG_77.png');
@@ -224,7 +227,7 @@ describe('sharing', () => {
     show(mockAdminApi({ tunnel: async () => RUNNING_TUNNEL }), '#/events/1');
     await openTab('sharing');
     await screen.findByTestId('share-link');
-    fireEvent.input(screen.getByLabelText('Include password in QR and invite (type it here)'), { target: { value: 'rose garden' } });
+    fireEvent.input(screen.getByLabelText('Optional guest password'), { target: { value: 'rose garden' } });
     await waitFor(() =>
       expect(screen.getByTestId('share-qr').getAttribute('data-value')).toBe(
         'https://a-b.trycloudflare.com/e/asha-rohan/#pw=rose%20garden',
@@ -308,8 +311,9 @@ describe('photos', () => {
     fireEvent.click(all[4], { shiftKey: true });
     expect(screen.getByTestId('photos-selection').textContent).toContain('4 selected');
     const button = screen.getByTestId('photos-exclude-selected');
-    expect(button.textContent).toBe("Don't share selected (4)");
-    expect(screen.getByTestId('photos-include-selected').textContent).toBe('Share selected again (4)');
+    expect(button.textContent).toBe('Hide 4 photos');
+    // None of the four is hidden yet, so there is nothing to share again.
+    expect(screen.queryByTestId('photos-include-selected')).toBeNull();
 
     fireEvent.click(button);
     const ids = all.slice(1, 5).map(idOf);
@@ -363,9 +367,9 @@ describe('photos', () => {
     const all = await openPhotos(mockAdminApi());
     fireEvent.click(all[0]);
     fireEvent.click(all[2]);
-    expect(screen.getByTestId('photos-exclude-selected').textContent).toBe("Don't share selected (2)");
+    expect(screen.getByTestId('photos-exclude-selected').textContent).toBe('Hide 2 photos');
     fireEvent.click(all[2]);
-    expect(screen.getByTestId('photos-exclude-selected').textContent).toBe("Don't share selected (1)");
+    expect(screen.getByTestId('photos-exclude-selected').textContent).toBe('Hide 1 photo');
     fireEvent.click(screen.getByTestId('photos-clear'));
     expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
   });
@@ -539,6 +543,7 @@ describe('photos', () => {
     show(api, '#/events/1');
     await openTab('settings');
     const picker = await screen.findByTestId('cover-picker');
+    fireEvent.click(within(picker).getByTestId('cover-choose'));
     await waitFor(() => expect(photos).toHaveBeenCalledWith(1, expect.objectContaining({ filter: 'shared' })));
     await waitFor(() => expect(picker.querySelector('[data-photo-id="6"]')).toBeTruthy());
     expect(picker.querySelector('[data-photo-id="7"]')).toBeNull();
@@ -553,8 +558,8 @@ describe('event settings', () => {
     await openTab('settings');
     fireEvent.change(await screen.findByTestId('setting-threshold'), { target: { value: '0.35' } });
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { match_threshold: 0.35 }));
-    expect(screen.getByText('Looser (more photos)')).toBeTruthy();
-    expect(screen.getByText('Stricter (fewer wrong matches)')).toBeTruthy();
+    expect(screen.getByText('More possible matches')).toBeTruthy();
+    expect(screen.getByText('Fewer, closer matches')).toBeTruthy();
     fireEvent.change(screen.getByTestId('setting-download-mode'), { target: { value: 'previews' } });
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { download_mode: 'previews' }));
     fireEvent.change(screen.getByTestId('setting-status'), { target: { value: 'locked' } });
@@ -565,12 +570,38 @@ describe('event settings', () => {
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { require_contact: true }));
   });
 
+  it('keeps a toggled checkbox as clicked while it saves, even with an earlier saved note showing', async () => {
+    const api = mockAdminApi();
+    const real = api.patchEvent.bind(api);
+    let release: () => void = () => {};
+    show(api, '#/events/1');
+    await openTab('settings');
+    const allowAll = (await screen.findByTestId('setting-allow-all')) as HTMLInputElement;
+    fireEvent.click(allowAll);
+    expect((await screen.findByTestId('setting-saved')).textContent).toBe('Browsing setting saved.');
+    expect(allowAll.checked).toBe(false);
+
+    // Hold the second save open, then let pending renders run.
+    vi.spyOn(api, 'patchEvent').mockImplementation((id, p) => new Promise((done) => (release = () => done(real(id, p)))));
+    fireEvent.click(allowAll);
+    expect(allowAll.checked).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(allowAll.checked).toBe(true);
+    release();
+    await waitFor(() => expect(screen.getByTestId('setting-saved').textContent).toBe('Browsing setting saved.'));
+    expect(allowAll.checked).toBe(true);
+  });
+
   it('sets and clears the cover photo', async () => {
     const api = mockAdminApi();
     const patch = vi.spyOn(api, 'patchEvent');
     show(api, '#/events/1');
     await openTab('settings');
     const picker = await screen.findByTestId('cover-picker');
+    const choose = within(picker).getByTestId('cover-choose');
+    expect(choose.textContent).toBe('Change cover');
+    fireEvent.click(choose);
+    expect(choose.getAttribute('aria-expanded')).toBe('true');
     const option = await waitFor(() => {
       const el = picker.querySelector('[data-photo-id="7"]');
       expect(el).toBeTruthy();
@@ -578,7 +609,7 @@ describe('event settings', () => {
     });
     fireEvent.click(option);
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { cover_photo_id: 7 }));
-    fireEvent.click(await within(picker).findByText('Remove cover'));
+    fireEvent.click(await within(picker).findByTestId('cover-remove'));
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { cover_photo_id: null }));
   });
 
@@ -617,7 +648,7 @@ describe('guests, live, log, settings', () => {
     fireEvent.click(within(row).getByTestId('guest-revoke'));
     await waitFor(() => expect(revoke).toHaveBeenCalledWith(id));
     await waitFor(() => expect(row.getAttribute('data-revoked')).toBe('true'));
-    expect(row.textContent).toContain('Revoked');
+    expect(row.textContent).toContain('Signed out');
     expect(within(row).queryByTestId('guest-revoke')).toBeNull();
   });
 
@@ -666,14 +697,26 @@ describe('guests, live, log, settings', () => {
     });
   });
 
+  it('names the photo in view and download log rows', async () => {
+    show(mockAdminApi(), '#/log');
+    const rows = await screen.findAllByTestId('log-row');
+    const text = rows.map((r) => r.textContent ?? '');
+    expect(text.some((t) => t.includes('Viewed IMG_1011.jpg'))).toBe(true);
+    expect(text.some((t) => t.includes('Downloaded IMG_1011.jpg') && !t.includes('smaller copy'))).toBe(true);
+    expect(text.some((t) => t.includes('Downloaded IMG_1040.jpg (smaller copy)'))).toBe(true);
+    // Entries logged before names were recorded fall back to the id.
+    expect(text.some((t) => t.includes('Viewed photo #7'))).toBe(true);
+    expect(text.some((t) => t.includes('Wrong password (typed name: Smoke Tester)'))).toBe(true);
+  });
+
   it('shows the restart note after changing port', async () => {
     const api = mockAdminApi();
     const patch = vi.spyOn(api, 'patchSettings');
     show(api, '#/settings');
     const port = await screen.findByTestId('settings-port');
-    expect(screen.queryByText(`Restart ${APP_NAME} to apply.`)).toBeNull();
+    expect(screen.queryByTestId('setting-saved')).toBeNull();
     fireEvent.change(port, { target: { value: '8500' } });
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ port: 8500 }));
-    expect(await screen.findByText(`Restart ${APP_NAME} to apply.`)).toBeTruthy();
+    expect((await screen.findByTestId('setting-saved')).textContent).toBe(`Port saved. Restart ${APP_NAME} to apply it.`);
   });
 });
