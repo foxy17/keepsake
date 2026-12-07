@@ -450,6 +450,8 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
           st.eta_secs = null;
           st.photos_per_sec = 0;
         }
+      } else if (st.state !== 'running' && st.state !== 'scanning' && analyses.get(id)?.state === 'running') {
+        throw new ApiError(409, 'analysis_running', 'Photos are being analysed. Wait for that to finish, or stop it.');
       } else if (st.state !== 'running' && st.state !== 'scanning' && rebuilds.get(id)?.state === 'running') {
         throw new ApiError(409, 'rebuild_running', 'Thumbnails are being rebuilt. Wait for that to finish, or cancel it.');
       } else if (st.state === 'paused') {
@@ -475,6 +477,9 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       } else if (st.state !== 'running') {
         if (indexBusy(id)) {
           throw new ApiError(409, 'indexing_running', 'Wait for indexing to finish, or pause it, before rebuilding thumbnails.');
+        }
+        if (analyses.get(id)?.state === 'running') {
+        throw new ApiError(409, 'analysis_running', 'Photos are being analysed. Wait for that to finish, or stop it.');
         }
         Object.assign(st, blankRebuild(), { state: 'running', total: e.photo_count });
       }
