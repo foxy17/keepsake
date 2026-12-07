@@ -151,6 +151,29 @@ The face models it runs are licensed for non-commercial use only. The Windows do
 includes Microsoft's `DirectML.dll` and the Visual C++ runtime files. See the "Model licence"
 section of [README.md](README.md) for the details.
 
+## Photo analysis models (optional download)
+
+These three models are not part of the download. Keepsake fetches them only when the owner
+turns "Extra photo analysis" on, from the addresses below (each pinned to one commit and
+checked against a SHA-256 hash). They run on the CPU, linked through ONNX Runtime as above.
+
+**InsightFace 2d106det** (`2d106det.onnx`, from the `buffalo_l` model pack), used for the eye
+contours. Source: https://huggingface.co/public-data/insightface/resolve/33c1063c49c785b7652d3fd529f86fa4f149392b/models/buffalo_l/2d106det.onnx.
+Licence: InsightFace's pretrained models are for non-commercial research use only, the same
+terms as the face models above.
+
+**eDifFIQA(T)** (`ediffiqa_tiny_jun2024.onnx`, OpenCV model zoo), used for face image quality.
+Source: https://huggingface.co/opencv/face_image_quality_assessment_ediffiqa/resolve/4fce5f6a5438b55a9f996a4e02164b63b849c587/ediffiqa_tiny_jun2024.onnx.
+Licence: Creative Commons Attribution 4.0 International (CC-BY-4.0), the `LICENSE` file of that
+repository. The model is by Žiga Babnik, Peter Peer and Vitomir Štruc (eDifFIQA, 2024).
+
+**HSEmotion EfficientNet-B0** (`enet_b0_8_va_mtl.onnx`, EmotiEffLib by Andrey Savchenko), used
+for smiles. Source: https://raw.githubusercontent.com/sb-ai-lab/EmotiEffLib/af833487321c3efdcb1768a91a6c656a1986fdf6/models/affectnet_emotions/onnx/enet_b0_8_va_mtl.onnx.
+Licence: the library's code is Apache-2.0. The model weights come with no stated licence of
+their own, and they were trained on AffectNet, a dataset offered for research use only.
+Keepsake is free and non-commercial, and it downloads this model only when the owner turns
+"Extra photo analysis" on.
+
 ## JPEG encoder
 
 Thumbnails, previews and the phone-sized cover are encoded with the `jpeg-encoder` crate

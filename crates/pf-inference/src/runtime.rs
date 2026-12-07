@@ -59,6 +59,44 @@ pub(crate) fn cpu_session(path: &Path, intra_threads: usize) -> Result<Session> 
         .map_err(|e| Error::Inference(format!("{}: {e}", path.display())))
 }
 
+/// Runs a one-input session on an NCHW `f32` tensor and returns its first output, flattened.
+pub(crate) fn run_first_output(
+    session: &parking_lot::Mutex<Session>,
+    shape: [usize; 4],
+    data: Vec<f32>,
+) -> Result<Vec<f32>> {
+    let input = ort::value::Tensor::from_array((shape, data)).map_err(ie)?;
+    let mut session = session.lock();
+    let outputs = session.run(ort::inputs![input]).map_err(ie)?;
+    let (_, values) = outputs[0].try_extract_tensor::<f32>().map_err(ie)?;
+    Ok(values.to_vec())
+}
+
+/// `img` as a 1x3xHxW `f32` tensor (RGB planes), each byte mapped through `f(channel, byte)`.
+pub(crate) fn nchw(img: &image::RgbImage, f: impl Fn(usize, u8) -> f32) -> Vec<f32> {
+    let plane = (img.width() * img.height()) as usize;
+    let mut data = vec![0f32; 3 * plane];
+    for (i, px) in img.as_raw().as_chunks::<3>().0.iter().enumerate() {
+        for (c, &v) in px.iter().enumerate() {
+            data[c * plane + i] = f(c, v);
+        }
+    }
+    data
+}
+
+/// Errors unless the session has exactly one input and at least one output.
+pub(crate) fn check_single_input(session: &Session, path: &Path) -> Result<()> {
+    if session.inputs().len() != 1 || session.outputs().is_empty() {
+        return Err(Error::Inference(format!(
+            "{}: expected 1 input and at least 1 output, found {} and {}",
+            path.display(),
+            session.inputs().len(),
+            session.outputs().len()
+        )));
+    }
+    Ok(())
+}
+
 /// Builds a DirectML session for the model at `path`. Fails if the DirectML execution provider
 /// cannot be registered (e.g. no DirectX 12 device).
 ///

@@ -72,7 +72,16 @@ impl ArcFaceEmbedder {
         self.provider
     }
 
-    fn embed_batch(&self, crops: &[RgbImage]) -> Result<Vec<Vec<f32>>> {
+    /// Like `embed`, plus each embedding's L2 norm before it was normalised.
+    pub fn embed_with_norms(&self, aligned: &[RgbImage]) -> Result<Vec<(Vec<f32>, f32)>> {
+        let mut out = Vec::with_capacity(aligned.len());
+        for chunk in aligned.chunks(MAX_BATCH) {
+            out.extend(self.embed_batch(chunk)?);
+        }
+        Ok(out)
+    }
+
+    fn embed_batch(&self, crops: &[RgbImage]) -> Result<Vec<(Vec<f32>, f32)>> {
         let side = ALIGNED_SIZE as usize;
         let plane = side * side;
         let mut data = vec![0f32; crops.len() * 3 * plane];
@@ -110,21 +119,22 @@ impl ArcFaceEmbedder {
     }
 }
 
-fn l2_normalize(v: &[f32]) -> Vec<f32> {
+/// `v` scaled to unit length, and its length before.
+fn l2_normalize(v: &[f32]) -> (Vec<f32>, f32) {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 0.0 {
-        v.iter().map(|x| x / norm).collect()
+        (v.iter().map(|x| x / norm).collect(), norm)
     } else {
-        v.to_vec()
+        (v.to_vec(), norm)
     }
 }
 
 impl FaceEmbedder for ArcFaceEmbedder {
     fn embed(&self, aligned: &[RgbImage]) -> Result<Vec<Vec<f32>>> {
-        let mut out = Vec::with_capacity(aligned.len());
-        for chunk in aligned.chunks(MAX_BATCH) {
-            out.extend(self.embed_batch(chunk)?);
-        }
-        Ok(out)
+        Ok(self
+            .embed_with_norms(aligned)?
+            .into_iter()
+            .map(|(embedding, _)| embedding)
+            .collect())
     }
 }

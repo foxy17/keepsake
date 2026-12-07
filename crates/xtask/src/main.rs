@@ -8,7 +8,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use pf_core::fetch::download_verified;
-use pf_core::models::{GLINTR100, RemoteFile, SCRFD_2_5G, SCRFD_10G};
+use pf_core::models::{EXTRA, GLINTR100, RemoteFile, SCRFD_2_5G, SCRFD_10G};
 
 #[derive(Parser)]
 #[command(name = "cargo xtask", about = "photofinder developer tasks")]
@@ -89,7 +89,10 @@ fn fetch_assets(assets: &Path) -> Result<()> {
     println!("assets folder: {}", assets.display());
 
     let models = assets.join("models");
-    for file in [&SCRFD_10G, &SCRFD_2_5G, &GLINTR100] {
+    for file in [&SCRFD_10G, &SCRFD_2_5G, &GLINTR100]
+        .into_iter()
+        .chain(EXTRA)
+    {
         fetch(file, &models)?;
     }
 

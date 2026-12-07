@@ -5,7 +5,7 @@ use std::path::Path;
 use pf_core::Result;
 use pf_core::api::DetectorModel;
 use pf_core::fetch::download_verified;
-use pf_core::models::{RemoteFile, required};
+use pf_core::models::{EXTRA, RemoteFile, required};
 
 fn present(dir: &Path, file: &RemoteFile) -> bool {
     std::fs::metadata(dir.join(file.name))
@@ -25,6 +25,21 @@ pub fn ensure_models(
     progress: &mut dyn FnMut(&str, u64, Option<u64>),
 ) -> Result<()> {
     for file in required(detector) {
+        download_verified(file, dir, &mut |done, total| {
+            progress(file.name, done, total)
+        })?;
+    }
+    Ok(())
+}
+
+/// True if every extra model (`pf_core::models::EXTRA`) is in `dir` with the expected size.
+pub fn extras_present(dir: &Path) -> bool {
+    EXTRA.iter().all(|f| present(dir, f))
+}
+
+/// Downloads (and verifies) any missing extra model into `dir`, like [`ensure_models`].
+pub fn ensure_extras(dir: &Path, progress: &mut dyn FnMut(&str, u64, Option<u64>)) -> Result<()> {
+    for file in EXTRA {
         download_verified(file, dir, &mut |done, total| {
             progress(file.name, done, total)
         })?;

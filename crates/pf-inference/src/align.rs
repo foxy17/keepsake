@@ -54,14 +54,20 @@ pub fn estimate_similarity(src: &[[f32; 2]; 5], dst: &[[f32; 2]; 5]) -> [[f32; 3
 }
 
 /// Warps `img` so that `landmarks` land on `ARCFACE_TEMPLATE`, producing a 112x112 crop.
+pub fn align_face(img: &RgbImage, landmarks: &[[f32; 2]; 5]) -> RgbImage {
+    let m = estimate_similarity(landmarks, &ARCFACE_TEMPLATE);
+    warp_affine(img, &m, ALIGNED_SIZE, ALIGNED_SIZE)
+}
+
+/// Applies the 2x3 affine `m` (image pixels to output pixels) to `img`, producing a
+/// `width`x`height` image.
 ///
 /// Inverse-maps every output pixel into `img` and samples bilinearly with integer pixel
 /// centres and a black border (OpenCV `warpAffine` defaults).
-pub fn align_face(img: &RgbImage, landmarks: &[[f32; 2]; 5]) -> RgbImage {
-    let m = estimate_similarity(landmarks, &ARCFACE_TEMPLATE);
+pub fn warp_affine(img: &RgbImage, m: &[[f32; 3]; 2], width: u32, height: u32) -> RgbImage {
     let [[a, b, c], [d, e, f]] = m.map(|r| r.map(|v| v as f64));
     let det = a * e - b * d;
-    let mut out = RgbImage::new(ALIGNED_SIZE, ALIGNED_SIZE);
+    let mut out = RgbImage::new(width, height);
     if det.abs() < 1e-12 {
         return out;
     }
@@ -78,8 +84,8 @@ pub fn align_face(img: &RgbImage, landmarks: &[[f32; 2]; 5]) -> RgbImage {
             raw[((y * w + x) * 3) as usize + ch] as f64
         }
     };
-    for oy in 0..ALIGNED_SIZE {
-        for ox in 0..ALIGNED_SIZE {
+    for oy in 0..height {
+        for ox in 0..width {
             let (x, y) = (ox as f64, oy as f64);
             let sx = ia * x + ib * y + ic;
             let sy = id * x + ie * y + i_f;
