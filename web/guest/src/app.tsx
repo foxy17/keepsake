@@ -9,6 +9,8 @@ import { Landing } from './screens/Landing';
 import { Selfie } from './screens/Selfie';
 
 export const HEARTBEAT_MS = 15_000;
+/** How often a closed or expired album checks whether the host opened it again. */
+export const CLOSED_POLL_MS = 30_000;
 
 const UNKNOWN_LINK = "This link doesn't match an event.";
 const CLOSED = 'This event is closed.';
@@ -26,7 +28,8 @@ function signedOutNotice(e: ApiError): string {
 
 type View =
   | { kind: 'loading' }
-  | { kind: 'message'; text: string; retry?: boolean }
+  // `closed`: the album is closed or its link expired; the page checks back in case the host reopens it.
+  | { kind: 'message'; text: string; retry?: boolean; closed?: boolean }
   | { kind: 'landing' }
   | { kind: 'selfie' }
   | { kind: 'gallery' };
@@ -79,6 +82,20 @@ export function App({ api }: { api: GuestApi | null }) {
     if (current) setThumbsGen((n) => n + 1);
   }, []);
 
+  /** Shows the screen an event answer calls for. */
+  const showEvent = useCallback((ev: EventPublic) => {
+    document.documentElement.dataset.theme = ev.theme;
+    setEvent(ev);
+    document.title = ev.name;
+    setGuestName(ev.session?.name ?? '');
+    setHasSelfie(ev.session?.has_selfie ?? false);
+    // Closed is checked first; an expired link (Open or Locked) then shows the date it closed.
+    if (ev.status === 'closed') setView({ kind: 'message', text: CLOSED, closed: true });
+    else if (ev.expired) setView({ kind: 'message', text: closedText(ev.expires_at), closed: true });
+    else if (ev.session) setView({ kind: ev.session.has_selfie ? 'gallery' : 'selfie' });
+    else setView({ kind: 'landing' });
+  }, []);
+
   const load = useCallback(async () => {
     if (!api) {
       setView({ kind: 'message', text: UNKNOWN_LINK });
@@ -86,26 +103,37 @@ export function App({ api }: { api: GuestApi | null }) {
     }
     setView({ kind: 'loading' });
     try {
-      const ev = await api.event();
-      document.documentElement.dataset.theme = ev.theme;
-      setEvent(ev);
-      document.title = ev.name;
-      setGuestName(ev.session?.name ?? '');
-      setHasSelfie(ev.session?.has_selfie ?? false);
-      // Closed is checked first; an expired link (Open or Locked) then shows the date it closed.
-      if (ev.status === 'closed') setView({ kind: 'message', text: CLOSED });
-      else if (ev.expired) setView({ kind: 'message', text: closedText(ev.expires_at) });
-      else if (ev.session) setView({ kind: ev.session.has_selfie ? 'gallery' : 'selfie' });
-      else setView({ kind: 'landing' });
+      showEvent(await api.event());
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setView({ kind: 'message', text: UNKNOWN_LINK });
       else setView({ kind: 'message', text: errorMessage(e), retry: true });
     }
-  }, [api]);
+  }, [api, showEvent]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // While the album is closed, read the event again now and then: when the host extends or
+  // clears the expiry, or opens the event again, the guest gets back in without reloading.
+  const closedView = view.kind === 'message' && view.closed === true;
+  useEffect(() => {
+    if (!api || !closedView) return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      api
+        .event()
+        .then((ev) => {
+          if (!stopped) showEvent(ev);
+        })
+        // A failed check changes nothing; the next one tries again.
+        .catch(() => {});
+    }, CLOSED_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [api, closedView, showEvent]);
 
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
@@ -117,7 +145,7 @@ export function App({ api }: { api: GuestApi | null }) {
     }
     if (e.code === 'event_closed') {
       clearThumbs();
-      setView({ kind: 'message', text: CLOSED });
+      setView({ kind: 'message', text: CLOSED, closed: true });
       return true;
     }
     if (e.code === 'event_expired') {
