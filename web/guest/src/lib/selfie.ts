@@ -1,5 +1,5 @@
-export const SELFIE_LONG_EDGE = 1280;
-export const SELFIE_QUALITY = 0.9;
+export const SELFIE_LONG_EDGE = 800;
+export const SELFIE_QUALITY = 0.85;
 
 /** Scale (w, h) down so the long edge is at most `max`; never scales up. */
 export function fitWithin(w: number, h: number, max: number): { w: number; h: number } {
