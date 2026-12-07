@@ -119,7 +119,7 @@ fn to_analysis(row: PhotoAnalysisRow, bg_face_ratio: f32) -> PhotoAnalysis {
                 yaw: signals.map_or(0.0, |s| finite(s.yaw)),
                 pitch: signals.map_or(0.0, |s| finite(s.pitch)),
                 eyes: signals.map_or(EyeState::Unknown, |s| {
-                    pf_analysis::eye_state(s.extras.eye_ratio, s.yaw, s.pitch)
+                    pf_analysis::eye_state(s.extras.eye_ratio, s.extras.smile, s.yaw, s.pitch)
                 }),
                 eye_ratio: extras.eye_ratio,
                 quality: extras.quality,

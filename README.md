@@ -221,6 +221,8 @@ tell whether eyes are open or closed, how usable each face is, and how much each
 smiling. Turning it on downloads them once (28 MB) into the `data` folder; the switch then
 reads "On". They run on the CPU, alongside the face models. Without them the eye, quality and
 smile columns read "not measured", and everything else still works.
+A big smile narrows the eyes, so a broadly smiling face with narrow eyes reads "Can't tell"
+rather than "Closed".
 
 - **Photos indexed before** this version of Keepsake are not analysed, and photos indexed
   before you turned the extra models on lack the eye, quality and smile readings. Open the
