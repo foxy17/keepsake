@@ -1,6 +1,7 @@
 import type { EventPublic, GuestPage } from '@photofinder/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ApiError, errorMessage, type GuestApi } from './api';
+import { closedText } from './lib/closed';
 import { clearThumbCache, openThumbCache } from './lib/thumbCache';
 import { createThumbStore, type ThumbStore } from './lib/thumbStore';
 import { Gallery, type PhotosRev } from './screens/Gallery';
@@ -91,7 +92,9 @@ export function App({ api }: { api: GuestApi | null }) {
       document.title = ev.name;
       setGuestName(ev.session?.name ?? '');
       setHasSelfie(ev.session?.has_selfie ?? false);
+      // Closed is checked first; an expired link (Open or Locked) then shows the date it closed.
       if (ev.status === 'closed') setView({ kind: 'message', text: CLOSED });
+      else if (ev.expired) setView({ kind: 'message', text: closedText(ev.expires_at) });
       else if (ev.session) setView({ kind: ev.session.has_selfie ? 'gallery' : 'selfie' });
       else setView({ kind: 'landing' });
     } catch (e) {
@@ -117,13 +120,19 @@ export function App({ api }: { api: GuestApi | null }) {
       setView({ kind: 'message', text: CLOSED });
       return true;
     }
+    if (e.code === 'event_expired') {
+      // Read the event again, so the page shows the date the link stopped working.
+      clearThumbs();
+      void load();
+      return true;
+    }
     if (e.code === 'no_selfie') {
       setHasSelfie(false);
       setView({ kind: 'selfie' });
       return true;
     }
     return false;
-  }, [clearThumbs]);
+  }, [clearThumbs, load]);
   sessionError.current = onSessionError;
 
   const inSession = view.kind === 'selfie' || view.kind === 'gallery';
@@ -183,6 +192,7 @@ export function App({ api }: { api: GuestApi | null }) {
         event={ev}
         initialName={guestName}
         notice={signedOut}
+        onExpired={() => void load()}
         onEntered={(s) => {
           clearThumbs();
           setSignedOut(null);

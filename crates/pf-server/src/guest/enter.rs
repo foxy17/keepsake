@@ -21,8 +21,8 @@ use crate::state::AppState;
 const NAME_MAX_CHARS: usize = 80;
 const CONTACT_MAX_CHARS: usize = 120;
 
-/// Checks, in order: event status, the failed-password limit for (IP, event), name and contact,
-/// then the password. Only wrong passwords count toward the limit.
+/// Checks, in order: event status, link expiry, the failed-password limit for (IP, event), name
+/// and contact, then the password. Only wrong passwords count toward the limit.
 pub(super) async fn enter(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
@@ -50,6 +50,10 @@ pub(super) async fn enter(
                 "This event is closed.",
             ));
         }
+    }
+    // A Locked event says so above even when its link has also expired.
+    if crate::expiry::link_expired(&ev, now()) {
+        return Err(crate::expiry::expired_error());
     }
 
     let key = format!("pw:{}:{}", client.limit_key(), ev.id);
@@ -175,5 +179,60 @@ mod unit {
             "Too many tries from this network \u{2014} please wait 1 minute."
         );
         assert_eq!(network_blocked(0).code(), "rate_limited");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use pf_core::api::EventStatus;
+    use pf_store::EventUpdate;
+    use serde_json::json;
+
+    use crate::error::now;
+    use crate::expiry::test_times::set_expiry;
+    use crate::testing::{TestApp, body_json, call, test_app};
+
+    /// Status and JSON body of a correct `POST /enter` for "alpha".
+    async fn enter(app: &TestApp) -> (StatusCode, serde_json::Value) {
+        let body = json!({"name": "Asha", "contact": null, "password": "alpha"});
+        let req = Request::post("/e/alpha/api/enter")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let resp = call(&app.public, req).await;
+        (resp.status(), body_json(resp).await)
+    }
+
+    #[tokio::test]
+    async fn entering_an_expired_event_is_410() {
+        let app = test_app().await;
+        let ev = app.seed_event("Alpha", "alpha", &[]).await;
+        set_expiry(&app, &ev, Some(now() - 1));
+        let (s, body) = enter(&app).await;
+        assert_eq!(s, StatusCode::GONE);
+        assert_eq!(body["error"], "event_expired");
+        assert_eq!(body["message"], "This album has closed.");
+        assert!(app.state.store.list_guests(Some(ev.id)).unwrap().is_empty());
+
+        // Extended: guests can enter again.
+        set_expiry(&app, &ev, Some(now() + 3600));
+        assert_eq!(enter(&app).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_locked_expired_event_says_locked() {
+        let app = test_app().await;
+        let ev = app.seed_event("Alpha", "alpha", &[]).await;
+        set_expiry(&app, &ev, Some(now() - 1));
+        let u = EventUpdate {
+            status: Some(EventStatus::Locked),
+            ..Default::default()
+        };
+        app.state.store.update_event(ev.id, u).unwrap();
+        let (s, body) = enter(&app).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "event_locked");
     }
 }

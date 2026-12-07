@@ -1,5 +1,6 @@
 import type { EventPublic } from '@photofinder/shared';
-import { render } from '@testing-library/preact';
+import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { ApiError } from '../api';
 import { mockGuestApi } from '../mock';
 import { Landing } from './Landing';
 
@@ -44,5 +45,29 @@ describe('Landing cover', () => {
     expect(coverSrc()).toBe('data:,full');
     vi.stubGlobal('matchMedia', undefined);
     expect(coverSrc()).toBe('data:,full');
+  });
+});
+
+describe('Landing when the link has expired', () => {
+  async function enterWith(onExpired?: () => void) {
+    const enter = vi.fn(async () => {
+      throw new ApiError(410, 'event_expired', 'This album has closed.');
+    });
+    render(<Landing api={mockGuestApi({ enter })} event={event} initialName="Mia" onEntered={vi.fn()} onExpired={onExpired} />);
+    fireEvent.input(screen.getByTestId('enter-password'), { target: { value: 'rose' } });
+    fireEvent.click(screen.getByTestId('enter-submit'));
+    await waitFor(() => expect(enter).toHaveBeenCalled());
+  }
+
+  it('hands an event_expired answer to the page', async () => {
+    const onExpired = vi.fn();
+    await enterWith(onExpired);
+    await waitFor(() => expect(onExpired).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('enter-error')).toBeNull();
+  });
+
+  it('says the album has closed when nobody takes it', async () => {
+    await enterWith();
+    expect((await screen.findByTestId('enter-error')).textContent).toBe('This album has closed.');
   });
 });

@@ -121,6 +121,9 @@ async fn send_download(
     if mode == DownloadMode::None {
         return Err(downloads_disabled());
     }
+    if crate::expiry::downloads_closed(&session.event, crate::error::now()) {
+        return Err(crate::expiry::downloads_closed_error());
+    }
     let photo = accessible_photo(state, session, parse_id(id)?).await?;
     let name = basename(&photo.rel_path);
     // The filename the guest receives, also recorded in the log.
@@ -175,4 +178,91 @@ async fn send_download(
     );
     log(state, entry).await;
     Ok(resp)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Router;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use axum::response::Response;
+
+    use crate::error::now;
+    use crate::expiry::test_times::{set_downloads_until, set_expiry};
+    use crate::testing::{SeedPhoto, body_bytes, body_json, call, test_app};
+
+    async fn send(router: &Router, method: &str, uri: &str, cookie: &str, html: bool) -> Response {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::COOKIE, cookie);
+        if html {
+            req = req.header(header::ACCEPT, "text/html");
+        }
+        let body = if method == "POST" {
+            req = req.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            Body::from("ids=1")
+        } else {
+            Body::empty()
+        };
+        call(router, req.body(body).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn downloads_close_before_the_link() {
+        let app = test_app().await;
+        let seed = SeedPhoto {
+            rel_path: "a.png",
+            left: [255, 0, 0],
+            right: [255, 0, 0],
+        };
+        let ev = app.seed_event("Alpha", "alpha", &[seed]).await;
+        let id = app.state.store.list_shared_photo_ids(ev.id).unwrap()[0];
+        assert_eq!(id, 1, "the zip form below asks for photo 1");
+        let cookie = app.guest_cookie("alpha", "Asha").await;
+        let r = &app.public;
+        let download = format!("/e/alpha/api/photos/{id}/download");
+        assert_eq!(
+            send(r, "GET", &download, &cookie, false).await.status(),
+            StatusCode::OK
+        );
+
+        set_expiry(&app, &ev, Some(now() + 3600));
+        set_downloads_until(&app, &ev, Some(now() - 1));
+        let event = body_json(send(r, "GET", "/e/alpha/api/event", &cookie, false).await).await;
+        assert_eq!(event["downloads_closed"], true);
+        assert!(event.get("expired").is_none(), "{event}");
+
+        let photos = send(r, "GET", "/e/alpha/api/photos?scope=all", &cookie, false).await;
+        assert_eq!(photos.status(), StatusCode::OK);
+        let preview = format!("/e/alpha/api/photos/{id}/preview");
+        assert_eq!(
+            send(r, "GET", &preview, &cookie, false).await.status(),
+            StatusCode::OK
+        );
+
+        let resp = send(r, "GET", &download, &cookie, false).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let body = body_json(resp).await;
+        assert_eq!(body["error"], "downloads_closed");
+        assert_eq!(body["message"], "Downloads for this album have closed.");
+
+        // The guest page posts the zip form as a navigation: a page, not JSON.
+        let resp = send(r, "POST", "/e/alpha/api/zip", &cookie, true).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let ct = resp.headers()[header::CONTENT_TYPE].to_str().unwrap();
+        assert!(ct.starts_with("text/html"), "{ct}");
+        let page = String::from_utf8(body_bytes(resp).await.to_vec()).unwrap();
+        assert!(
+            page.contains("Downloads for this album have closed."),
+            "{page}"
+        );
+
+        // Cleared: downloads follow the link again, which is still open.
+        set_downloads_until(&app, &ev, None);
+        assert_eq!(
+            send(r, "GET", &download, &cookie, false).await.status(),
+            StatusCode::OK
+        );
+    }
 }

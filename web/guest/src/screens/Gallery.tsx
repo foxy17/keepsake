@@ -6,6 +6,7 @@ import type { SessionErrorHandler } from '../app';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { SelectBar } from '../components/SelectBar';
 import { Viewer } from '../components/Viewer';
+import { DOWNLOADS_CLOSED } from '../lib/closed';
 import { Selection } from '../lib/selection';
 import type { ThumbStore } from '../lib/thumbStore';
 import './Gallery.css';
@@ -109,7 +110,9 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
   const syncedIds = useRef<number[]>([]);
   const selectEpoch = useRef(0);
 
-  const canDownload = event.download_mode !== 'none';
+  // Downloads that have closed hide the same controls as downloads turned off, with a line saying why.
+  const downloadsClosed = event.download_mode !== 'none' && event.downloads_closed === true;
+  const canDownload = event.download_mode !== 'none' && !downloadsClosed;
   const scope: Scope = allOff ? 'mine' : tab;
 
   // Read after an await, so the answer is applied to what is on screen by then.
@@ -329,6 +332,11 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
       {dock && <Icon name="select" />}{selecting ? 'Cancel' : 'Select'}
     </button>
   );
+  const closedNote = downloadsClosed && (
+    <p class="downloads-closed" data-testid="downloads-closed" style={{ margin: 0, fontSize: 'var(--text-small)' }}>
+      {DOWNLOADS_CLOSED}
+    </p>
+  );
   const tabs = !allOff && (
     <div class={phone ? 'dock-tabs' : 'tabs'} role="tablist" aria-label="Photo collections">
       {(['mine', 'all'] as const).map((id) =>
@@ -346,6 +354,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
         <div class="topbar-row">
           <span class="topbar-title">{event.name}</span>
           {(!phone || (allOff && !selecting)) && select}
+          {!phone && closedNote}
           {phone && (
             <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
               onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
@@ -369,6 +378,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
           <span class="photo-count" data-testid="photo-count">
             {countText}
           </span>
+          {phone && closedNote}
           {scope === 'mine' && (
             <div class="adjust" role="group" aria-label="How many matches to show">
               <button

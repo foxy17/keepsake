@@ -17,11 +17,13 @@ use serde::Deserialize;
 
 use super::{SlugPath, serve_file};
 use crate::auth::GuestSession;
-use crate::error::{ApiError, ApiResult, db};
+use crate::error::{ApiError, ApiResult, db, now};
+use crate::expiry;
 use crate::state::AppState;
 
 /// Public event info; `session` is set when the request carries a valid session cookie for
-/// this event (a closed event answers with `session: null`).
+/// this event (a closed or expired event answers with `session: null`). `expired` and
+/// `downloads_closed` are sent only when true.
 pub(super) async fn event_info(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
@@ -36,8 +38,12 @@ pub(super) async fn event_info(
             has_selfie: state.guest_mem.selfie(s.guest.id).is_some(),
             name: s.guest.name,
         });
+    let t = now();
+    let expired = expiry::link_expired(&ev, t);
+    let downloads_closed = expiry::downloads_closed(&ev, t);
+    let uploads_open = expiry::uploads_open(&ev, t);
     Ok(Json(EventPublic {
-        has_cover: ev.cover_photo_id.is_some() && ev.status != EventStatus::Closed,
+        has_cover: ev.cover_photo_id.is_some() && ev.status != EventStatus::Closed && !expired,
         slug: ev.slug,
         name: ev.name,
         status: ev.status,
@@ -47,10 +53,10 @@ pub(super) async fn event_info(
         download_mode: ev.download_mode,
         session,
         derivative_rev: Some(ev.derivative_rev),
-        expires_at: None,
-        expired: None,
-        downloads_closed: None,
-        uploads_open: None,
+        expires_at: ev.features.expires_at,
+        expired: expired.then_some(true),
+        downloads_closed: downloads_closed.then_some(true),
+        uploads_open: Some(uploads_open),
     }))
 }
 
@@ -106,9 +112,10 @@ async fn serve_stored(path: &FsPath) -> Option<Response> {
     serve_file(path, "image/jpeg", COVER_CACHE, None).await.ok()
 }
 
-/// The preview of the owner-picked cover photo; 404 when none is set, the event is closed, or
-/// the id is not a shared photo of this event. With `?size=phone`, a copy [`COVER_PHONE_WIDTH`]
-/// px wide (made on first request), or the preview itself when it is no wider.
+/// The preview of the owner-picked cover photo; 404 when none is set, the event is closed or its
+/// link has expired, or the id is not a shared photo of this event. With `?size=phone`, a copy
+/// [`COVER_PHONE_WIDTH`] px wide (made on first request), or the preview itself when it is no
+/// wider.
 pub(super) async fn cover(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
@@ -119,7 +126,7 @@ pub(super) async fn cover(
         .await?
         .ok_or_else(ApiError::not_found)?;
     let photo_id = match ev.cover_photo_id {
-        Some(id) if ev.status != EventStatus::Closed => id,
+        Some(id) if ev.status != EventStatus::Closed && !expiry::link_expired(&ev, now()) => id,
         _ => return Err(ApiError::not_found()),
     };
     let event_id = ev.id;
@@ -352,6 +359,64 @@ mod tests {
         assert_eq!(plain.status(), StatusCode::NOT_FOUND);
         assert_eq!(phone.status(), StatusCode::NOT_FOUND);
         assert_eq!(body_bytes(phone).await, body_bytes(plain).await);
+    }
+
+    async fn info(app: &TestApp) -> serde_json::Value {
+        let resp = get(app, "/e/alpha/api/event").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        crate::testing::body_json(resp).await
+    }
+
+    const EXPIRY_KEYS: [&str; 4] = ["expires_at", "expired", "downloads_closed", "uploads_open"];
+
+    #[tokio::test]
+    async fn event_info_reports_expiry() {
+        use crate::error::now;
+        use crate::expiry::test_times::set_expiry;
+
+        let (app, ev, a, _) = setup().await;
+        set_cover(&app, &ev, a);
+
+        // No expiry: only `uploads_open`, which is false while uploads are off.
+        let body = info(&app).await;
+        for key in EXPIRY_KEYS {
+            let want = (key == "uploads_open").then_some(&serde_json::Value::Bool(false));
+            assert_eq!(body.get(key), want, "{key}: {body}");
+        }
+        assert_eq!(body["has_cover"], true);
+        let uploads_on = pf_core::api::EventFeaturesPatch {
+            uploads_enabled: Some(true),
+            ..Default::default()
+        };
+        update(
+            &app,
+            &ev,
+            EventUpdate {
+                features: Some(uploads_on),
+                ..Default::default()
+            },
+        );
+        assert_eq!(info(&app).await["uploads_open"], true);
+
+        let later = now() + 3600;
+        set_expiry(&app, &ev, Some(later));
+        let body = info(&app).await;
+        assert_eq!(body["expires_at"], later);
+        assert!(body.get("expired").is_none(), "{body}");
+        assert!(body.get("downloads_closed").is_none(), "{body}");
+        assert_eq!(body["has_cover"], true);
+        assert_eq!(get(&app, COVER).await.status(), StatusCode::OK);
+
+        let earlier = now() - 1;
+        set_expiry(&app, &ev, Some(earlier));
+        let body = info(&app).await;
+        assert_eq!(body["expires_at"], earlier);
+        assert_eq!(body["expired"], true);
+        assert_eq!(body["downloads_closed"], true);
+        assert_eq!(body["uploads_open"], false);
+        assert_eq!(body["has_cover"], false);
+        assert_eq!(body["status"], "open", "expiry never changes the status");
+        both_404(&app).await;
     }
 
     #[tokio::test]
