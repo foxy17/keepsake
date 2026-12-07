@@ -141,6 +141,37 @@ describe('the mock guest API', () => {
     expect(await api.clearFamily()).toEqual({ count: 0, max: 6 });
   });
 
+  it('puts a collapsed burst where its shown frame sorts', async () => {
+    const api = await signedIn();
+    // At adjust +2 the guest's list holds frame 43 (rank 12) well above its burst's best frame 41 (rank 29).
+    const ids = (await api.photoIds('mine', 2)).ids;
+    expect(ids.indexOf(43)).toBeLessThan(ids.indexOf(41));
+    const page = await api.photos({ scope: 'mine', offset: 0, limit: 200, adjust: 2 });
+    const tile = page.items.find((i) => i.id === 41);
+    expect(tile?.similar?.map((x) => x.id)).toContain(43);
+    const positions = page.items.map((i) => ids.indexOf(i.id));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+
+  it('refuses the family views in the contract order', async () => {
+    const off = mockGuestApi({}, { guest_family: false });
+    await off.enter({ name: 'Mia', contact: null, password: 'demo' });
+    for (const scope of ['family', 'together'] as const) {
+      await expect(off.photos({ scope, offset: 0, limit: 10, adjust: 0 })).rejects.toMatchObject({ status: 403, code: 'family_off' });
+      await expect(off.photoIds(scope, 0)).rejects.toMatchObject({ status: 403, code: 'family_off' });
+    }
+    const api = await signedIn();
+    for (const scope of ['family', 'together'] as const) {
+      await expect(api.photos({ scope, offset: 0, limit: 10, adjust: 0 })).rejects.toMatchObject({ status: 409, code: 'no_selfie' });
+      await expect(api.photoIds(scope, 0)).rejects.toMatchObject({ status: 409, code: 'no_selfie' });
+    }
+    await api.uploadSelfie(new Blob(['x']));
+    for (let i = 0; i < 5; i++) await api.selfieStatus('t');
+    for (const scope of ['family', 'together'] as const) {
+      await expect(api.photos({ scope, offset: 0, limit: 10, adjust: 0 })).rejects.toMatchObject({ status: 409, code: 'no_family' });
+    }
+  });
+
   it('Not me takes a photo out of the guest own lists only', async () => {
     const api = await signedIn();
     const [first] = (await api.photoIds('mine', 0)).ids;

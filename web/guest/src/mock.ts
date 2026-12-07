@@ -121,8 +121,9 @@ function linkIds(): number[] {
 /**
  * The guest lists' cleanup, as the server does it. Hidden shots leave lists that are not the
  * guest's own (with `showHidden` they stay, marked), but a burst never disappears whole. The
- * remaining frames of a burst become one tile at the place of the first, led by its best frame
- * (here the burst's first photo) or else the first listed; `similar` holds the rest in list order.
+ * remaining frames of a burst become one tile led by its best frame (here the burst's first
+ * photo) or else the first listed; `similar` holds the rest in list order. A tile sits where its
+ * lead sorts in the list.
  */
 function collapse(ids: number[], score: (id: number) => number | null, mode: EventPublic['cleanup'], own: boolean, showHidden: boolean) {
   const hiding = mode === 'collapse_hide' && !own;
@@ -151,13 +152,16 @@ function collapse(ids: number[], score: (id: number) => number | null, mode: Eve
     if (hidden.has(id)) it.hidden = true;
     return it;
   };
-  const tiles = groups.map((group) => {
-    const lead = group.find((id) => id === burstOf(id)) ?? group[0];
-    const tile = toItem(lead);
-    const rest = group.filter((id) => id !== lead);
-    if (rest.length > 0) tile.similar = rest.map(toItem);
-    return tile;
-  });
+  const position = new Map(ids.map((id, i) => [id, i]));
+  const tiles = groups
+    .map((group) => {
+      const lead = group.find((id) => id === burstOf(id)) ?? group[0];
+      const tile = toItem(lead);
+      const rest = group.filter((id) => id !== lead);
+      if (rest.length > 0) tile.similar = rest.map(toItem);
+      return tile;
+    })
+    .sort((a, b) => position.get(a.id)! - position.get(b.id)!);
   return { tiles, hiddenCount: hidden.size, allCount: ids.length };
 }
 
@@ -211,6 +215,8 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}, settings: Partia
         return mineIds(adjust).filter((id) => !notMe.has(id));
       case 'family':
       case 'together': {
+        if (!event.guest_family) throw new ApiError(403, 'family_off', 'Adding family members is turned off for this album.');
+        if (!session?.has_selfie) throw new ApiError(409, 'no_selfie', 'Take a selfie to find your photos.');
         if (familyCount === 0) throw new ApiError(409, 'no_family', 'Add a family member first.');
         const mine = mineIds(adjust);
         const family = familyIds(adjust);

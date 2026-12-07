@@ -896,9 +896,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       return peopleList(id);
     },
     async regroupPeople(id) {
-      if (!eventById(id).features.people_enabled) {
-        throw new ApiError(409, 'people_off', 'People are turned off for this event.');
-      }
+      eventById(id);
       regroupTicks.set(id, 3);
       return peopleList(id);
     },
