@@ -3,6 +3,7 @@ import { Fragment } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 import { formatEta, formatTime, plural } from '../lib/format';
+import { RebuildThumbs } from './RebuildThumbs';
 import './IndexPanel.css';
 
 const busyState = (s: IndexStatus | undefined) => s?.state === 'scanning' || s?.state === 'running';
@@ -104,7 +105,7 @@ function Breakable({ text }: { text: string }) {
   );
 }
 
-/** Indexing tab: start / pause / resume / rescan, live progress and the skipped-files list. */
+/** Indexing tab: start / pause / resume / rescan, live progress, the skipped-files list and the thumbnail rebuild. */
 export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinished: () => void }) {
   const api = useApi();
   const models = useContext(ModelsContext);
@@ -117,6 +118,7 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
   // one shown, the final count is on its way and the status reads "Scan complete".
   const [countFrom, setCountFrom] = useState<EventAdmin | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [rebuilding, setRebuilding] = useState(false);
 
   const prev = useRef<IndexStatus['state'] | undefined>(undefined);
   // Counts need refreshing on entry and after any start, so a fast rescan that finishes
@@ -187,96 +189,100 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
   const scanning = s.state === 'scanning';
   const showBar = s.state === 'running' || s.state === 'paused' || scanning;
   const detail = statusDetail(s);
-  const blocked = Boolean(label) && !ready;
+  const startReason = !ready ? notReadyReason(models) : rebuilding ? 'Thumbnails are being rebuilt.' : null;
+  const blocked = Boolean(label) && startReason !== null;
   const firstRun = label === 'Start indexing';
 
   return (
-    <div class="card">
-      <div class="row space">
-        <div>
-          <h2>Get the photos ready for guests</h2>
-          <p class="muted">
-            {APP_NAME} reads every photo in <span class="mono">{event.photo_dir}</span> once, so it can show each guest the photos
-            they're in. Photos reach guests as soon as they're done.
-          </p>
-          {firstRun && (
-            <p class="muted small" data-testid="index-heic-note">
-              iPhone HEIC photos work too. {APP_NAME} makes JPEG copies for guests. Your original files stay in the photo folder.
+    <>
+      <div class="card">
+        <div class="row space">
+          <div>
+            <h2>Get the photos ready for guests</h2>
+            <p class="muted">
+              {APP_NAME} reads every photo in <span class="mono">{event.photo_dir}</span> once, so it can show each guest the photos
+              they're in. Photos reach guests as soon as they're done.
             </p>
-          )}
+            {firstRun && (
+              <p class="muted small" data-testid="index-heic-note">
+                iPhone HEIC photos work too. {APP_NAME} makes JPEG copies for guests. Your original files stay in the photo folder.
+              </p>
+            )}
+          </div>
+          <div class="actions">
+            {label && (
+              <button
+                class="btn primary"
+                data-testid="index-start"
+                disabled={blocked || busy}
+                aria-describedby={blocked ? 'index-start-reason' : undefined}
+                onClick={() => !blocked && run('start')}
+              >
+                {label}
+              </button>
+            )}
+            {busyState(s) && (
+              <button class="btn" data-testid="index-pause" disabled={busy} onClick={() => run('pause')}>
+                Pause
+              </button>
+            )}
+          </div>
         </div>
-        <div class="actions">
-          {label && (
-            <button
-              class="btn primary"
-              data-testid="index-start"
-              disabled={!ready || busy}
-              aria-describedby={blocked ? 'index-start-reason' : undefined}
-              onClick={() => ready && run('start')}
-            >
-              {label}
-            </button>
-          )}
-          {busyState(s) && (
-            <button class="btn" data-testid="index-pause" disabled={busy} onClick={() => run('pause')}>
-              Pause
-            </button>
-          )}
-        </div>
-      </div>
-      {blocked && (
-        <p class="note index-start-reason" id="index-start-reason" data-testid="index-start-reason">
-          {notReadyReason(models)}
-        </p>
-      )}
+        {blocked && (
+          <p class="note index-start-reason" id="index-start-reason" data-testid="index-start-reason">
+            {startReason}
+          </p>
+        )}
 
-      <p class={s.state === 'error' ? 'status-line error' : 'status-line'} data-testid="index-status">
-        {statusLine(s, event, awaitingCount)}
-      </p>
-      {detail && (
-        <p class="muted small index-detail" data-testid="index-detail">
-          {detail}
+        <p class={s.state === 'error' ? 'status-line error' : 'status-line'} data-testid="index-status">
+          {statusLine(s, event, awaitingCount)}
         </p>
-      )}
-      {showBar && (
-        <div
-          class={scanning ? 'progress indeterminate' : 'progress'}
-          role="progressbar"
-          aria-label="Indexing photos"
-          aria-valuemin={scanning ? undefined : 0}
-          aria-valuemax={scanning ? undefined : 100}
-          aria-valuenow={scanning ? undefined : pct}
-          aria-valuetext={scanning ? undefined : `${s.done} of ${s.total} files checked`}
-        >
-          <div style={{ width: scanning ? undefined : `${pct}%` }} />
-        </div>
-      )}
-      <p class="index-sr" role="status" data-testid="index-announce">
-        {announcement}
-      </p>
-      {s.state === 'done' && <p class="muted small">Added more photos to the folder? Click Rescan folder to pick them up.</p>}
-      {error && (
-        <p class="error" role="alert">
-          {error}
-        </p>
-      )}
-
-      {s.errors > 0 && (
-        <div class="index-errors-wrap">
-          <button
-            type="button"
-            class="link warn index-errors-toggle"
-            data-testid="index-errors-toggle"
-            aria-expanded={showErrors}
-            aria-controls="index-errors-panel"
-            onClick={() => setShowErrors(!showErrors)}
+        {detail && (
+          <p class="muted small index-detail" data-testid="index-detail">
+            {detail}
+          </p>
+        )}
+        {showBar && (
+          <div
+            class={scanning ? 'progress indeterminate' : 'progress'}
+            role="progressbar"
+            aria-label="Indexing photos"
+            aria-valuemin={scanning ? undefined : 0}
+            aria-valuemax={scanning ? undefined : 100}
+            aria-valuenow={scanning ? undefined : pct}
+            aria-valuetext={scanning ? undefined : `${s.done} of ${s.total} files checked`}
           >
-            {plural(s.errors, 'file')} skipped
-          </button>
-          <div id="index-errors-panel">{showErrors && <ErrorList eventId={event.id} count={s.errors} />}</div>
-        </div>
-      )}
-    </div>
+            <div style={{ width: scanning ? undefined : `${pct}%` }} />
+          </div>
+        )}
+        <p class="index-sr" role="status" data-testid="index-announce">
+          {announcement}
+        </p>
+        {s.state === 'done' && <p class="muted small">Added more photos to the folder? Click Rescan folder to pick them up.</p>}
+        {error && (
+          <p class="error" role="alert">
+            {error}
+          </p>
+        )}
+
+        {s.errors > 0 && (
+          <div class="index-errors-wrap">
+            <button
+              type="button"
+              class="link warn index-errors-toggle"
+              data-testid="index-errors-toggle"
+              aria-expanded={showErrors}
+              aria-controls="index-errors-panel"
+              onClick={() => setShowErrors(!showErrors)}
+            >
+              {plural(s.errors, 'file')} skipped
+            </button>
+            <div id="index-errors-panel">{showErrors && <ErrorList eventId={event.id} count={s.errors} />}</div>
+          </div>
+        )}
+      </div>
+      {event.photo_count > 0 && <RebuildThumbs event={event} indexBusy={busyState(s)} onRunning={setRebuilding} />}
+    </>
   );
 }
 

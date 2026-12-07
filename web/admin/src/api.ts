@@ -19,6 +19,8 @@ import type {
   ModelsStatus,
   PhotoFilter,
   PhotoFolder,
+  RebuildAction,
+  RebuildStatus,
   TunnelAction,
   TunnelStatus,
 } from '@photofinder/shared';
@@ -59,6 +61,8 @@ export interface AdminApi {
   indexStatus(id: number): Promise<IndexStatus>;
   indexCommand(id: number, action: IndexAction): Promise<IndexStatus>;
   indexErrors(id: number): Promise<IndexErrorItem[]>;
+  rebuildStatus(id: number): Promise<RebuildStatus>;
+  rebuildCommand(id: number, action: RebuildAction): Promise<RebuildStatus>;
   eventPhotos(id: number, q?: PhotoQuery): Promise<AdminPhotoPage>;
   eventPhotoThumbUrl(id: number, photoId: number): string;
   photoFolders(id: number): Promise<PhotoFolder[]>;
@@ -147,6 +151,8 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     indexStatus: (id) => get(`/events/${id}/index`),
     indexCommand: (id, action) => post(`/events/${id}/index`, { action }),
     indexErrors: (id) => get(`/events/${id}/index/errors`),
+    rebuildStatus: (id) => get(`/events/${id}/rebuild`),
+    rebuildCommand: (id, action) => post(`/events/${id}/rebuild`, { action }),
     eventPhotos: (id, q = {}) =>
       get(`/events/${id}/photos${query({ offset: q.offset, limit: q.limit, filter: q.filter, folder: q.folder })}`),
     eventPhotoThumbUrl: (id, photoId) => `${base}/events/${id}/photos/${photoId}/thumb`,

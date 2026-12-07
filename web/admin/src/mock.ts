@@ -11,6 +11,7 @@ import type {
   LogKind,
   ModelsStatus,
   PhotoFolder,
+  RebuildStatus,
   TunnelStatus,
 } from '@photofinder/shared';
 import { APP_NAME } from '@photofinder/shared';
@@ -18,7 +19,7 @@ import { type AdminApi, ApiError, type LogFilter, query } from './api';
 
 /**
  * An in-memory AdminApi for tests and `npm run dev:mock`. Deterministic: models are ready, the
- * tunnel is stopped, and indexing advances one step per `indexStatus` call while running.
+ * tunnel is stopped, and indexing (or a thumbnail rebuild) advances one step per status call while running.
  * Any method can be replaced through `overrides` (and spied on with `vi.spyOn`).
  */
 export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
@@ -97,6 +98,24 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       ],
     ],
   ]);
+
+  const blankRebuild = (): RebuildStatus => ({ state: 'idle', total: 0, done: 0, skipped: 0, message: null });
+  const rebuilds = new Map<number, RebuildStatus>();
+  const indexBusy = (id: number) => {
+    const st = index.get(id)?.state;
+    return st === 'scanning' || st === 'running';
+  };
+
+  /** Advance a running rebuild by one step; it counts `done` up to `total`, then ends `done`. */
+  function stepRebuild(id: number) {
+    const st = rebuilds.get(id) ?? blankRebuild();
+    if (st.state === 'running') {
+      st.done = Math.min(st.total, st.done + 30);
+      if (st.done >= st.total) st.state = 'done';
+    }
+    rebuilds.set(id, st);
+    return st;
+  }
 
   let tunnel: TunnelStatus = { state: 'stopped', url: null, url_changed: false, error: null };
   let tunnelTicks = 0;
@@ -341,6 +360,8 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
           st.eta_secs = null;
           st.photos_per_sec = 0;
         }
+      } else if (st.state !== 'running' && st.state !== 'scanning' && rebuilds.get(id)?.state === 'running') {
+        throw new ApiError(409, 'rebuild_running', 'Thumbnails are being rebuilt. Wait for that to finish, or cancel it.');
       } else if (st.state === 'paused') {
         st.state = 'running';
       } else if (st.state !== 'running' && st.state !== 'scanning') {
@@ -351,6 +372,24 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     },
     async indexErrors(id) {
       return clone(indexErrors.get(id) ?? []);
+    },
+    async rebuildStatus(id) {
+      eventById(id);
+      return clone(stepRebuild(id));
+    },
+    async rebuildCommand(id, action) {
+      const e = eventById(id);
+      const st = rebuilds.get(id) ?? blankRebuild();
+      if (action === 'cancel') {
+        if (st.state === 'running') st.state = st.done >= st.total ? 'done' : 'cancelled';
+      } else if (st.state !== 'running') {
+        if (indexBusy(id)) {
+          throw new ApiError(409, 'indexing_running', 'Wait for indexing to finish, or pause it, before rebuilding thumbnails.');
+        }
+        Object.assign(st, blankRebuild(), { state: 'running', total: e.photo_count });
+      }
+      rebuilds.set(id, st);
+      return clone(st);
     },
     async eventPhotos(id, { offset = 0, limit = 60, filter = 'all', folder } = {}) {
       const all = allPhotos(id).filter(
