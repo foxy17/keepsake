@@ -1,9 +1,19 @@
 //! `GET /event` (landing page data) and `GET /cover` (the one image served without a session).
 
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
+
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use pf_core::api::{EventPublic, EventStatus, GuestSessionInfo};
+use pf_core::config::{COVER_PHONE_WIDTH, MAX_DECODE_PIXELS, PREVIEW_QUALITY};
+use pf_core::types::{EventId, PhotoId};
+use serde::Deserialize;
 
 use super::{SlugPath, serve_file};
 use crate::auth::GuestSession;
@@ -40,12 +50,67 @@ pub(super) async fn event_info(
     }))
 }
 
+/// `GET /cover` query: `size=phone` asks for the phone-sized copy; any other value is ignored.
+#[derive(Deserialize)]
+pub(super) struct CoverQuery {
+    size: Option<String>,
+}
+
+const COVER_CACHE: &str = "public, max-age=300";
+
+/// Makes phone covers one at a time, so a burst of first visits decodes the preview once.
+static PHONE_COVER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The preview file a "serve the preview to phones" outcome was decided for. A rebuilt preview
+/// has a new length or modification time, so it is looked at again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreviewStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Cover previews that phones get as they are (no wider than [`COVER_PHONE_WIDTH`], or not
+/// decodable), so later requests skip the lock and the decode. At most one per event.
+static PREVIEW_ONLY: Mutex<BTreeMap<PathBuf, PreviewStamp>> = Mutex::new(BTreeMap::new());
+
+fn is_preview_only(preview: &FsPath, stamp: PreviewStamp) -> bool {
+    let map = PREVIEW_ONLY.lock().unwrap_or_else(PoisonError::into_inner);
+    map.get(preview) == Some(&stamp)
+}
+
+fn remember_preview_only(preview: &FsPath, stamp: PreviewStamp) {
+    let mut map = PREVIEW_ONLY.lock().unwrap_or_else(PoisonError::into_inner);
+    // Previews of one event share a folder: forget the event's earlier cover.
+    map.retain(|p, _| p.parent() != preview.parent());
+    map.insert(preview.to_path_buf(), stamp);
+}
+
+async fn preview_stamp(preview: &FsPath) -> Option<PreviewStamp> {
+    let meta = tokio::fs::metadata(preview).await.ok()?;
+    Some(PreviewStamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+/// Serves the stored phone cover at `path`; `None` when it is missing or empty.
+async fn serve_stored(path: &FsPath) -> Option<Response> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if meta.len() == 0 {
+        return None;
+    }
+    serve_file(path, "image/jpeg", COVER_CACHE, None).await.ok()
+}
+
 /// The preview of the owner-picked cover photo; 404 when none is set, the event is closed, or
-/// the id is not a shared photo of this event.
+/// the id is not a shared photo of this event. With `?size=phone`, a copy [`COVER_PHONE_WIDTH`]
+/// px wide (made on first request), or the preview itself when it is no wider.
 pub(super) async fn cover(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
+    query: Result<Query<CoverQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
+    let phone = matches!(query, Ok(Query(CoverQuery { size: Some(ref s) })) if s == "phone");
     let ev = db(&state, move |s| s.get_event_by_slug(&slug))
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -57,8 +122,418 @@ pub(super) async fn cover(
     db(&state, move |s| s.get_shared_photo(event_id, photo_id))
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let (_, preview) = pf_indexer::cache_paths(&state.cache_dir(), event_id, photo_id);
-    serve_file(&preview, "image/jpeg", "public, max-age=300", None)
+    let cache = state.cache_dir();
+    let (_, preview) = pf_indexer::cache_paths(&cache, event_id, photo_id);
+    if phone && let Some(resp) = phone_cover(&cache, event_id, photo_id, &preview).await {
+        return Ok(resp);
+    }
+    serve_file(&preview, "image/jpeg", COVER_CACHE, None)
         .await
         .map_err(|_| ApiError::not_found())
+}
+
+/// The stored phone cover, made first when needed; `None` when phones get the preview.
+async fn phone_cover(
+    cache: &FsPath,
+    event: EventId,
+    photo: PhotoId,
+    preview: &FsPath,
+) -> Option<Response> {
+    let small = pf_indexer::cover_path(cache, event, photo);
+    if let Some(resp) = serve_stored(&small).await {
+        return Some(resp);
+    }
+    // A missing preview is a 404 either way; nothing to make or remember.
+    let stamp = preview_stamp(preview).await?;
+    if is_preview_only(preview, stamp) {
+        return None;
+    }
+    let _guard = PHONE_COVER_LOCK.lock().await;
+    if let Some(resp) = serve_stored(&small).await {
+        return Some(resp);
+    }
+    if is_preview_only(preview, stamp) {
+        return None;
+    }
+    let dir = pf_indexer::cover_dir(cache, event);
+    let src = preview.to_path_buf();
+    let dest = small.clone();
+    let made = tokio::task::spawn_blocking(move || make_phone_cover(&src, &dir, &dest))
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    match made {
+        Ok(Made::Cover) => serve_stored(&small).await,
+        Ok(Made::Nothing) => {
+            remember_preview_only(preview, stamp);
+            None
+        }
+        Ok(Made::Undecodable(e)) => {
+            tracing::warn!("phone cover for event {event} not made, preview not decodable: {e}");
+            remember_preview_only(preview, stamp);
+            None
+        }
+        Err(e) => {
+            tracing::warn!("phone cover for event {event} not made: {e}");
+            None
+        }
+    }
+}
+
+/// What [`make_phone_cover`] did.
+enum Made {
+    /// The phone cover is stored.
+    Cover,
+    /// The preview is no wider than [`COVER_PHONE_WIDTH`]; phones get it as it is.
+    Nothing,
+    /// The preview cannot be decoded; phones get it as it is.
+    Undecodable(pf_core::Error),
+}
+
+/// Blocking: writes the phone-sized copy of `preview` to `dest`, then removes every other file
+/// in `dir` (best effort). Errors are I/O failures worth trying again on a later request.
+fn make_phone_cover(preview: &FsPath, dir: &FsPath, dest: &FsPath) -> std::io::Result<Made> {
+    let bytes = std::fs::read(preview)?;
+    let img = match pf_imaging::decode_oriented(&bytes, MAX_DECODE_PIXELS) {
+        Ok(img) => img,
+        Err(e) => return Ok(Made::Undecodable(e)),
+    };
+    let (w, h) = img.dimensions();
+    if w <= COVER_PHONE_WIDTH {
+        return Ok(Made::Nothing);
+    }
+    // The long edge that makes the width COVER_PHONE_WIDTH, rounded.
+    let long_edge = if w >= h {
+        COVER_PHONE_WIDTH
+    } else {
+        let scaled =
+            (u64::from(COVER_PHONE_WIDTH) * u64::from(h) + u64::from(w) / 2) / u64::from(w);
+        u32::try_from(scaled).map_err(other)?
+    };
+    let small = pf_imaging::resize_long_edge(&img, long_edge);
+    let jpeg = pf_imaging::encode_derivative(&small, PREVIEW_QUALITY).map_err(other)?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dest.with_extension("jpg.tmp");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&jpeg)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, dest)?;
+    // Covers of earlier cover photos; one that cannot be removed now goes with the next change.
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path != dest
+            && path.is_file()
+            && let Err(e) = std::fs::remove_file(&path)
+        {
+            tracing::debug!("old phone cover {} not removed: {e}", path.display());
+        }
+    }
+    Ok(Made::Cover)
+}
+
+fn other(e: impl std::fmt::Display) -> std::io::Error {
+    std::io::Error::other(e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use axum::response::Response;
+    use pf_core::api::EventStatus;
+    use pf_core::types::PhotoId;
+    use pf_store::{EventRow, EventUpdate};
+
+    use crate::testing::{SeedPhoto, TestApp, body_bytes, call, test_app};
+
+    const COVER: &str = "/e/alpha/api/cover";
+    const PHONE: &str = "/e/alpha/api/cover?size=phone";
+
+    /// Event "alpha" with two shared 300 × 200 photos.
+    async fn setup() -> (TestApp, EventRow, PhotoId, PhotoId) {
+        let app = test_app().await;
+        let ev = app.seed_event("Alpha", "alpha", &[]).await;
+        let seed = |rel_path, c| SeedPhoto {
+            rel_path,
+            left: c,
+            right: c,
+        };
+        let a = app.seed_photo(&ev, seed("a.png", [255, 0, 0]), false);
+        let b = app.seed_photo(&ev, seed("b.png", [0, 255, 0]), false);
+        (app, ev, a, b)
+    }
+
+    async fn get(app: &TestApp, uri: &str) -> Response {
+        let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        call(&app.public, req).await
+    }
+
+    fn update(app: &TestApp, ev: &EventRow, u: EventUpdate) {
+        app.state.store.update_event(ev.id, u).unwrap();
+    }
+
+    fn set_cover(app: &TestApp, ev: &EventRow, photo: PhotoId) {
+        let u = EventUpdate {
+            cover_photo_id: Some(Some(photo)),
+            ..Default::default()
+        };
+        update(app, ev, u);
+    }
+
+    fn preview_path(app: &TestApp, ev: &EventRow, photo: PhotoId) -> std::path::PathBuf {
+        pf_indexer::cache_paths(&app.state.cache_dir(), ev.id, photo).1
+    }
+
+    fn cover_file(app: &TestApp, ev: &EventRow, photo: PhotoId) -> std::path::PathBuf {
+        pf_indexer::cover_path(&app.state.cache_dir(), ev.id, photo)
+    }
+
+    fn cover_folder(app: &TestApp, ev: &EventRow) -> std::path::PathBuf {
+        pf_indexer::cover_dir(&app.state.cache_dir(), ev.id)
+    }
+
+    /// Replaces the cached preview of `photo` with a `w` × `h` JPEG.
+    fn big_preview(app: &TestApp, ev: &EventRow, photo: PhotoId, w: u32, h: u32) {
+        let pixels = (0..h)
+            .flat_map(|y| (0..w).flat_map(move |x| [(x % 256) as u8, (y % 256) as u8, 128]))
+            .collect();
+        let img = pf_imaging::RgbImage::from_raw(w, h, pixels).unwrap();
+        let jpeg = pf_imaging::encode_jpeg(&img, 85).unwrap();
+        std::fs::write(preview_path(app, ev, photo), jpeg).unwrap();
+    }
+
+    fn dimensions(jpeg: &[u8]) -> (u32, u32) {
+        pf_imaging::decode_oriented(jpeg, u64::MAX)
+            .unwrap()
+            .dimensions()
+    }
+
+    fn files_in(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    async fn phone_ok(app: &TestApp) -> Vec<u8> {
+        let resp = get(app, PHONE).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "public, max-age=300");
+        body_bytes(resp).await.to_vec()
+    }
+
+    /// `/cover?size=phone` and `/cover` are both 404 with the same body.
+    async fn both_404(app: &TestApp) {
+        let plain = get(app, COVER).await;
+        let phone = get(app, PHONE).await;
+        assert_eq!(plain.status(), StatusCode::NOT_FOUND);
+        assert_eq!(phone.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_bytes(phone).await, body_bytes(plain).await);
+    }
+
+    #[tokio::test]
+    async fn phone_cover_is_720_wide() {
+        let (app, ev, a, b) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        let first = phone_ok(&app).await;
+        assert_eq!(dimensions(&first), (720, 480));
+        assert_eq!(std::fs::read(cover_file(&app, &ev, a)).unwrap(), first);
+        assert_eq!(phone_ok(&app).await, first);
+
+        // Portrait: 720 wide, so the long edge is 1080.
+        big_preview(&app, &ev, b, 1000, 1500);
+        set_cover(&app, &ev, b);
+        let portrait = phone_ok(&app).await;
+        assert_eq!(dimensions(&portrait), (720, 1080));
+        assert!(cover_file(&app, &ev, b).is_file());
+    }
+
+    #[tokio::test]
+    async fn small_preview_is_served_as_is() {
+        let (app, ev, a, _) = setup().await;
+        set_cover(&app, &ev, a);
+        let body = phone_ok(&app).await;
+        assert_eq!(body, std::fs::read(preview_path(&app, &ev, a)).unwrap());
+        assert!(!cover_folder(&app, &ev).exists());
+    }
+
+    #[tokio::test]
+    async fn phone_cover_follows_the_cover_rules() {
+        let (app, ev, a, _) = setup().await;
+        both_404(&app).await;
+
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        phone_ok(&app).await;
+        assert!(cover_file(&app, &ev, a).is_file());
+
+        let status = |s| EventUpdate {
+            status: Some(s),
+            ..Default::default()
+        };
+        update(&app, &ev, status(EventStatus::Closed));
+        both_404(&app).await;
+        update(&app, &ev, status(EventStatus::Open));
+        phone_ok(&app).await;
+
+        // Excluded after the file was made: the stored file stays on disk but is not served.
+        app.state
+            .store
+            .set_photos_excluded(ev.id, &[a], true, 0)
+            .unwrap();
+        both_404(&app).await;
+        assert!(cover_file(&app, &ev, a).is_file());
+    }
+
+    #[tokio::test]
+    async fn a_cover_from_another_event_is_refused_for_phones() {
+        let (app, ev, _, _) = setup().await;
+        let beta = app.seed_event("Beta", "beta", &[]).await;
+        let seed = SeedPhoto {
+            rel_path: "x.png",
+            left: [0, 0, 255],
+            right: [0, 0, 255],
+        };
+        let x = app.seed_photo(&beta, seed, false);
+        big_preview(&app, &beta, x, 1500, 1000);
+        // Even a stored phone cover under alpha's folder is not served: the checks come first.
+        let stored = cover_file(&app, &ev, x);
+        std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
+        std::fs::write(
+            &stored,
+            std::fs::read(preview_path(&app, &beta, x)).unwrap(),
+        )
+        .unwrap();
+        set_cover(&app, &ev, x);
+        both_404(&app).await;
+    }
+
+    /// A phone request answered while `PHONE_COVER_LOCK` is held, so without making anything.
+    async fn phone_ok_without_the_lock(app: &TestApp) -> Vec<u8> {
+        let _held = super::PHONE_COVER_LOCK.lock().await;
+        tokio::time::timeout(std::time::Duration::from_secs(10), phone_ok(app))
+            .await
+            .expect("answered without taking the lock")
+    }
+
+    #[tokio::test]
+    async fn serving_the_preview_is_remembered_until_it_changes() {
+        let (app, ev, a, _) = setup().await;
+        set_cover(&app, &ev, a);
+        let preview = preview_path(&app, &ev, a);
+        let small = std::fs::read(&preview).unwrap();
+        assert_eq!(phone_ok(&app).await, small);
+        assert_eq!(phone_ok_without_the_lock(&app).await, small);
+
+        // Not decodable: served as it is, and remembered too.
+        std::fs::write(&preview, b"not a jpeg").unwrap();
+        assert_eq!(phone_ok(&app).await, b"not a jpeg");
+        assert_eq!(phone_ok_without_the_lock(&app).await, b"not a jpeg");
+        assert!(!cover_folder(&app, &ev).exists());
+
+        // A rebuilt preview is looked at again.
+        big_preview(&app, &ev, a, 1500, 1000);
+        assert_eq!(dimensions(&phone_ok(&app).await), (720, 480));
+        assert!(cover_file(&app, &ev, a).is_file());
+    }
+
+    #[tokio::test]
+    async fn an_empty_stored_cover_is_made_again() {
+        let (app, ev, a, _) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        std::fs::create_dir_all(cover_folder(&app, &ev)).unwrap();
+        std::fs::write(cover_file(&app, &ev, a), b"").unwrap();
+        let body = phone_ok(&app).await;
+        assert_eq!(dimensions(&body), (720, 480));
+        assert_eq!(std::fs::read(cover_file(&app, &ev, a)).unwrap(), body);
+    }
+
+    #[tokio::test]
+    async fn a_stale_file_that_cannot_be_removed_does_not_stop_the_cover() {
+        let (app, ev, a, b) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        // Read-only: on Windows it cannot be removed.
+        let stale = cover_file(&app, &ev, b);
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, b"old").unwrap();
+        let mut perms = std::fs::metadata(&stale).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&stale, perms.clone()).unwrap();
+
+        let body = phone_ok(&app).await;
+        assert_eq!(dimensions(&body), (720, 480));
+        assert_eq!(std::fs::read(cover_file(&app, &ev, a)).unwrap(), body);
+
+        if stale.exists() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            std::fs::set_permissions(&stale, perms).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn changing_the_cover_replaces_the_stored_file() {
+        let (app, ev, a, b) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        big_preview(&app, &ev, b, 1500, 1000);
+        set_cover(&app, &ev, a);
+        phone_ok(&app).await;
+        set_cover(&app, &ev, b);
+        phone_ok(&app).await;
+        assert_eq!(files_in(&cover_folder(&app, &ev)), vec![format!("{b}.jpg")]);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_cover_folder_is_made_again() {
+        let (app, ev, a, _) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        let first = phone_ok(&app).await;
+        std::fs::remove_dir_all(cover_folder(&app, &ev)).unwrap();
+        let again = phone_ok(&app).await;
+        assert_eq!(dimensions(&again), dimensions(&first));
+        assert!(cover_file(&app, &ev, a).is_file());
+    }
+
+    #[tokio::test]
+    async fn plain_cover_is_unchanged() {
+        let (app, ev, a, _) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        let preview = std::fs::read(preview_path(&app, &ev, a)).unwrap();
+        for uri in [COVER, "/e/alpha/api/cover?size=other"] {
+            let resp = get(&app, uri).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            assert_eq!(resp.headers()[header::CACHE_CONTROL], "public, max-age=300");
+            assert_eq!(body_bytes(resp).await, preview, "{uri}");
+        }
+        assert!(!cover_folder(&app, &ev).exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn thirty_first_requests_make_one_file() {
+        let (app, ev, a, _) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..30 {
+            let router = app.public.clone();
+            set.spawn(async move {
+                let req = Request::builder().uri(PHONE).body(Body::empty()).unwrap();
+                let resp = call(&router, req).await;
+                assert_eq!(resp.status(), StatusCode::OK);
+                body_bytes(resp).await
+            });
+        }
+        let bodies = set.join_all().await;
+        assert!(bodies.iter().all(|b| *b == bodies[0]));
+        assert_eq!(dimensions(&bodies[0]), (720, 480));
+        assert_eq!(files_in(&cover_folder(&app, &ev)), vec![format!("{a}.jpg")]);
+    }
 }

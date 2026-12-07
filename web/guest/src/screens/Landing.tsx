@@ -44,6 +44,10 @@ export function Landing({ api, event, initialName, notice, onEntered }: Props) {
   // Natural width of a cover narrower than the screen: shown inset at up to that width instead
   // of being enlarged edge to edge. Null until it loads, or when it is wide enough.
   const [insetWidth, setInsetWidth] = useState<number | null>(null);
+  // Phones (the layout breakpoint in Landing.css) get the 720 px wide cover; decided once per mount.
+  const [phone] = useState(
+    () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 700px)').matches,
+  );
   const showCover = event.has_cover && !coverFailed;
   const inset = showCover && insetWidth !== null;
 
@@ -117,7 +121,7 @@ export function Landing({ api, event, initialName, notice, onEntered }: Props) {
           {showCover ? (
             <div class={`cover${inset ? ' is-inset' : ''}`} data-testid="cover">
               <div class="cover-frame" style={inset ? { maxWidth: `${insetWidth}px` } : undefined}>
-                <RetryImg src={api.coverUrl()} alt="" onLoad={coverLoaded} onGiveUp={() => setCoverFailed(true)} />
+                <RetryImg src={api.coverUrl(phone ? 'phone' : undefined)} alt="" onLoad={coverLoaded} onGiveUp={() => setCoverFailed(true)} />
               </div>
             </div>
           ) : <div class="album-illustration" aria-hidden="true" />}
