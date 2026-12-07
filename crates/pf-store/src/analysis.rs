@@ -11,6 +11,7 @@ use pf_core::config::ANALYSIS_VERSION;
 use pf_core::types::{BBox, EventId, FaceExtras, FaceId, FaceSignals, PhotoId, PhotoSignals};
 use rusqlite::{OptionalExtension, Row, params};
 
+use crate::photos::{PHOTO_COLS, photo_from_row};
 use crate::{DbResultExt, PhotoFile, PhotoRow, Store, bad_column};
 
 /// One analysed face, as burst grouping needs it.
@@ -346,22 +347,32 @@ impl Store {
     }
 
     /// The columns `PhotoAnalysis` needs, with the photo's faces and the frames of its burst.
-    /// `None` when the photo is not one of this event's.
+    /// `None` when the photo is not one of this event's. All reads happen in one transaction,
+    /// so a concurrent burst recompute is seen whole or not at all.
     pub fn photo_analysis(
         &self,
         event: EventId,
         photo: PhotoId,
     ) -> Result<Option<PhotoAnalysisRow>> {
-        let Some(row) = self.get_photo(event, photo)? else {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        let Some(row) = tx
+            .query_row(
+                &format!("SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1 AND id = ?2"),
+                [event, photo],
+                photo_from_row,
+            )
+            .optional()
+            .db()?
+        else {
             return Ok(None);
         };
-        let conn = self.conn();
-        let Some((signals, score, auto_hidden)) = conn
+        let (signals, score, auto_hidden) = tx
             .query_row(
                 "SELECT taken_at, taken_exif, dhash, analysis_ver, graded, photo_score,
                      auto_hidden
-                 FROM photos WHERE id = ?1 AND event_id = ?2",
-                [photo, event],
+                 FROM photos WHERE id = ?1",
+                [photo],
                 |r| {
                     let taken_at: Option<i64> = r.get(0)?;
                     let dhash: Option<i64> = r.get(2)?;
@@ -380,14 +391,9 @@ impl Store {
                     Ok((signals, real(r, 5)?, r.get::<_, bool>(6)?))
                 },
             )
-            .optional()
-            .db()?
-        else {
-            // Deleted between the two reads.
-            return Ok(None);
-        };
+            .db()?;
         let faces = {
-            let mut stmt = conn
+            let mut stmt = tx
                 .prepare(
                     "SELECT id, x, y, w, h, det_score, lm, emb_norm, rel_size, blur, roll, yaw,
                          pitch, eye_ratio, quality, smile
@@ -409,7 +415,7 @@ impl Store {
             None => Vec::new(),
             Some(burst_id) => {
                 // The order `plan_cleanup` finds bursts in.
-                let mut stmt = conn
+                let mut stmt = tx
                     .prepare(
                         "SELECT id, photo_score, burst_best, auto_hidden FROM photos
                          WHERE event_id = ?1 AND burst_id = ?2
@@ -424,6 +430,7 @@ impl Store {
                 rows.collect::<rusqlite::Result<Vec<_>>>().db()?
             }
         };
+        tx.commit().db()?;
         Ok(Some(PhotoAnalysisRow {
             photo: row,
             signals,

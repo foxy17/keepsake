@@ -464,6 +464,53 @@ async fn bursts_exist_after_the_backfill() {
     assert_eq!(rels.iter().filter(|r| state(&e, r).burst_best).count(), 1);
 }
 
+/// `FakeAnalyzer`, except that it fails on a photo whose top-left pixel is blue.
+struct FailsOnBlue;
+
+impl FaceAnalyzer for FailsOnBlue {
+    fn analyze(&self, img: &pf_imaging::RgbImage, opts: &AnalyzeOpts) -> Result<Vec<AnalyzedFace>> {
+        if img.get_pixel(0, 0).0 == BLUE {
+            return Err(Error::Inference("the face model failed".into()));
+        }
+        FakeAnalyzer.analyze(img, opts)
+    }
+}
+
+#[tokio::test]
+async fn a_run_where_every_analysis_failed_is_an_error() {
+    let e = env_from(1, |_| Some(Arc::new(FailsOnBlue) as Arc<dyn FaceAnalyzer>));
+    fixture(&e, "blue1.png", BLUE, GREEN, None, FILE_TIME_MS);
+    fixture(&e, "blue2.png", BLUE, RED, None, FILE_TIME_MS + 60_000);
+    fixture(&e, "gone.png", RED, GREEN, None, FILE_TIME_MS + 120_000);
+    for rel in ["blue1.png", "blue2.png", "gone.png"] {
+        seed_old(&e, rel, None);
+    }
+    // A missing source is a skip, not a failure: it does not make the run look healthy.
+    fs::remove_file(e.photos.join("gone.png")).unwrap();
+
+    e.mgr.analyse(e.event).unwrap();
+    let s = wait_analysis(&e, RebuildState::Error).await;
+    assert_eq!((s.total, s.done, s.skipped), (3, 3, 3));
+    let message = s.message.expect("a message for the owner");
+    assert!(
+        message.starts_with("Photos could not be analysed. blue1.png: ")
+            || message.starts_with("Photos could not be analysed. blue2.png: "),
+        "{message}"
+    );
+    assert!(message.contains("the face model failed"), "{message}");
+    for rel in ["blue1.png", "blue2.png"] {
+        assert_eq!(state(&e, rel).analysis_ver, 0, "{rel}");
+    }
+
+    // One photo analysed is enough for the run to be done; the failures stay skipped.
+    fixture(&e, "red.png", RED, GREEN, None, FILE_TIME_MS + 180_000);
+    seed_old(&e, "red.png", None);
+    let s = analyse(&e).await;
+    assert_eq!((s.total, s.done, s.skipped), (4, 4, 3));
+    assert_eq!(s.message, None);
+    assert_eq!(state(&e, "red.png").analysis_ver, ANALYSIS_VERSION);
+}
+
 #[tokio::test]
 async fn analyse_needs_models_and_a_known_event() {
     let e = env_with(None, 1, false);

@@ -19,7 +19,7 @@ const IS_EXCLUDED: &str = "EXISTS (SELECT 1 FROM photo_exclusions x \
 
 /// The `photos` columns read by [`photo_from_row`]; the last one (the exclusion subquery)
 /// fills `PhotoRow::excluded`.
-const PHOTO_COLS: &str = "id, event_id, rel_path, file_size, width, height, face_count, \
+pub(crate) const PHOTO_COLS: &str = "id, event_id, rel_path, file_size, width, height, face_count, \
      converted, burst_id, auto_hidden, EXISTS (SELECT 1 FROM photo_exclusions x \
      WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
@@ -39,7 +39,7 @@ fn filter_sql(filter: PhotoFilter) -> String {
     }
 }
 
-fn photo_from_row(r: &Row<'_>) -> rusqlite::Result<PhotoRow> {
+pub(crate) fn photo_from_row(r: &Row<'_>) -> rusqlite::Result<PhotoRow> {
     Ok(PhotoRow {
         id: r.get(0)?,
         event_id: r.get(1)?,

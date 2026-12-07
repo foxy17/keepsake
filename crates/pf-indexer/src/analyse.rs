@@ -8,7 +8,8 @@
 //! detection that overlaps no stored face is dropped, and no face row, box or embedding is ever
 //! written. A source that is gone, no longer the indexed version, or cannot be decoded is
 //! skipped and counted. When a run analysed at least one photo, the event's bursts are
-//! regrouped ([`crate::recompute_cleanup`]).
+//! regrouped ([`crate::recompute_cleanup`]). When no photo was analysed and at least one failed
+//! in the analyzer or the database (not a skipped source), the run ends in `Error`.
 //!
 //! A run uses the same cell type as the thumbnail rebuild ([`Rebuild`]) and the same final
 //! states: `Done`, `Cancelled` (stopped before the end) or `Error`.
@@ -64,6 +65,8 @@ pub(crate) fn start(
         analyzer,
         grader,
         analysed: AtomicU32::new(0),
+        failed: AtomicU32::new(0),
+        first_failure: Mutex::new(None),
     });
     current.handle = Some(tokio::spawn(drive(ctx, Arc::clone(cell))));
 }
@@ -82,6 +85,10 @@ struct Ctx {
     grader: Option<Arc<dyn FaceGrader>>,
     /// Photos whose signals were written.
     analysed: AtomicU32,
+    /// Photos that were read and decoded but failed while being analysed (an inference or
+    /// database error), and the first such error.
+    failed: AtomicU32,
+    first_failure: Mutex<Option<String>>,
 }
 
 /// What the workers of one run share.
@@ -120,6 +127,15 @@ async fn drive(ctx: Arc<Ctx>, cell: RebuildCell) {
                 "Photos were analysed, but bursts could not be regrouped: {err}"
             ));
         }
+    }
+    // Every photo that got as far as the analyzer failed there: something is wrong with the
+    // models or the database, not with the photos, so the run is not "done".
+    if message.is_none()
+        && ctx.analysed.load(Ordering::SeqCst) == 0
+        && ctx.failed.load(Ordering::SeqCst) > 0
+    {
+        let first = ctx.first_failure.lock().take().unwrap_or_default();
+        message = Some(format!("Photos could not be analysed. {first}"));
     }
     let mut current = cell.lock();
     let unfinished = current.done < current.total;
@@ -225,6 +241,11 @@ async fn analyse_photo(run: &Arc<Run>, photo: PhotoFile) -> Step {
         }
         Err(err) => {
             tracing::warn!("analysing {rel_path} failed: {err}");
+            run.ctx.failed.fetch_add(1, Ordering::SeqCst);
+            run.ctx
+                .first_failure
+                .lock()
+                .get_or_insert_with(|| format!("{rel_path}: {err}"));
             Step::Skipped
         }
     }
@@ -390,5 +411,14 @@ mod tests {
         assert!(match_faces(&[], &stored).is_empty());
         assert!(match_faces(&[b(0.0, 0.0, 10.0, 10.0)], &[]).is_empty());
         assert_eq!(match_faces(&[stored[0]], &stored), vec![(0, 0)]);
+    }
+
+    #[test]
+    fn an_overlap_of_exactly_the_minimum_is_a_match() {
+        let stored = [b(0.0, 0.0, 100.0, 100.0)];
+        // Half of the stored box, inside it: iou = 5000 / 10000, exactly the minimum.
+        let half = b(0.0, 0.0, 50.0, 100.0);
+        assert_eq!(pf_analysis::iou(&half, &stored[0]), BACKFILL_IOU_MIN);
+        assert_eq!(match_faces(&[half], &stored), vec![(0, 0)]);
     }
 }
