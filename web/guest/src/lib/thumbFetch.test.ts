@@ -1,5 +1,5 @@
 import { ApiError } from '../api';
-import { httpThumbBatch } from './thumbFetch';
+import { BATCH_STALL_MS, httpThumbBatch } from './thumbFetch';
 
 /** A batch body: `KST1`, count (u16 BE), then id (u64 BE), length (u32 BE) and bytes per record. */
 function batchBody(records: [number, number[] | null][]): Uint8Array {
@@ -57,8 +57,78 @@ describe('httpThumbBatch', () => {
     const ctrl = new AbortController();
     await batch([1], () => {}, { noStore: true, signal: ctrl.signal });
     await batch([1], () => {});
-    expect(fetch.mock.calls[0][1]).toEqual({ credentials: 'same-origin', signal: ctrl.signal, cache: 'no-store' });
-    expect(fetch.mock.calls[1][1]).toEqual({ credentials: 'same-origin', signal: undefined, cache: 'default' });
+    expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'same-origin', cache: 'no-store' });
+    expect(fetch.mock.calls[1][1]).toMatchObject({ credentials: 'same-origin', cache: 'default' });
+  });
+
+  it("passes the caller's abort on to the request", async () => {
+    const fetch = stubFetch(() => new Promise<Response>(() => {}));
+    const ctrl = new AbortController();
+    void httpThumbBatch('/b', () => 0)([1], () => {}, { signal: ctrl.signal }).catch(() => {});
+    const seen = fetch.mock.calls[0][1]?.signal;
+    expect(seen?.aborted).toBe(false);
+    ctrl.abort();
+    expect(seen?.aborted).toBe(true);
+  });
+
+  describe('a stalled batch', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('is dropped as network when no answer comes for 30 s', async () => {
+      const fetch = stubFetch(() => new Promise<Response>(() => {}));
+      let result: unknown = 'pending';
+      void httpThumbBatch('/b', () => 0)([1], () => {}).catch((e: unknown) => (result = e));
+      await vi.advanceTimersByTimeAsync(BATCH_STALL_MS - 1);
+      expect(result).toBe('pending');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(result).toBeInstanceOf(ApiError);
+      expect(result).toMatchObject({ status: 0, code: 'network' });
+      expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    });
+
+    it('is dropped as network after 30 s without bytes, keeping what arrived', async () => {
+      const body = batchBody([
+        [1, [1]],
+        [2, [2]],
+      ]);
+      let stream!: ReadableStreamDefaultController<Uint8Array>;
+      const cancel = vi.fn();
+      stubFetch(
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(c) {
+                stream = c;
+              },
+              cancel,
+            }),
+            { status: 200 },
+          ),
+      );
+      const got: number[] = [];
+      let result: unknown = 'pending';
+      void httpThumbBatch('/b', () => 0)([1, 2], (id) => got.push(id)).catch((e: unknown) => (result = e));
+      // Bytes keep the batch alive: 20 s, then the first record, then almost 30 s more.
+      await vi.advanceTimersByTimeAsync(20_000);
+      stream.enqueue(body.slice(0, 19));
+      await vi.advanceTimersByTimeAsync(BATCH_STALL_MS - 1);
+      expect(got).toEqual([1]);
+      expect(result).toBe('pending');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(result).toMatchObject({ status: 0, code: 'network' });
+      expect(cancel).toHaveBeenCalled();
+    });
+
+    it('leaves no timer behind once the batch is done', async () => {
+      stubFetch(ok(batchBody([[1, [1]]])));
+      await httpThumbBatch('/b', () => 0)([1], () => {});
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it('delivers each record as a JPEG blob, streamed across chunks', async () => {

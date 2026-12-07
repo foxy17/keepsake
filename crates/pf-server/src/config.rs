@@ -21,6 +21,9 @@ pub struct ServerConfig {
     pub public_port: u16,
     pub open_browser: bool,
     pub fake_analyzer: bool,
+    /// Trust forwarded headers on the public listener from a private-network peer, not only
+    /// from loopback (see [`crate::client::TrustPrivateProxy`]).
+    pub trust_private_proxy: bool,
 }
 
 /// Which listener a request arrived on. Handlers read it as `Extension<Surface>`.

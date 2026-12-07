@@ -132,6 +132,7 @@ async fn real_models_end_to_end() {
         public_port,
         open_browser: false,
         fake_analyzer: false,
+        trust_private_proxy: false,
     }));
     let admin_base = format!("http://127.0.0.1:{port}/admin/api");
     let admin = client();

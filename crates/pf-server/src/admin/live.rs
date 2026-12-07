@@ -1,5 +1,5 @@
 //! `GET /live`: guests active in the last 45 s, guest bandwidth, the selfie queue and, while the
-//! built-in quick tunnel runs, the guest requests in flight through it.
+//! built-in quick tunnel runs, the guest requests this PC is answering on the public listener.
 
 use std::time::Instant;
 

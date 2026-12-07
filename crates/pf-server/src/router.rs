@@ -22,6 +22,7 @@ use tower_http::compression::predicate::NotForContentType;
 use tower_http::compression::{CompressionLayer, DefaultPredicate, Predicate};
 use tower_http::trace::TraceLayer;
 
+use crate::client::TrustPrivateProxy;
 use crate::config::{ServerConfig, StoredSettings, Surface, keys};
 use crate::error::{ApiError, db};
 use crate::models_task::{ModelsJob, load_models};
@@ -59,9 +60,10 @@ pub fn build_router(state: AppState, surface: Surface) -> Router {
 }
 
 /// Body limit, compression, guest byte counting, on the public listener the in-flight count
-/// (see [`inflight`]) and the admin gate, the `Surface` extension and request tracing
-/// (outermost).
+/// (see [`inflight`]) and the admin gate, the `Surface` and [`TrustPrivateProxy`] extensions and
+/// request tracing (outermost).
 fn apply_layers(routes: Router, state: AppState, surface: Surface) -> Router {
+    let trust_private = TrustPrivateProxy(state.cfg.trust_private_proxy);
     let mut app = routes
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(
@@ -86,6 +88,7 @@ fn apply_layers(routes: Router, state: AppState, surface: Surface) -> Router {
             .layer(middleware::from_fn_with_state(state, public_admin_gate));
     }
     app.layer(Extension(surface))
+        .layer(Extension(trust_private))
         .layer(middleware::map_response(security_headers))
         .layer(TraceLayer::new_for_http())
 }
@@ -592,6 +595,7 @@ mod tests {
             public_port: 0,
             open_browser: false,
             fake_analyzer: true,
+            trust_private_proxy: false,
         }
     }
 

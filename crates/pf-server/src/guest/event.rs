@@ -162,6 +162,7 @@ async fn phone_cover(
         .await
         .unwrap_or_else(|e| Err(std::io::Error::other(e)));
     match made {
+        Ok(Made::Cover) if !made_from_current(preview, stamp, &small).await => None,
         Ok(Made::Cover) => serve_stored(&small).await,
         Ok(Made::Nothing) => {
             remember_preview_only(preview, stamp);
@@ -177,6 +178,21 @@ async fn phone_cover(
             None
         }
     }
+}
+
+/// After a phone cover was made at `small` from the preview stamped `stamp`: whether the preview
+/// is still that one. If a rebuild replaced it meanwhile, the cover shows the old preview: it is
+/// deleted (the next request makes it again from the new one) and phones get the preview.
+async fn made_from_current(preview: &FsPath, stamp: PreviewStamp, small: &FsPath) -> bool {
+    if preview_stamp(preview).await == Some(stamp) {
+        return true;
+    }
+    if let Err(e) = tokio::fs::remove_file(small).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("outdated phone cover {} not removed: {e}", small.display());
+    }
+    false
 }
 
 /// What [`make_phone_cover`] did.
@@ -535,5 +551,38 @@ mod tests {
         assert!(bodies.iter().all(|b| *b == bodies[0]));
         assert_eq!(dimensions(&bodies[0]), (720, 480));
         assert_eq!(files_in(&cover_folder(&app, &ev)), vec![format!("{a}.jpg")]);
+    }
+
+    /// A rebuild replacing the preview while a phone cover is made from the old one.
+    #[tokio::test]
+    async fn a_cover_made_from_a_replaced_preview_is_dropped() {
+        let (app, ev, a, _) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        let preview = preview_path(&app, &ev, a);
+        let small = cover_file(&app, &ev, a);
+        std::fs::create_dir_all(small.parent().unwrap()).unwrap();
+        let stamp = super::preview_stamp(&preview).await.unwrap();
+
+        // Unchanged: kept.
+        std::fs::write(&small, b"cover").unwrap();
+        assert!(super::made_from_current(&preview, stamp, &small).await);
+        assert!(small.is_file());
+
+        // Rebuilt meanwhile: deleted, and phones get the new preview.
+        big_preview(&app, &ev, a, 1600, 1000);
+        assert!(!super::made_from_current(&preview, stamp, &small).await);
+        assert!(!small.exists());
+        assert!(
+            !super::made_from_current(&preview, stamp, &small).await,
+            "already gone"
+        );
+
+        set_cover(&app, &ev, a);
+        let body = phone_ok(&app).await;
+        assert_eq!(
+            dimensions(&body),
+            (720, 450),
+            "made again from the new preview"
+        );
     }
 }

@@ -13,7 +13,8 @@ export const PAGE_LABEL: Record<GuestPage, string> = {
 
 /**
  * `#/live`: guests active in the last minute, upload speed, the selfie queue and, while the free
- * link runs, its load. Refreshes every 5 s.
+ * link runs, how many of its requests this PC is answering now (counted here, not Cloudflare's
+ * own count). Refreshes every 5 s.
  */
 export function Live() {
   const api = useApi();
@@ -54,13 +55,13 @@ export function Live() {
             </div>
             {d.tunnel_load && (
               <div class="card stat">
-                <span class="stat-label">Free link load</span>
+                <span class="stat-label">Requests your PC is answering</span>
                 <span class="stat-value" data-testid="tunnel-load">
                   {d.tunnel_load.in_flight}
-                  <span class="muted small nowrap"> of {d.tunnel_load.cap} requests</span>
+                  <span class="muted small nowrap"> right now</span>
                 </span>
                 <span class="muted small">
-                  {d.tunnel_load.in_flight >= d.tunnel_load.soft_limit
+                  {d.tunnel_load.peak >= d.tunnel_load.soft_limit
                     ? 'Busy: photos are waiting a moment before they load.'
                     : `Highest in the last minute: ${d.tunnel_load.peak}.`}
                 </span>

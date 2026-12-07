@@ -451,6 +451,10 @@ test('admin: a photo marked not shared leaves the guest gallery and comes back',
   expect(body.readUInt16BE(4)).toBe(2);
   expect(Number(body.readBigUInt64BE(6))).toBe(first);
   expect(body.readUInt32BE(14), 'length of the excluded photo').toBe(0);
+  expect(Number(body.readBigUInt64BE(18))).toBe(second);
+  const secondLength = body.readUInt32BE(26);
+  expect(secondLength, 'length of the shared photo').toBeGreaterThan(0);
+  expect(body.length).toBe(30 + secondLength);
 
   // By id, the server answers exactly as for a photo that never existed.
   for (const route of ['thumb', 'preview', 'download']) {
@@ -596,11 +600,13 @@ test('guest: a phone asks for the phone cover', async ({ browser }) => {
   const phone = await landing(390, 844);
   expect(phone.queries).toContain('?size=phone');
   expect(phone.queries, 'the full-size cover on a phone').not.toContain('');
-  expect(phone.naturalWidth).toBeLessThanOrEqual(720);
 
   const computer = await landing(1280, 800);
   expect(computer.queries).toContain('');
   expect(computer.queries, 'the phone cover on a computer').not.toContain('?size=phone');
+  // The phone copy is 720 px wide, or the preview itself when that is no wider (as the 250 px
+  // sample photos are).
+  expect(phone.naturalWidth).toBe(Math.min(computer.naturalWidth, 720));
 });
 
 /** For a tunnel-only run: the admin and the event exist even when the story above did not run. */
@@ -664,6 +670,9 @@ test('admin: rebuilding thumbnails keeps the gallery up and refreshes phones', a
   await expect(guest.getByTestId('tab-mine')).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
   await gridSettled(guest);
   await expect.poll(() => loadedThumbs(guest).count()).toBeGreaterThanOrEqual(12);
+  const api = `/e/${SLUG}/api`;
+  const photo = Number(await tiles(guest).first().getAttribute('data-photo-id'));
+  const SOI = [0xff, 0xd8];
 
   await admin.goto(eventUrl(eventId!));
   await admin.getByTestId('tab-indexing').click();
@@ -671,19 +680,32 @@ test('admin: rebuilding thumbnails keeps the gallery up and refreshes phones', a
   await admin.getByTestId('rebuild-confirm').click();
   const progress = admin.getByTestId('rebuild-status');
   await expect(progress).toBeVisible();
-  // Until it ends, the open gallery keeps showing its thumbnails.
+  // Until it ends, the open gallery keeps showing its thumbnails, and batches and previews are
+  // served whole while their files are replaced.
   const deadline = Date.now() + 8 * 60_000;
+  let line = '';
   for (;;) {
-    const line = (await progress.textContent()) ?? '';
+    line = (await progress.textContent()) ?? '';
     if (line.startsWith('Thumbnails rebuilt')) break;
     expect(line).not.toMatch(/^Rebuild (stopped|cancelled)/);
     expect(await loadedThumbs(guest).count(), 'loaded guest tiles during the rebuild').toBeGreaterThanOrEqual(12);
+
+    // One-record batch: `KST1`, count, then id (u64), length (u32) and the JPEG at byte 18.
+    const batch = await guest.request.get(`${api}/thumbs?ids=${photo}`);
+    expect(batch.status(), 'batch during the rebuild').toBe(200);
+    const body = await batch.body();
+    expect(body.readUInt32BE(14), 'thumbnail length during the rebuild').toBeGreaterThan(0);
+    expect([...body.subarray(18, 20)], 'thumbnail JPEG during the rebuild').toEqual(SOI);
+    const preview = await guest.request.get(`${api}/photos/${photo}/preview`);
+    expect(preview.status(), 'preview during the rebuild').toBe(200);
+    expect([...(await preview.body()).subarray(0, 2)], 'preview JPEG during the rebuild').toEqual(SOI);
+
     expect(Date.now(), 'the rebuild finished in time').toBeLessThan(deadline);
     await admin.waitForTimeout(500);
   }
+  expect(line, 'every photo rebuilt, none skipped').toBe(`Thumbnails rebuilt · ${PHOTO_TOTAL.toLocaleString('en')} photos`);
   expect(await loadedThumbs(guest).count(), 'loaded guest tiles after the rebuild').toBeGreaterThanOrEqual(12);
 
-  const api = `/e/${SLUG}/api`;
   expect((await (await guest.request.get(`${api}/event`)).json()).derivative_rev).toBe(1);
 
   // After a reload the page asks for the new copies, not the ones it has stored.

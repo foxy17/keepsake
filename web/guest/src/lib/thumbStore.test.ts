@@ -535,6 +535,42 @@ describe('createThumbStore', () => {
     expect(calls.map((c) => c.ids)).toEqual([[1], [1, 2]]);
   });
 
+  it('reports a 403 as fatal too', async () => {
+    const onFatal = vi.fn();
+    const { store, calls } = setup({ onFatal });
+    store.want(1, () => {});
+    await advance(20);
+    calls[0].reject(new ApiError(403, 'forbidden', ''));
+    await advance(60_000);
+    expect(onFatal).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['a body that is not a batch', new ApiError(200, 'bad_batch', 'not a thumbnail batch')],
+    ['a JSON 500', new ApiError(500, 'internal', 'Something went wrong')],
+    ['another 4xx', new ApiError(404, 'not_found', '')],
+    ['an unexpected exception', new TypeError('boom')],
+  ])('backs off and recovers after %s', async (_what, e) => {
+    const onFatal = vi.fn();
+    const { store, calls } = setup({ onFatal });
+    const got: string[] = [];
+    store.want(1, (url) => got.push(url));
+    await advance(20);
+    calls[0].reject(e);
+    // First failure, random = 1: 1000 ms.
+    await advance(999);
+    expect(calls).toHaveLength(1);
+    await advance(1);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].ids).toEqual([1]);
+    calls[1].deliver();
+    calls[1].resolve();
+    await advance(0);
+    expect(got).toEqual(['blob:1']);
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
   it('evict and clear', async () => {
     const caches = { keys: vi.fn(async () => ['keepsake-thumbs-v1:asha:0']), delete: vi.fn(async () => true) };
     vi.stubGlobal('caches', caches);

@@ -1,5 +1,5 @@
 import { THUMB_BATCH_MAX } from '@photofinder/shared';
-import { ApiError, isTransient, type ThumbBatchFetch } from '../api';
+import { ApiError, type ThumbBatchFetch } from '../api';
 import { clearThumbCache, type ThumbCache } from './thumbCache';
 
 /** Batch requests in flight at once, per page. */
@@ -64,7 +64,11 @@ export function createThumbStore(deps: {
   cache: Promise<ThumbCache | null>;
   /** Persistent-cache key for a photo: its single-thumbnail URL. */
   key(id: number): string;
-  /** A failure that retrying will not fix (401, 403, another 4xx). */
+  /**
+   * The session is gone (401) or refused (403): the store stops until the next `want`. Every other
+   * failure (a dropped connection, `busy`, a 500, a body that is not a batch) is retried with a
+   * backoff, so the screen recovers by itself.
+   */
   onFatal?(e: unknown): void;
 }): ThumbStore {
   const cacheReady = deps.cache.catch(() => null);
@@ -186,11 +190,13 @@ export function createThumbStore(deps: {
           enqueue([...batch.pending], true);
           if (batch.ctrl.signal.aborted) {
             flush();
-          } else if (isTransient(e) || (e instanceof ApiError && e.code === 'busy')) {
+          } else if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+            if (!stopped) {
+              stopped = true;
+              safely(() => deps.onFatal?.(e));
+            }
+          } else {
             backOff(e);
-          } else if (!stopped) {
-            stopped = true;
-            safely(() => deps.onFatal?.(e));
           }
         },
       );

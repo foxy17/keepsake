@@ -126,8 +126,8 @@ T2  Reload again (F5). Expect: the grid fills in with no `thumbs?ids=` request a
 T3  Change the Network filter to `preview` and click a photo. Expect: one `preview` request, then a second one (the next photo,
     fetched in the background) that starts only after the first has finished: in the Waterfall column its bar begins where the
     first one's ends. Close the photo and DevTools.
-T4  Dashboard: click "Live now". Expect: a "Free link load" card reading `n of 200 requests` (n is small, often 0) above
-    "Highest in the last minute: m."
+T4  Dashboard: click "Live now". Expect: a "Requests your PC is answering" card reading `n right now` (n is small, often 0)
+    above "Highest in the last minute: m."
 
 ## R. Rebuild thumbnails (guest window still open)
 R1  Find the event's number: `Get-ChildItem C:\Users\arnav\orca\projects\PhotoAI\dist\smoke-data\cache` (the newest folder).
