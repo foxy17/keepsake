@@ -1,0 +1,14 @@
+/* Selfie: the no-camera layout and focus on the photo picker. */
+
+/* Without a camera the picker sits right under the instructions, not at the bottom of the screen. */
+.selfie-actions.is-first {
+  margin-top: 0;
+  padding-top: var(--space-6);
+}
+
+/* The file input is visually hidden; its label shows the focus ring instead. */
+.selfie-actions label.btn:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--surface);
+}

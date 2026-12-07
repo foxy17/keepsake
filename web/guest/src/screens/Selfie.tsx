@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, RETAKE, errorMessage, isTransient, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
 import { fileToJpeg, videoFrameToJpeg } from '../lib/selfie';
+import './Selfie.css';
 
 export const POLL_MS = 1000;
 /** Longest wait between polls after failures (doubling from POLL_MS). */
@@ -169,53 +170,61 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
   }
 
   const live = camera === 'live';
+  const noCamera = camera === 'off';
+
+  const chooseButton = (
+    <label class={`btn btn-block ${live ? 'btn-ghost' : 'btn-primary'}${working ? ' is-disabled' : ''}`}>
+      {noCamera ? 'Choose photo' : 'Upload a photo instead'}
+      <input type="file" accept="image/*" class="visually-hidden" data-testid="selfie-file" onChange={choose} disabled={working} />
+    </label>
+  );
+
+  const errorAlert = error && (
+    <p class="alert selfie-error" role="alert">
+      {error}
+    </p>
+  );
+
+  // No camera: a photo from the device is the only way in, so lead with it instead of an empty frame.
+  if (noCamera) {
+    return (
+      <main class="selfie">
+        <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
+        <h1 class="selfie-title">Choose a photo of yourself</h1>
+        <p class="selfie-sub">
+          Choose a clear photo with just your face. Your selfie is only used to find you and is never stored.
+        </p>
+        <div class="selfie-actions is-first">{chooseButton}</div>
+        {errorAlert}
+        {(still || working) && (
+          <div class={`frame${working ? ' is-working' : ''}`}>
+            {still && <img class="frame-still" src={still} alt="" />}
+            {working && <FrameStatus status={status} />}
+          </div>
+        )}
+      </main>
+    );
+  }
 
   return (
     <main class="selfie">
-      <div class="selfie-top">
-        {onBack && (
-          <button type="button" class="link-btn" onClick={onBack} disabled={working}>
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            Back to photos
-          </button>
-        )}
-      </div>
+      <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
       <h1 class="selfie-title">Take a selfie to find your photos</h1>
       <p class="selfie-sub">Face the camera in good light. Your selfie is only used to find you and is never stored.</p>
 
       <div class={`frame${live && !still ? ' is-live' : ''}${working ? ' is-working' : ''}`}>
-        {camera !== 'off' && <video ref={video} class="frame-video" autoPlay muted playsInline aria-hidden="true" />}
+        <video ref={video} class="frame-video" autoPlay muted playsInline aria-hidden="true" />
         {still && <img class="frame-still" src={still} alt="" />}
         {!live && !still && (
           <div class="frame-empty" aria-hidden="true">
-            {camera === 'starting' ? (
-              <span class="spinner" />
-            ) : (
-              <svg viewBox="0 0 64 64" width="72" height="72">
-                <circle cx="32" cy="24" r="11" fill="none" stroke="currentColor" stroke-width="2.5" />
-                <path d="M12 54c2.5-10 10.5-15 20-15s17.5 5 20 15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-              </svg>
-            )}
+            <span class="spinner" />
           </div>
         )}
         {live && !still && <div class="frame-guide" aria-hidden="true" />}
-        {working && (
-          <div class="frame-status">
-            <span class="spinner spinner-light" aria-hidden="true" />
-            <p data-testid="selfie-status" aria-live="polite">
-              {status}
-            </p>
-          </div>
-        )}
+        {working && <FrameStatus status={status} />}
       </div>
 
-      {error && (
-        <p class="alert selfie-error" role="alert">
-          {error}
-        </p>
-      )}
+      {errorAlert}
 
       <div class="selfie-actions">
         {live && (
@@ -233,18 +242,30 @@ export function Selfie({ api, onSessionError, onDone, onBack }: Props) {
             Take selfie
           </button>
         )}
-        <label class={`btn btn-block ${live ? 'btn-ghost' : 'btn-primary'}${working ? ' is-disabled' : ''}`}>
-          Upload a photo instead
-          <input
-            type="file"
-            accept="image/*"
-            class="visually-hidden"
-            data-testid="selfie-file"
-            onChange={choose}
-            disabled={working}
-          />
-        </label>
+        {chooseButton}
       </div>
     </main>
+  );
+}
+
+function backButton(onBack: () => void, disabled: boolean) {
+  return (
+    <button type="button" class="link-btn" onClick={onBack} disabled={disabled}>
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      Back to photos
+    </button>
+  );
+}
+
+function FrameStatus({ status }: { status: string | null }) {
+  return (
+    <div class="frame-status">
+      <span class="spinner spinner-light" aria-hidden="true" />
+      <p data-testid="selfie-status" aria-live="polite">
+        {status}
+      </p>
+    </div>
   );
 }

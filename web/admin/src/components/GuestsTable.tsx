@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { formatAgo, formatTime } from '../lib/format';
 
-/** Guests tab: everyone who entered this event, with a revoke button per guest. */
+/** Guests tab: everyone who entered this event, with a sign-out button per guest. */
 export function GuestsTable({ eventId }: { eventId: number }) {
   const api = useApi();
   const list = usePoll(() => api.guests(eventId), () => null, [api, eventId]);
@@ -32,7 +32,7 @@ export function GuestsTable({ eventId }: { eventId: number }) {
         <div>
           <h2>Guests</h2>
           <p class="muted small">
-            Everyone who entered the password. Revoking signs a guest out; they can come back only with the password.
+            Everyone who entered the password. A guest you sign out can enter again with the current password.
           </p>
         </div>
         <button class="btn ghost small" onClick={() => list.reload()}>
@@ -47,50 +47,52 @@ export function GuestsTable({ eventId }: { eventId: number }) {
       {list.data.length === 0 ? (
         <p class="muted">No guests yet. Share the link from the Sharing tab.</p>
       ) : (
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Guest</th>
-              <th>Device</th>
-              <th>Where</th>
-              <th>First seen</th>
-              <th>Last seen</th>
-              <th class="num">Searches</th>
-              <th class="num">Views</th>
-              <th class="num">Downloads</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {list.data.map((g) => (
-              <tr key={g.id} data-testid="guest-row" data-guest-id={g.id} data-revoked={String(g.revoked)} class={g.revoked ? 'dim' : undefined}>
-                <td>
-                  <strong>{g.name}</strong>
-                  {g.contact && <div class="muted small">{g.contact}</div>}
-                </td>
-                <td>{g.device}</td>
-                <td>
-                  {g.country ?? '—'}
-                  {g.ip && <div class="muted small mono">{g.ip}</div>}
-                </td>
-                <td class="nowrap">{formatTime(g.first_seen)}</td>
-                <td class="nowrap">{formatAgo(g.last_seen, now)}</td>
-                <td class="num">{g.searches}</td>
-                <td class="num">{g.views}</td>
-                <td class="num">{g.downloads}</td>
-                <td class="right">
-                  {g.revoked ? (
-                    <span class="badge closed">Revoked</span>
-                  ) : (
-                    <button class="btn small" data-testid="guest-revoke" disabled={pending === g.id} onClick={() => revoke(g)}>
-                      Revoke
-                    </button>
-                  )}
-                </td>
+        <div class="table-scroll" role="region" aria-label="Guests" tabIndex={0}>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Guest</th>
+                <th>Device</th>
+                <th>Where</th>
+                <th>First seen</th>
+                <th>Last seen</th>
+                <th class="num">Searches</th>
+                <th class="num">Views</th>
+                <th class="num">Downloads</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {list.data.map((g) => (
+                <tr key={g.id} data-testid="guest-row" data-guest-id={g.id} data-revoked={String(g.revoked)} class={g.revoked ? 'dim' : undefined}>
+                  <td>
+                    <strong>{g.name}</strong>
+                    {g.contact && <div class="muted small">{g.contact}</div>}
+                  </td>
+                  <td>{g.device}</td>
+                  <td>
+                    {g.country ?? '—'}
+                    {g.ip && <div class="muted small mono">{g.ip}</div>}
+                  </td>
+                  <td class="nowrap">{formatTime(g.first_seen)}</td>
+                  <td class="nowrap">{formatAgo(g.last_seen, now)}</td>
+                  <td class="num">{g.searches}</td>
+                  <td class="num">{g.views}</td>
+                  <td class="num">{g.downloads}</td>
+                  <td class="right">
+                    {g.revoked ? (
+                      <span class="badge closed">Signed out</span>
+                    ) : (
+                      <button class="btn small" data-testid="guest-revoke" disabled={pending === g.id} onClick={() => revoke(g)}>
+                        Sign out guest
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

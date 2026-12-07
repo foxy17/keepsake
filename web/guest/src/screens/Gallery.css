@@ -1,0 +1,9 @@
+/* Gallery: the "Your photos" heading shown instead of a one-choice switch. */
+
+.gallery-heading {
+  margin: 0 0 var(--space-1);
+  font-family: var(--sans);
+  font-size: var(--text-section);
+  font-weight: 600;
+  line-height: 1.2;
+}

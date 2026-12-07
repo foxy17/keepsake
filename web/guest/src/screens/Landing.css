@@ -1,0 +1,47 @@
+/* Landing: cover framing and the Keepsake mark in the ornament. */
+
+.cover-frame {
+  height: 100%;
+}
+
+/* A cover narrower than the screen: centred on paper at up to its natural width, never enlarged. */
+.cover.is-inset {
+  height: auto;
+  display: flex;
+  justify-content: center;
+  padding: calc(var(--safe-top) + var(--space-6)) var(--space-4) 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.cover.is-inset::after {
+  content: none;
+}
+
+.cover.is-inset .cover-frame {
+  width: 100%;
+  height: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.cover.is-inset img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(50vh, 480px);
+  object-fit: contain;
+  border-radius: var(--radius-card);
+}
+
+.landing.cover-inset .landing-body {
+  margin-top: 0;
+  padding-top: var(--space-6);
+}
+
+.ornament-mark {
+  display: block;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}

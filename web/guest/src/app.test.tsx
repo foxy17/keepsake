@@ -107,6 +107,37 @@ describe('landing', () => {
     expect(second.container.querySelector(`img[src="${without.coverUrl()}"]`)).toBeNull();
   });
 
+  it('insets a cover narrower than the screen at its natural width, and keeps a wide one edge to edge', async () => {
+    const api = mockGuestApi(withEvent({ has_cover: true }));
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1440);
+    const loadWith = (img: HTMLImageElement, width: number) => {
+      Object.defineProperty(img, 'naturalWidth', { value: width, configurable: true });
+      fireEvent.load(img);
+    };
+
+    const small = render(<App api={api} />);
+    await screen.findByRole('heading', { name: 'Asha & Rohan' });
+    loadWith(small.container.querySelector(`img[src="${api.coverUrl()}"]`) as HTMLImageElement, 250);
+    const cover = screen.getByTestId('cover');
+    await waitFor(() => expect(cover.classList.contains('is-inset')).toBe(true));
+    expect((cover.querySelector('.cover-frame') as HTMLElement).style.maxWidth).toBe('250px');
+    small.unmount();
+
+    const wide = render(<App api={api} />);
+    await screen.findByRole('heading', { name: 'Asha & Rohan' });
+    loadWith(wide.container.querySelector(`img[src="${api.coverUrl()}"]`) as HTMLImageElement, 2400);
+    await waitFor(() => expect(screen.getByTestId('cover')).toBeTruthy());
+    expect(screen.getByTestId('cover').classList.contains('is-inset')).toBe(false);
+  });
+
+  it('shows the Keepsake mark in the ornament, behind the event name', async () => {
+    const { container } = render(<App api={mockGuestApi(withEvent())} />);
+    await screen.findByRole('heading', { name: 'Asha & Rohan' });
+    const mark = container.querySelector('.ornament img.ornament-mark') as HTMLImageElement;
+    expect(mark).not.toBeNull();
+    expect(mark.getAttribute('alt')).toBe('');
+  });
+
   it('requires contact only when the event requires it', async () => {
     const enter = vi.fn(async () => ({ name: 'Mia', has_selfie: false }));
     const first = render(<App api={mockGuestApi({ ...withEvent({ require_contact: true }), enter })} />);
@@ -202,7 +233,7 @@ describe('selfie', () => {
     fireEvent.click(screen.getByTestId('enter-submit'));
     await advance(0);
 
-    expect(screen.getByRole('heading', { name: 'Take a selfie to find your photos' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
     chooseFile();
     await advance(0);
     expect(screen.getByTestId('selfie-status').textContent).toBe("You're #2 in line");
@@ -227,11 +258,35 @@ describe('selfie', () => {
         })}
       />,
     );
-    await screen.findByRole('heading', { name: 'Take a selfie to find your photos' });
+    await screen.findByRole('heading', { name: 'Choose a photo of yourself' });
     chooseFile();
     expect(await screen.findByText("We couldn't find a face. Try again in good light.")).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Take a selfie to find your photos' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
     expect(screen.getByTestId('selfie-file')).toBeTruthy();
+  });
+
+  it('without a camera, leads with choosing a photo and shows no empty frame', async () => {
+    const { container } = render(
+      <App api={mockGuestApi(withEvent({ session: { name: 'Mia', has_selfie: false } }))} />,
+    );
+    await screen.findByRole('heading', { name: 'Choose a photo of yourself' });
+    expect(screen.getByText(/Choose a clear photo with just your face\./)).toBeTruthy();
+    expect(screen.getByText(/never stored/)).toBeTruthy();
+    const label = screen.getByTestId('selfie-file').closest('label')!;
+    expect(label.textContent).toBe('Choose photo');
+    expect(container.querySelector('.frame')).toBeNull();
+    expect(container.querySelector('video')).toBeNull();
+    expect(screen.queryByTestId('selfie-capture')).toBeNull();
+  });
+
+  it('with a live camera, offers both taking a selfie and uploading', async () => {
+    const stream = { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream;
+    vi.stubGlobal('navigator', { ...navigator, mediaDevices: { getUserMedia: vi.fn(async () => stream) } });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    render(<App api={mockGuestApi(withEvent({ session: { name: 'Mia', has_selfie: false } }))} />);
+    expect(await screen.findByTestId('selfie-capture')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Take a selfie to find your photos' })).toBeTruthy();
+    expect(screen.getByTestId('selfie-file').closest('label')!.textContent).toBe('Upload a photo instead');
   });
 
   it('resumes straight into the gallery when session.has_selfie', async () => {
@@ -243,17 +298,28 @@ describe('selfie', () => {
 
   it('asks for a selfie again when session exists but has_selfie is false', async () => {
     render(<App api={mockGuestApi(withEvent({ session: { name: 'Mia', has_selfie: false } }))} />);
-    expect(await screen.findByRole('heading', { name: 'Take a selfie to find your photos' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
     expect(screen.queryByTestId('enter-name')).toBeNull();
   });
 });
 
 describe('gallery', () => {
-  it('hides the All photos tab when allow_all_photos is false', async () => {
+  it('shows a "Your photos" heading instead of a one-choice switch when allow_all_photos is false', async () => {
     render(<App api={mockGuestApi({ ...withEvent({ ...signedIn, allow_all_photos: false }), photos: async () => page([1]) })} />);
     await screen.findAllByTestId('photo-tile');
-    expect(screen.getByTestId('tab-mine')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Your photos' })).toBeTruthy();
+    expect(screen.getByTestId('mine-heading')).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByTestId('tab-mine')).toBeNull();
     expect(screen.queryByTestId('tab-all')).toBeNull();
+  });
+
+  it('shows the switch, not the heading, when both views exist', async () => {
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1]) })} />);
+    await screen.findAllByTestId('photo-tile');
+    expect(screen.getByRole('tablist')).toBeTruthy();
+    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByTestId('mine-heading')).toBeNull();
   });
 
   it('switches to All photos', async () => {
@@ -293,6 +359,31 @@ describe('gallery', () => {
     await waitFor(() => expect(screen.getByTestId('viewer-download').getAttribute('href')).toBe(api.downloadUrl(5)));
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('viewer')).toBeNull());
+  });
+
+  it('keeps focus inside the viewer, starting on Close, and returns it to the photo', async () => {
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), photos: async () => page([4, 5, 6]) })} />);
+    const tiles = await screen.findAllByTestId('photo-tile');
+    tiles[0].focus();
+    fireEvent.click(tiles[0]);
+    const viewer = await screen.findByTestId('viewer');
+    const close = screen.getByTestId('viewer-close');
+    expect(document.activeElement).toBe(close);
+    // The page behind is inert while the viewer is open.
+    expect(screen.getByTestId('photo-count').closest('[inert]')).not.toBeNull();
+    expect(viewer.closest('[inert]')).toBeNull();
+
+    // Shift+Tab from the first control wraps to the last (Next; Previous is disabled at the start).
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByTestId('viewer-next'));
+    // Tab from the last wraps to the first.
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('viewer')).toBeNull());
+    expect(document.activeElement).toBe(screen.getAllByTestId('photo-tile')[0]);
+    expect(document.querySelector('[inert]')).toBeNull();
   });
 
   it('Show more re-fetches with adjust+1 and disables at +2', async () => {
@@ -368,10 +459,48 @@ describe('gallery', () => {
     render(<App api={mockGuestApi({ ...withEvent(signedIn), photos })} />);
     expect(await screen.findByTestId('enter-name')).toBeTruthy();
     expect(screen.queryByTestId('photo-tile')).toBeNull();
-    // Says why, instead of showing the form as if nothing happened.
+    // An unknown session gets the plain prompt, instead of the form as if nothing happened.
+    expect(screen.getByTestId('signed-out').textContent).toBe('Please sign in again.');
+  });
+
+  it('says the host signed the guest out', async () => {
+    const photos = vi.fn(async () => {
+      throw new ApiError(401, 'signed_out', 'signed out');
+    });
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), photos })} />);
+    expect(await screen.findByTestId('enter-name')).toBeTruthy();
     expect(screen.getByTestId('signed-out').textContent).toBe(
-      'Your session ended (the password may have changed). Please sign in again.',
+      'The host signed you out. Contact the host if you need access again.',
     );
+  });
+
+  it('says the event password changed, on the next heartbeat', async () => {
+    let refuse = false;
+    const heartbeat = vi.fn(async () => {
+      if (refuse) throw new ApiError(401, 'password_changed', 'changed');
+      return null;
+    });
+    useFakeClock();
+    render(<App api={mockGuestApi({ ...withEvent(signedIn), heartbeat, photos: async () => page([1]) })} />);
+    await advance(0);
+    expect(screen.getAllByTestId('photo-tile')).toHaveLength(1);
+    refuse = true;
+    await advance(HEARTBEAT_MS);
+    expect(screen.getByTestId('enter-name')).toBeTruthy();
+    expect(screen.getByTestId('signed-out').textContent).toBe(
+      'The event password changed. Ask the host for the new password.',
+    );
+  });
+
+  it('shows the sign-out reason even when the event is now locked', async () => {
+    const photos = vi.fn(async () => {
+      throw new ApiError(401, 'signed_out', 'signed out');
+    });
+    render(<App api={mockGuestApi({ ...withEvent({ ...signedIn, status: 'locked' }), photos })} />);
+    expect((await screen.findByTestId('signed-out')).textContent).toBe(
+      'The host signed you out. Contact the host if you need access again.',
+    );
+    expect(screen.getByText("This event isn't accepting new guests.")).toBeTruthy();
   });
 
   it('loads the next page when the sentinel intersects', async () => {
@@ -441,8 +570,10 @@ describe('fix round 1: no dead ends', () => {
     await screen.findAllByTestId('photo-tile');
     fireEvent.click(screen.getByTestId('tab-all'));
     await waitFor(() => expect(screen.queryByTestId('tab-all')).toBeNull());
-    expect(screen.getByText('All photos is no longer available. Showing your photos.')).toBeTruthy();
-    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true');
+    // Spoken (role=status) and shown; the switch gives way to the heading.
+    expect(screen.getByRole('status').textContent).toBe('All photos is no longer available. Showing your photos.');
+    expect(screen.getByRole('heading', { name: 'Your photos' })).toBeTruthy();
+    expect(screen.queryByTestId('tab-mine')).toBeNull();
     await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
     expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' }));
     expect(screen.queryByText('Try again')).toBeNull();
@@ -492,7 +623,7 @@ describe('fix round 1: no dead ends', () => {
         })}
       />,
     );
-    await screen.findByRole('heading', { name: 'Take a selfie to find your photos' });
+    await screen.findByRole('heading', { name: 'Choose a photo of yourself' });
     chooseFile();
     expect(await screen.findByText(RETAKE)).toBeTruthy();
     expect(screen.queryByText("This link doesn't match an event.")).toBeNull();

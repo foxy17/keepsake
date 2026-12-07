@@ -151,12 +151,32 @@ fn signed_token(parts: &Parts, state: &AppState, name: &str) -> Option<String> {
         .map(|c| c.value().to_owned())
 }
 
+/// 401 `signed_out`: the host signed this guest out (revoked the session).
+fn signed_out() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "signed_out",
+        "The host signed you out. Contact the host if you need access again.",
+    )
+}
+
+/// 401 `password_changed`: the event password changed since this guest entered.
+fn password_changed() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "password_changed",
+        "The event password changed. Ask the host for the new password.",
+    )
+}
+
 /// A valid guest session for the `{slug}` event in the request path.
 ///
-/// Rejects with 401 `unauthorized` unless the `pf_guest` cookie is correctly signed, names a
-/// guest of this event, the guest is not revoked and the event password has not changed since
-/// the guest entered; 403 `event_closed` when the event is closed. `Option<GuestSession>`
-/// yields `None` instead of those rejections.
+/// Rejects with 401 unless the `pf_guest` cookie is correctly signed, names a guest of this
+/// event, the guest is not revoked and the event password has not changed since the guest
+/// entered. The code is `unauthorized` for a missing, tampered or unknown cookie and for a
+/// cookie of another event; a cookie of this event gets `signed_out` (revoked by the host) or
+/// `password_changed` (stale password version) instead. 403 `event_closed` when the event is
+/// closed. `Option<GuestSession>` yields `None` instead of those rejections.
 #[derive(Clone, Debug)]
 pub struct GuestSession {
     pub guest: GuestRow,
@@ -187,11 +207,17 @@ impl FromRequestParts<AppState> for GuestSession {
         let (Some(guest), Some(event)) = (guest, event) else {
             return Err(ApiError::unauthorized());
         };
-        if guest.event_id != event.id
-            || guest.revoked_at.is_some()
-            || guest.password_version != event.password_version
-        {
+        // Another event's cookie learns nothing about that event: the generic answer.
+        if guest.event_id != event.id {
             return Err(ApiError::unauthorized());
+        }
+        // A verified session of this event is told why it ended. A host sign-out wins when
+        // both happened, since the new password alone is what the host would hand out.
+        if guest.revoked_at.is_some() {
+            return Err(signed_out());
+        }
+        if guest.password_version != event.password_version {
+            return Err(password_changed());
         }
         if event.status == EventStatus::Closed {
             return Err(ApiError::new(
@@ -301,6 +327,20 @@ mod tests {
         (status, String::from_utf8_lossy(&body).into_owned())
     }
 
+    /// The JSON body of a request that must be refused with 401.
+    async fn refused(router: &Router, uri: &str, cookie: &str) -> serde_json::Value {
+        let resp = call(
+            router,
+            Request::get(uri)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{uri}");
+        body_json(resp).await
+    }
+
     async fn seeded(app: &TestApp, name: &str) -> EventRow {
         app.seed_event(
             name,
@@ -373,8 +413,27 @@ mod tests {
         assert_eq!(s, StatusCode::UNAUTHORIZED);
         let (s, _) = get_with(&r, "/e/nope/api/probe", Some(&cookie_a)).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED);
-        let (s, _) = get_with(&r, &format!("/e/{}/api/probe", a.slug), Some(&cookie_a)).await;
+        let a_uri = format!("/e/{}/api/probe", a.slug);
+        let (s, _) = get_with(&r, &a_uri, Some(&cookie_a)).await;
         assert_eq!(s, StatusCode::OK);
+
+        // A signed-out cookie of event A says nothing about why when sent to another event.
+        let gid = app.state.store.list_guests(Some(a.id)).unwrap()[0].guest.id;
+        app.state.store.revoke_guest(gid, now()).unwrap();
+        let b_uri = format!("/e/{}/api/probe", b.slug);
+        assert_eq!(
+            refused(&r, &b_uri, &cookie_a).await["error"],
+            "unauthorized"
+        );
+        assert_eq!(
+            refused(&r, "/e/nope/api/probe", &cookie_a).await["error"],
+            "unauthorized"
+        );
+        assert_eq!(refused(&r, &a_uri, &cookie_a).await["error"], "signed_out");
+        // A signed token with no session behind it stays generic too.
+        let (token, _) = new_token();
+        let unknown = app.sign_cookie(guest_cookie(&a.slug, token, false));
+        assert_eq!(refused(&r, &a_uri, &unknown).await["error"], "unauthorized");
     }
 
     #[tokio::test]
@@ -393,9 +452,11 @@ mod tests {
             .guest
             .id;
         app.state.store.revoke_guest(id, now()).unwrap();
+        let body = refused(&r, &uri, &revoked).await;
+        assert_eq!(body["error"], "signed_out");
         assert_eq!(
-            get_with(&r, &uri, Some(&revoked)).await.0,
-            StatusCode::UNAUTHORIZED
+            body["message"],
+            "The host signed you out. Contact the host if you need access again."
         );
 
         let stale = app.guest_cookie(&ev.slug, "Stale").await;
@@ -410,10 +471,17 @@ mod tests {
                 },
             )
             .unwrap();
+        let body = refused(&r, &uri, &stale).await;
+        assert_eq!(body["error"], "password_changed");
         assert_eq!(
-            get_with(&r, &uri, Some(&stale)).await.0,
-            StatusCode::UNAUTHORIZED
+            body["message"],
+            "The event password changed. Ask the host for the new password."
         );
+        // Revoked and stale at once: the host sign-out is what the guest needs to know.
+        assert_eq!(refused(&r, &uri, &revoked).await["error"], "signed_out");
+        // Both are plain "no session" for the optional extractor.
+        let (s, body) = get_with(&r, &format!("/e/{}/api/maybe", ev.slug), Some(&stale)).await;
+        assert_eq!((s, body.as_str()), (StatusCode::OK, "none"));
         let fresh = app.guest_cookie(&ev.slug, "Fresh").await;
         assert_eq!(get_with(&r, &uri, Some(&fresh)).await.0, StatusCode::OK);
     }
