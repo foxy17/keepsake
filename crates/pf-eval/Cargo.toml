@@ -20,3 +20,7 @@ walkdir.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+pf-analysis.workspace = true
+pf-indexer.workspace = true
+pf-store.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

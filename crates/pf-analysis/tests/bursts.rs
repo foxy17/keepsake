@@ -234,6 +234,68 @@ fn exif_and_file_times_do_not_mix() {
     assert_eq!(bursts(&rows), [None, None, Some(3), Some(3)]);
 }
 
+/// `photo` with a file time (no EXIF time).
+fn file_photo(id: PhotoId, at: i64, dhash: u64, faces: Vec<BurstFace>) -> BurstPhoto {
+    BurstPhoto {
+        taken_exif: false,
+        ..photo(id, Some(at), Some(dhash), faces)
+    }
+}
+
+#[test]
+fn file_time_photos_link_by_hash_only() {
+    let faces = || vec![someone(0, LEFT), someone(1, RIGHT)];
+    let moved = || vec![someone(1, RIGHT_MOVED), someone(0, LEFT_MOVED)];
+    for s in [Strictness::Strict, Strictness::Normal, Strictness::Loose] {
+        // Same people in the same places, hashes far apart: a burst with EXIF times only.
+        let exif = [
+            photo(1, Some(10), Some(0), faces()),
+            photo(2, Some(11), Some(FAR_HASH), moved()),
+        ];
+        assert_eq!(bursts(&plan_cleanup(&exif, s)), [Some(1), Some(1)], "{s:?}");
+        let file = [
+            file_photo(1, 10, 0, faces()),
+            file_photo(2, 11, FAR_HASH, moved()),
+        ];
+        assert_eq!(bursts(&plan_cleanup(&file, s)), [None, None], "{s:?}");
+        // Copies a second apart still make a burst, faces or not.
+        let copies = [
+            file_photo(1, 10, 0, faces()),
+            file_photo(2, 11, 0, faces()),
+            file_photo(3, 12, 0, vec![]),
+        ];
+        assert_eq!(bursts(&plan_cleanup(&copies, s)), [Some(1); 3], "{s:?}");
+    }
+}
+
+#[test]
+fn file_time_photos_use_the_strict_hash_limit() {
+    // 8 bits apart: over Strict's limit (6), within Normal's (10) and Loose's (14).
+    let between = (1u64 << 8) - 1;
+    let exif = [
+        photo(1, Some(10), Some(0), vec![]),
+        photo(2, Some(11), Some(between), vec![]),
+    ];
+    assert_eq!(
+        bursts(&plan_cleanup(&exif, Strictness::Normal)),
+        [Some(1), Some(1)]
+    );
+    let strict = (1u64 << 6) - 1;
+    for s in [Strictness::Strict, Strictness::Normal, Strictness::Loose] {
+        let file = [
+            file_photo(1, 10, 0, vec![]),
+            file_photo(2, 11, between, vec![]),
+        ];
+        assert_eq!(bursts(&plan_cleanup(&file, s)), [None, None], "{s:?}");
+        // Within Strict's limit links at every strictness.
+        let file = [
+            file_photo(1, 10, 0, vec![]),
+            file_photo(2, 11, strict, vec![]),
+        ];
+        assert_eq!(bursts(&plan_cleanup(&file, s)), [Some(1), Some(1)], "{s:?}");
+    }
+}
+
 #[test]
 fn the_best_frame_is_the_highest_score_then_the_earliest() {
     // Without the extra models a face scores blur / 120: 0.6, 0.9, 0.9.

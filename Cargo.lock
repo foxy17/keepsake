@@ -1982,13 +1982,17 @@ name = "pf-eval"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "pf-analysis",
  "pf-core",
  "pf-imaging",
+ "pf-indexer",
  "pf-inference",
  "pf-search",
+ "pf-store",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "walkdir",
 ]
 

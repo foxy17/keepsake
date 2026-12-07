@@ -212,8 +212,9 @@ Facts for this section:
   `robocopy "<Sample photos>" "<phase1-photos>" /E /COPY:DAT /DCOPY:T` (keeps the file dates, which decide bursts).
 - Upload test files: C:\Users\arnav\orca\projects\PhotoAI\assets\samples\t1.jpg and Tom_Hanks_54745.png, plus a
   text file renamed to `.jpg`: `Set-Content $env:TEMP\notes.jpg "not a photo"`.
-- The sample photos alone make 29 bursts (77 photos) at the default Cleanup strictness (Normal). Measured by the
-  browser tests on 2026-12-08; P4's copies add one more.
+- The sample photos alone make no bursts at the default Cleanup strictness (Normal): they have no EXIF times, and
+  photos with file times form a burst only when they are near copies. Measured with real models on 2026-12-08
+  (`cargo test -p pf-eval --release --test sample_bursts -- --ignored --nocapture`); P4's copies make the one burst.
 - Guest window: a phone-sized window (Chrome DevTools device toolbar, iPhone 12 Pro, 390 x 844).
 
 P0  Start: `& target\release\photofinder.exe --data-dir C:\Users\arnav\orca\projects\PhotoAI\dist\phase1-data`.
@@ -268,8 +269,8 @@ P4  Analysis. Copy one photo three times into a new subfolder, 1 s apart:
     "On. Photos indexed earlier need Analyse photos on the event's Indexing tab."
     Event > Indexing tab: "Analyse photos". Expect: "Analysing photos… n of 297" counting up, ending at
     "Analysed 297, skipped 0."
-    Photos tab: Show "In a burst". Expect: 80 photos (the 77 of the Facts and the 3 copies; the browser tests saw
-    exactly this). Write down the number if it differs.
+    Photos tab: Show "In a burst". Expect: 3 photos (P4's copies; the sample photos make none, see Facts). Write down
+    the number if it differs.
     Open the "Analysis" panel of ten photos, including `group\t1.jpg`, `burst\frame-1.jpg` and the uploaded photo.
     Expect for each: a box sits on every face; boxes of faces in the background are dashed; a face row per box; the
     "Eyes" column reads "Open" on clearly open eyes and "Can't tell" on a face turned well to the side; on "Main" faces
