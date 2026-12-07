@@ -7,6 +7,7 @@
 //! - `exit`: prints `ERR failed to request quick Tunnel` and exits with status 1.
 //! - `die_later`: prints the banner line, then exits after 300 ms.
 //! - `silent`: prints nothing and sleeps forever.
+//! - `slow`: like `ok`, but prints the banner line after 2 s.
 
 use std::io::Write;
 use std::thread::sleep;
@@ -48,6 +49,11 @@ fn main() {
             std::process::exit(0);
         }
         "silent" => sleep_forever(),
+        "slow" => {
+            sleep(Duration::from_secs(2));
+            say(BANNER);
+            sleep_forever();
+        }
         _ => {
             sleep(Duration::from_millis(100));
             say(BANNER);

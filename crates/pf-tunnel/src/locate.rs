@@ -8,8 +8,8 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use pf_core::Result;
 use pf_core::models::RemoteFile;
+use pf_core::{Error, Result};
 use sha2::{Digest, Sha256};
 
 /// The pinned cloudflared release. Bump it together with every hash and size below; they come
@@ -119,6 +119,22 @@ pub fn install_cloudflared(
     remote: &RemoteFile,
     downloading: &mut dyn FnMut(),
 ) -> Result<PathBuf> {
+    install_cloudflared_cancellable(bin_dir, remote, downloading, &|| false)
+}
+
+/// The error [`install_cloudflared_cancellable`] returns when `cancelled` stopped it.
+pub const DOWNLOAD_CANCELLED: &str = "cloudflared download cancelled";
+
+/// [`install_cloudflared`] that gives up once `cancelled()` returns true: before the download
+/// starts and after every chunk it receives (a stalled read ends only at the read timeout).
+/// A cancelled download leaves no partial file behind, so the next call starts from scratch
+/// and the installed executable is always the verified pinned build.
+pub fn install_cloudflared_cancellable(
+    bin_dir: &Path,
+    remote: &RemoteFile,
+    downloading: &mut dyn FnMut(),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
     let dest = bin_dir.join(EXE_NAME);
     match (sha256_file(&dest), remote.sha256) {
         (Ok(actual), Some(expected)) if actual.eq_ignore_ascii_case(expected) => {
@@ -132,6 +148,9 @@ pub fn install_cloudflared(
         (Err(e), _) => return Err(e.into()),
     }
 
+    if cancelled() {
+        return Err(Error::Net(DOWNLOAD_CANCELLED.to_string()));
+    }
     downloading();
     fs::create_dir_all(bin_dir)?;
     // A finished download left over from an interrupted earlier run is not trusted blindly:
@@ -140,7 +159,16 @@ pub fn install_cloudflared(
         Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
         _ => {}
     }
-    let downloaded = pf_core::fetch::download_verified(remote, bin_dir, &mut |_, _| {})?;
+    let downloaded = match download_cancellable(remote, bin_dir, cancelled) {
+        Ok(path) => path,
+        Err(e) => {
+            if cancelled() {
+                remove_partial_download(bin_dir, remote);
+                return Err(Error::Net(DOWNLOAD_CANCELLED.to_string()));
+            }
+            return Err(e);
+        }
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -148,6 +176,58 @@ pub fn install_cloudflared(
     }
     fs::rename(&downloaded, &dest)?;
     Ok(dest)
+}
+
+/// [`pf_core::fetch::download_verified`], stopped between chunks once `cancelled()` is true.
+///
+/// `download_verified` has no way to stop early, so its progress callback unwinds out of it
+/// with a private payload (`resume_unwind` skips the panic hook: nothing is printed), and the
+/// unwind is caught here. Without unwinding (`panic = "abort"`) the download runs to the end.
+fn download_cancellable(
+    remote: &RemoteFile,
+    bin_dir: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
+    #[cfg(panic = "unwind")]
+    {
+        struct Cancelled;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pf_core::fetch::download_verified(remote, bin_dir, &mut |_, _| {
+                if cancelled() {
+                    std::panic::resume_unwind(Box::new(Cancelled));
+                }
+            })
+        }));
+        match outcome {
+            Ok(result) => result,
+            Err(payload) if payload.is::<Cancelled>() => {
+                Err(Error::Net(DOWNLOAD_CANCELLED.to_string()))
+            }
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+    #[cfg(not(panic = "unwind"))]
+    {
+        let _ = cancelled;
+        pf_core::fetch::download_verified(remote, bin_dir, &mut |_, _| {})
+    }
+}
+
+/// Deletes what a stopped download leaves in `bin_dir`: the `.part` file `download_verified`
+/// streams into and, if it got that far, the finished (not yet installed) download.
+fn remove_partial_download(bin_dir: &Path, remote: &RemoteFile) {
+    for path in [
+        bin_dir.join(format!("{}.part", remote.name)),
+        bin_dir.join(remote.name),
+    ] {
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "could not remove partial cloudflared download")
+            }
+        }
+    }
 }
 
 /// Lower-case hex SHA-256 of the file at `path`.
@@ -171,7 +251,6 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
 mod tests {
     use super::*;
     use httpmock::prelude::*;
-    use pf_core::Error;
 
     // sha256(b"hello")
     const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
@@ -360,6 +439,83 @@ mod tests {
 
         assert_eq!(fs::read(&path).unwrap(), b"hello");
         assert_eq!(mock.calls(), 1);
+    }
+
+    /// Serves a download that promises `size` bytes, then sends 1 KiB every 10 ms until the
+    /// client hangs up. Returns its URL.
+    fn trickle_server(size: u64) -> &'static str {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut sock) = conn else { return };
+                std::thread::spawn(move || {
+                    let mut req = [0u8; 4096];
+                    let _ = sock.read(&mut req);
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n");
+                    if sock.write_all(head.as_bytes()).is_err() {
+                        return;
+                    }
+                    let chunk = [b'x'; 1024];
+                    while sock.write_all(&chunk).is_ok() {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                });
+            }
+        });
+        Box::leak(format!("http://{addr}/cloudflared").into_boxed_str())
+    }
+
+    #[test]
+    fn a_cancelled_download_stops_and_leaves_nothing_behind() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let remote = RemoteFile {
+            name: DOWNLOAD_NAME,
+            url: trickle_server(50_000_000),
+            sha256: Some(HELLO_SHA),
+            size: Some(50_000_000),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(EXE_NAME), b"older cloudflared").unwrap();
+        // Let a few chunks land in the `.part` file first, then cancel.
+        let checks = AtomicUsize::new(0);
+        let began = std::time::Instant::now();
+
+        let err = install_cloudflared_cancellable(dir.path(), &remote, &mut || {}, &|| {
+            checks.fetch_add(1, Ordering::SeqCst) >= 5
+        })
+        .unwrap_err();
+
+        assert!(
+            matches!(&err, Error::Net(m) if m == DOWNLOAD_CANCELLED),
+            "got {err:?}"
+        );
+        assert!(began.elapsed() < std::time::Duration::from_secs(5));
+        let left: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+        assert!(left.is_empty(), "nothing is left behind: {left:?}");
+    }
+
+    #[test]
+    fn cancelled_before_the_download_fetches_nothing() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET).path("/cloudflared");
+            then.status(200).body("hello");
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut downloads = 0;
+
+        let err = install_cloudflared_cancellable(
+            dir.path(),
+            &served(&server, HELLO_SHA),
+            &mut || downloads += 1,
+            &|| true,
+        )
+        .unwrap_err();
+
+        assert!(matches!(&err, Error::Net(m) if m == DOWNLOAD_CANCELLED));
+        assert_eq!((downloads, mock.calls()), (0, 0));
     }
 
     /// Downloads the real pinned asset for this host and checks its size and hash.

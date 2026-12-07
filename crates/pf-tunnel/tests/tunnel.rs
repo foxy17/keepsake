@@ -167,6 +167,167 @@ async fn drop_kills_child() {
     assert!(wait_until_dead(pid).await, "child {pid} still running");
 }
 
+/// Polls `cond` every 20 ms for up to 5 s.
+async fn wait_for(what: &str, cond: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !cond() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Starts `tunnel` in the background, as the admin handler does.
+fn spawn_start(tunnel: &Arc<TunnelManager>) -> tokio::task::JoinHandle<pf_core::Result<()>> {
+    let tunnel = Arc::clone(tunnel);
+    tokio::spawn(async move { tunnel.start(8471).await })
+}
+
+#[tokio::test]
+async fn stop_cancels_a_start_waiting_for_the_url() {
+    let tunnel = fake("silent"); // never prints a URL; start would wait 30 s
+    let start = spawn_start(&tunnel);
+    wait_for("the child", || {
+        tunnel.child_pid().is_some() && tunnel.state() == TunnelState::Starting
+    })
+    .await;
+    let pid = tunnel.child_pid().unwrap();
+
+    let began = Instant::now();
+    tunnel.stop().await;
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "stop took {:?}",
+        began.elapsed()
+    );
+    assert_eq!(tunnel.state(), TunnelState::Stopped);
+    assert_eq!(tunnel.child_pid(), None);
+    let result = tokio::time::timeout(Duration::from_secs(1), start)
+        .await
+        .expect("start returned")
+        .unwrap();
+    assert!(result.is_err(), "a cancelled start is not a success");
+    assert_eq!(tunnel.state(), TunnelState::Stopped, "not Error");
+    assert!(wait_until_dead(pid).await, "child {pid} still running");
+}
+
+#[tokio::test]
+async fn start_after_a_cancelled_start_works() {
+    let tunnel = fake("slow"); // prints the URL after 2 s
+    let first = spawn_start(&tunnel);
+    wait_for("the first child", || tunnel.child_pid().is_some()).await;
+    let first_pid = tunnel.child_pid().unwrap();
+    tunnel.stop().await;
+    assert!(first.await.unwrap().is_err());
+    assert_eq!(tunnel.state(), TunnelState::Stopped);
+
+    tunnel.start(8471).await.expect("second start");
+    assert_eq!(
+        tunnel.state(),
+        TunnelState::Running {
+            url: FAKE_URL.to_string()
+        }
+    );
+    let pid = tunnel.child_pid().expect("child pid");
+    assert_ne!(pid, first_pid);
+    assert!(
+        wait_until_dead(first_pid).await,
+        "first child still running"
+    );
+    tunnel.stop().await;
+    assert!(wait_until_dead(pid).await, "child {pid} still running");
+}
+
+/// Serves a download that promises `size` bytes, then sends 1 KiB every 10 ms until the
+/// client hangs up. Returns its URL.
+fn trickle_server(size: u64) -> &'static str {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut sock) = conn else { return };
+            std::thread::spawn(move || {
+                let mut req = [0u8; 4096];
+                let _ = sock.read(&mut req);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n");
+                if sock.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                let chunk = [b'x'; 1024];
+                while sock.write_all(&chunk).is_ok() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+        }
+    });
+    Box::leak(format!("http://{addr}/cloudflared").into_boxed_str())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_cancels_a_download_and_deletes_the_partial_file() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let remote = pf_core::models::RemoteFile {
+        name: "cloudflared-test.download",
+        url: trickle_server(50_000_000),
+        sha256: Some("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"),
+        size: Some(50_000_000),
+    };
+    let tunnel = TunnelManager::with_download(bin_dir.path().to_path_buf(), remote);
+    let start = spawn_start(&tunnel);
+    wait_for("Downloading", || tunnel.state() == TunnelState::Downloading).await;
+    let part = bin_dir.path().join("cloudflared-test.download.part");
+    wait_for("the partial file", || part.exists()).await;
+
+    let began = Instant::now();
+    tunnel.stop().await;
+    assert!(
+        began.elapsed() < Duration::from_millis(1500),
+        "stop took {:?}",
+        began.elapsed()
+    );
+    assert_eq!(tunnel.state(), TunnelState::Stopped);
+    let result = tokio::time::timeout(Duration::from_secs(1), start)
+        .await
+        .expect("start returned")
+        .unwrap();
+    assert!(result.is_err(), "a cancelled start is not a success");
+
+    let left: Vec<_> = std::fs::read_dir(bin_dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "nothing is left behind: {left:?}");
+    // The abandoned download must not flip the state back afterwards.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(tunnel.state(), TunnelState::Stopped);
+}
+
+/// Wherever a stop lands relative to a start, the reported state matches reality: `Stopped`
+/// means no child, `Running` means a live one.
+#[tokio::test]
+async fn stop_racing_a_start_leaves_a_consistent_state() {
+    for delay_ms in [0, 20, 80, 110, 150, 300] {
+        let tunnel = fake("ok"); // URL after 100 ms
+        let start = spawn_start(&tunnel);
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        let pid_before_stop = tunnel.child_pid();
+        tunnel.stop().await;
+        let _ = start.await.unwrap();
+        match tunnel.state() {
+            TunnelState::Stopped => assert_eq!(tunnel.child_pid(), None, "delay {delay_ms}"),
+            TunnelState::Running { .. } => {
+                let pid = tunnel.child_pid().expect("a running tunnel has a child");
+                assert!(process_alive(pid), "delay {delay_ms}: child {pid} is gone");
+            }
+            other => panic!("delay {delay_ms}: unexpected state {other:?}"),
+        }
+        if let Some(pid) = pid_before_stop {
+            assert!(wait_until_dead(pid).await, "delay {delay_ms}: child {pid}");
+        }
+        tunnel.stop().await;
+    }
+}
+
 #[cfg(feature = "testing")]
 #[tokio::test]
 async fn fake_manager_runs_without_a_process() {
