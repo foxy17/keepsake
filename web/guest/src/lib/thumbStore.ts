@@ -17,8 +17,14 @@ export const RETRY_AFTER_MAX_MS = 30_000;
 export interface ThumbStore {
   /** The object URL of a thumbnail already in memory, else null. */
   peek(id: number): string | null;
-  /** Asks for a thumbnail; `cb` gets its object URL once. Call the returned function when the tile stops wanting it. */
-  want(id: number, cb: (url: string) => void): () => void;
+  /**
+   * Asks for a thumbnail; `cb` gets its object URL once. Call the returned function when the tile
+   * stops wanting it. `onGiveUp` is called instead, once, when the server still reports the photo
+   * absent after every retry in {@link ABSENT_RETRY_MS} (straight away if that already happened);
+   * the tile can then show a placeholder or fall back to the single-thumbnail URL. The store tries
+   * that photo again only after `evict` or `clear`.
+   */
+  want(id: number, cb: (url: string) => void, onGiveUp?: () => void): () => void;
   /** Forgets these thumbnails, in memory and in the persistent cache. */
   evict(ids: Iterable<number>): void;
   /** Forgets everything, in memory and in the persistent cache, and drops pending work. */
@@ -30,6 +36,8 @@ export interface ThumbStore {
 interface Batch {
   /** Requested ids not delivered yet, in the order they were asked for. */
   pending: Set<number>;
+  /** Each id's eviction epoch when the batch started; a record for an id evicted since is dropped. */
+  epochs: Map<number, number>;
   ctrl: AbortController;
 }
 
@@ -38,6 +46,17 @@ type Timer = ReturnType<typeof setTimeout>;
 /** Each subscription is its own object, so the same callback can want an id twice. */
 interface Sub {
   cb: (url: string) => void;
+  onGiveUp?: () => void;
+}
+
+/** Runs a caller's callback; one that throws is reported and does not stop the store's own work. */
+function safely(fn: () => void) {
+  try {
+    fn();
+  } catch (e) {
+    if (typeof globalThis.reportError === 'function') globalThis.reportError(e);
+    else console.error(e);
+  }
 }
 
 export function createThumbStore(deps: {
@@ -71,12 +90,20 @@ export function createThumbStore(deps: {
 
   let flushTimer: Timer | null = null;
   let backoffTimer: Timer | null = null;
+  /** When the running backoff ends (`Date.now()` time). */
+  let backoffUntil = 0;
   let failures = 0;
   /** Set by a fatal error; the next `want` clears it. */
   let stopped = false;
   let disposed = false;
   /** Goes up on `clear` and `dispose`, so work started before is ignored when it finishes. */
   let generation = 0;
+  /**
+   * Goes up for an id each time it is evicted, so a cache read or batch record that was already on
+   * its way is dropped instead of bringing the evicted thumbnail back.
+   */
+  const epochs = new Map<number, number>();
+  const epochOf = (id: number) => epochs.get(id) ?? 0;
 
   const tracked = (id: number) => looking.has(id) || queued.has(id) || inBatch.has(id) || absentTimers.has(id);
   const gaveUp = (id: number) => (absentTries.get(id) ?? 0) >= ABSENT_RETRY_MS.length && !absentTimers.has(id);
@@ -84,13 +111,14 @@ export function createThumbStore(deps: {
   function lookup(id: number) {
     looking.add(id);
     const gen = generation;
+    const epoch = epochOf(id);
     void cacheReady
       .then((c) => (c ? c.get(deps.key(id)) : null))
       .catch(() => null)
       .then((blob) => {
         if (gen !== generation) return;
         looking.delete(id);
-        if (blob) deliver(id, blob, false);
+        if (blob && epochOf(id) === epoch) deliver(id, blob, false);
         else if (subs.has(id)) enqueue([id]);
       });
   }
@@ -123,7 +151,11 @@ export function createThumbStore(deps: {
   }
 
   function start(ids: number[]) {
-    const batch: Batch = { pending: new Set(ids), ctrl: new AbortController() };
+    const batch: Batch = {
+      pending: new Set(ids),
+      epochs: new Map(ids.map((id) => [id, epochOf(id)])),
+      ctrl: new AbortController(),
+    };
     const gen = generation;
     inflight.add(batch);
     for (const id of ids) inBatch.set(id, batch);
@@ -132,10 +164,8 @@ export function createThumbStore(deps: {
       .fetchBatch(
         ids,
         (id, jpeg) => {
-          if (gen !== generation || !batch.pending.delete(id)) return;
-          inBatch.delete(id);
-          if (jpeg) deliver(id, jpeg, true);
-          else absent(id);
+          if (gen !== generation || !batch.pending.has(id)) return;
+          received(batch, id, jpeg);
           abortIfUnwanted(batch);
         },
         opts,
@@ -146,7 +176,7 @@ export function createThumbStore(deps: {
           end(batch);
           failures = 0;
           // A batch that finished without some of its ids: treat them as absent.
-          for (const id of batch.pending) absent(id);
+          for (const id of [...batch.pending]) received(batch, id, null);
           flush();
         },
         (e: unknown) => {
@@ -156,14 +186,26 @@ export function createThumbStore(deps: {
           if (batch.ctrl.signal.aborted) {
             flush();
           } else if (isTransient(e) || (e instanceof ApiError && e.code === 'busy')) {
-            failures++;
             backOff(e);
           } else if (!stopped) {
             stopped = true;
-            deps.onFatal?.(e);
+            safely(() => deps.onFatal?.(e));
           }
         },
       );
+  }
+
+  function received(batch: Batch, id: number, jpeg: Blob | null) {
+    batch.pending.delete(id);
+    if (inBatch.get(id) === batch) inBatch.delete(id);
+    if (epochOf(id) !== batch.epochs.get(id)) {
+      // Evicted while on its way: drop it and ask again for whoever still wants it.
+      if (subs.has(id)) enqueue([id]);
+    } else if (jpeg) {
+      deliver(id, jpeg, true);
+    } else {
+      absent(id);
+    }
   }
 
   function end(batch: Batch) {
@@ -171,13 +213,23 @@ export function createThumbStore(deps: {
     for (const id of batch.pending) if (inBatch.get(id) === batch) inBatch.delete(id);
   }
 
+  /**
+   * Waits before the next batch. A batch failing while a backoff runs was sent before it, so it is
+   * the same failure (one dropped connection fails both batches): it does not count again, and it
+   * can only push the end of the backoff later, never earlier.
+   */
   function backOff(e: unknown) {
+    const running = backoffTimer !== null;
+    if (!running) failures++;
     const retryAfter = e instanceof ApiError ? e.retryAfterSecs : undefined;
     const delay =
       retryAfter != null
         ? Math.min(retryAfter * 1000, RETRY_AFTER_MAX_MS) * (1 + 0.25 * Math.random())
         : Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1)) * (0.5 + 0.5 * Math.random());
+    const until = Date.now() + delay;
+    if (running && until <= backoffUntil) return;
     if (backoffTimer !== null) clearTimeout(backoffTimer);
+    backoffUntil = until;
     backoffTimer = setTimeout(() => {
       backoffTimer = null;
       flush();
@@ -201,12 +253,18 @@ export function createThumbStore(deps: {
     if (store) persistent?.put(deps.key(id), jpeg);
     const waiting = subs.get(id);
     subs.delete(id);
-    if (waiting) for (const sub of waiting) sub.cb(url);
+    if (waiting) for (const sub of waiting) safely(() => sub.cb(url));
   }
 
   function absent(id: number) {
     const tries = absentTries.get(id) ?? 0;
-    if (tries >= ABSENT_RETRY_MS.length || !subs.has(id)) return;
+    const waiting = subs.get(id);
+    if (!waiting) return;
+    if (tries >= ABSENT_RETRY_MS.length) {
+      subs.delete(id);
+      for (const sub of waiting) if (sub.onGiveUp) safely(sub.onGiveUp);
+      return;
+    }
     absentTries.set(id, tries + 1);
     absentTimers.set(
       id,
@@ -227,6 +285,7 @@ export function createThumbStore(deps: {
   /** Revokes and forgets these ids in memory and in the persistent cache. */
   function forget(ids: number[]) {
     for (const id of ids) {
+      epochs.set(id, epochOf(id) + 1);
       const url = mem.get(id);
       if (url !== undefined) URL.revokeObjectURL(url);
       mem.delete(id);
@@ -244,6 +303,7 @@ export function createThumbStore(deps: {
     for (const timer of absentTimers.values()) clearTimeout(timer);
     absentTimers.clear();
     absentTries.clear();
+    epochs.clear();
     for (const batch of inflight) batch.ctrl.abort();
     inflight.clear();
     inBatch.clear();
@@ -261,20 +321,24 @@ export function createThumbStore(deps: {
   return {
     peek: (id) => mem.get(id) ?? null,
 
-    want(id, cb) {
+    want(id, cb, onGiveUp) {
       const url = mem.get(id);
       if (url !== undefined) {
         cb(url);
         return () => {};
       }
       if (disposed) return () => {};
+      if (gaveUp(id)) {
+        onGiveUp?.();
+        return () => {};
+      }
       let set = subs.get(id);
       if (!set) {
         set = new Set();
         subs.set(id, set);
-        if (!tracked(id) && !gaveUp(id)) lookup(id);
+        if (!tracked(id)) lookup(id);
       }
-      const sub: Sub = { cb };
+      const sub: Sub = { cb, onGiveUp };
       set.add(sub);
       if (stopped) {
         stopped = false;

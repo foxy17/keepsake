@@ -1,4 +1,4 @@
-import { ThumbParser } from './thumbWire';
+import { BadBatchError, ThumbParser } from './thumbWire';
 
 /** A batch body: `KST1`, count (u16 BE), then id (u64 BE), length (u32 BE) and bytes per record. */
 function batchBody(records: [number, number[] | null][], magic = 'KST1'): Uint8Array {
@@ -80,6 +80,6 @@ describe('ThumbParser', () => {
 
   it('throws on a wrong magic', () => {
     const { parser } = collect();
-    expect(() => parser.push(batchBody(records, 'HTML'))).toThrow();
+    expect(() => parser.push(batchBody(records, 'HTML'))).toThrow(BadBatchError);
   });
 });

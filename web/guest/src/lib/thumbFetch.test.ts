@@ -152,6 +152,53 @@ describe('httpThumbBatch', () => {
     expect(got).toEqual([1]);
   });
 
+  it('rejects a body that is not a batch with an ApiError and releases the connection', async () => {
+    const cancel = vi.fn();
+    stubFetch(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('<html>Sign in to the Wi-Fi</html>'));
+            },
+            cancel,
+          }),
+          { status: 200 },
+        ),
+    );
+    const e = await httpThumbBatch('/b', () => 0)([1], () => {}).catch((e: unknown) => e);
+    expect(e).toBeInstanceOf(ApiError);
+    expect(e).toMatchObject({ status: 200, code: 'bad_batch' });
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it('passes on an error thrown by onThumb and releases the connection', async () => {
+    const cancel = vi.fn();
+    const body = batchBody([
+      [1, [1]],
+      [2, [2]],
+    ]);
+    stubFetch(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(body.slice(0, 19));
+            },
+            cancel,
+          }),
+          { status: 200 },
+        ),
+    );
+    const boom = new Error('tile broke');
+    await expect(
+      httpThumbBatch('/b', () => 0)([1, 2], () => {
+        throw boom;
+      }),
+    ).rejects.toBe(boom);
+    expect(cancel).toHaveBeenCalled();
+  });
+
   it('rejects with network when reading the body fails', async () => {
     const body = batchBody([[1, [1]]]);
     stubFetch(

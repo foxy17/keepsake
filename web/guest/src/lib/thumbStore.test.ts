@@ -54,7 +54,7 @@ let urls = 0;
 let stores: ThumbStore[] = [];
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   vi.spyOn(Math, 'random').mockReturnValue(1);
   urls = 0;
   URL.createObjectURL = vi.fn(() => `blob:${++urls}`);
@@ -298,6 +298,57 @@ describe('createThumbStore', () => {
     expect(calls[10].ids).toEqual([1]);
   });
 
+  it('counts one failure of two batches at once only once', async () => {
+    const { store, calls } = setup();
+    store.want(1, () => {});
+    await advance(20);
+    store.want(2, () => {});
+    await advance(20);
+    expect(calls).toHaveLength(2);
+    calls[0].reject(new ApiError(0, 'network', ''));
+    calls[1].reject(new ApiError(0, 'network', ''));
+    await advance(999);
+    expect(calls).toHaveLength(2);
+    await advance(1);
+    expect(calls).toHaveLength(3);
+    expect([...calls[2].ids].sort()).toEqual([1, 2]);
+    // Failure 2, not 3: the wait doubles once.
+    calls[2].reject(new ApiError(0, 'network', ''));
+    await advance(1999);
+    expect(calls).toHaveLength(3);
+    await advance(1);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('never cuts a Retry-After short when another batch fails', async () => {
+    const { store, calls } = setup();
+    store.want(1, () => {});
+    await advance(20);
+    store.want(2, () => {});
+    await advance(20);
+    calls[0].reject(new ApiError(429, 'busy', '', 3));
+    calls[1].reject(new ApiError(0, 'network', ''));
+    await advance(3749);
+    expect(calls).toHaveLength(2);
+    await advance(1);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('lets a later, longer Retry-After extend a running backoff', async () => {
+    const { store, calls } = setup();
+    store.want(1, () => {});
+    await advance(20);
+    store.want(2, () => {});
+    await advance(20);
+    calls[0].reject(new ApiError(0, 'network', ''));
+    await advance(500);
+    calls[1].reject(new ApiError(429, 'busy', '', 3));
+    await advance(3749);
+    expect(calls).toHaveLength(2);
+    await advance(1);
+    expect(calls).toHaveLength(3);
+  });
+
   it('starts no other batch while backing off', async () => {
     const { store, calls } = setup();
     store.want(1, () => {});
@@ -329,6 +380,96 @@ describe('createThumbStore', () => {
     calls[3].resolve();
     await advance(60_000);
     expect(calls).toHaveLength(4);
+  });
+
+  it('tells a tile when it gave up on a thumbnail', async () => {
+    const { store, calls } = setup();
+    const cb = vi.fn();
+    const onGiveUp = vi.fn();
+    store.want(1, cb, onGiveUp);
+    await advance(20);
+    for (let n = 0; n < 3; n++) {
+      calls[n].deliver([1], true);
+      calls[n].resolve();
+      await advance(10_000);
+      expect(onGiveUp).not.toHaveBeenCalled();
+    }
+    calls[3].deliver([1], true);
+    calls[3].resolve();
+    expect(onGiveUp).toHaveBeenCalledTimes(1);
+    expect(cb).not.toHaveBeenCalled();
+
+    // Asking again gets the same answer at once, with no request.
+    const again = vi.fn();
+    store.want(1, () => {}, again);
+    expect(again).toHaveBeenCalledTimes(1);
+    await advance(60_000);
+    expect(calls).toHaveLength(4);
+
+    // Evicting forgets that, so the next want asks the server again.
+    store.evict([1]);
+    store.want(1, () => {});
+    await advance(20);
+    expect(calls).toHaveLength(5);
+  });
+
+  it('keeps going when a subscriber throws', async () => {
+    const reportError = vi.fn();
+    vi.stubGlobal('reportError', reportError);
+    const onFatal = vi.fn();
+    const { store, calls, cache } = setup({ onFatal });
+    const boom = new Error('tile broke');
+    const ok1 = vi.fn();
+    const ok2 = vi.fn();
+    store.want(1, () => {
+      throw boom;
+    });
+    store.want(1, ok1);
+    store.want(2, ok2);
+    await advance(20);
+    calls[0].deliver();
+    calls[0].resolve();
+    await advance(10_000);
+    expect(ok1).toHaveBeenCalledWith('blob:1');
+    expect(ok2).toHaveBeenCalledWith('blob:2');
+    expect(reportError).toHaveBeenCalledWith(boom);
+    expect(cache.put).toHaveBeenCalledTimes(2);
+    expect(onFatal).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('drops a thumbnail evicted while its batch is in flight', async () => {
+    const { store, calls, map } = setup();
+    const cb = vi.fn();
+    store.want(1, cb);
+    await advance(20);
+    store.evict([1]);
+    calls[0].deliver();
+    calls[0].resolve();
+    await advance(0);
+    expect(store.peek(1)).toBeNull();
+    expect(map.size).toBe(0);
+    expect(cb).not.toHaveBeenCalled();
+
+    // Its subscriber still wants it, so it is asked for again.
+    await advance(20);
+    expect(calls.map((c) => c.ids)).toEqual([[1], [1]]);
+    calls[1].deliver();
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(store.peek(1)).not.toBeNull();
+    expect(map.has(key(1))).toBe(true);
+  });
+
+  it('drops a thumbnail evicted while it is read from the persistent cache', async () => {
+    const { store, calls, map } = setup();
+    map.set(key(1), new Blob(['old']));
+    const cb = vi.fn();
+    store.want(1, cb);
+    store.evict([1]);
+    await advance(20);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(cb).not.toHaveBeenCalled();
+    expect(calls.map((c) => c.ids)).toEqual([[1]]);
   });
 
   it('does not retry an absent thumbnail nobody wants', async () => {

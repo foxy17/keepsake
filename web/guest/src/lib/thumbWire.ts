@@ -1,5 +1,13 @@
 import { THUMB_BATCH_MAGIC } from '@photofinder/shared';
 
+/** The body does not start with the batch magic: something other than the gallery answered. */
+export class BadBatchError extends Error {
+  constructor() {
+    super('not a thumbnail batch');
+    this.name = 'BadBatchError';
+  }
+}
+
 const HEADER_LEN = 6; // magic (4) + count (u16)
 const RECORD_HEADER_LEN = 12; // id (u64) + length (u32)
 
@@ -25,7 +33,7 @@ export class ThumbParser {
     return this.count >= 0 && this.delivered === this.count;
   }
 
-  /** Feed the next piece of the body. Throws on a wrong magic. */
+  /** Feed the next piece of the body. Throws {@link BadBatchError} on a wrong magic. */
   push(chunk: Uint8Array): void {
     let at = 0;
     while (at < chunk.length && !this.done) {
@@ -33,7 +41,7 @@ export class ThumbParser {
         at = this.fillHead(chunk, at, HEADER_LEN);
         if (this.headLen < HEADER_LEN) return;
         for (let i = 0; i < 4; i++) {
-          if (this.head[i] !== THUMB_BATCH_MAGIC.charCodeAt(i)) throw new Error('not a thumbnail batch');
+          if (this.head[i] !== THUMB_BATCH_MAGIC.charCodeAt(i)) throw new BadBatchError();
         }
         this.count = new DataView(this.head.buffer).getUint16(4);
         this.headLen = 0;
