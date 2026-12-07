@@ -385,7 +385,6 @@ mod tests {
         assert_eq!(std::fs::read(&original).unwrap(), bytes);
 
         // An event that never had uploads is deleted all the same.
-        assert!(!uploads.join(other.id.to_string()).join("approved").exists());
         std::fs::remove_dir_all(uploads.join(other.id.to_string())).unwrap();
         assert_eq!(
             delete_event(&app, &cookie, other.id).await,

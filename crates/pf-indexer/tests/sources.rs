@@ -142,6 +142,31 @@ async fn an_unreadable_uploads_folder_drops_nothing() {
 }
 
 #[tokio::test]
+async fn an_unreadable_uploads_subfolder_is_reported_as_guest_uploads() {
+    let e = env();
+    png(&e.photos, "a.png", RED, RED);
+    let hidden = approved_png(&e, "3-asha/9-x.png", GREEN, GREEN);
+    index(&e).await;
+    let before = photo_paths(&e);
+
+    let sub = e.approved().join("3-asha");
+    if !deny_read(&sub) {
+        return;
+    }
+    let new = approved_png(&e, "4-ravi/10-y.png", BLUE, BLUE);
+    e.mgr.start(e.event).unwrap();
+    let s = wait_state(&e.mgr, e.event, IndexState::Error).await;
+    allow_read(&sub);
+    let msg = s.message.unwrap();
+    assert!(msg.contains("guest uploads"), "{msg}");
+    assert!(!msg.contains("photo folder"), "{msg}");
+    // The upload under the unreadable folder is kept; the new one was indexed.
+    let after = paths(&e);
+    assert!(after.contains(&hidden) && after.contains(&new), "{after:?}");
+    assert!(before.iter().all(|b| photo_paths(&e).contains(b)));
+}
+
+#[tokio::test]
 async fn an_empty_photo_folder_still_refuses_with_uploads_present() {
     let e = env();
     png(&e.photos, "a.png", RED, RED);

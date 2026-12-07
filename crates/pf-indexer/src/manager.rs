@@ -568,7 +568,8 @@ fn scan(
 
 /// The approved uploads folder `approved`, diffed against the upload photos and errors. When it
 /// does not exist (nothing approved yet) or cannot be read, nothing is listed and no upload is
-/// reported missing, as for an unreadable part of the photo folder.
+/// reported missing, as for an unreadable part of the photo folder. Unreadable items are
+/// counted in `unreadable_uploads` only.
 fn scan_uploads(
     approved: &Path,
     known: &[&PhotoFile],
@@ -576,7 +577,12 @@ fn scan_uploads(
     redo: &dyn Fn(&PhotoFile) -> bool,
 ) -> Scanned {
     match scan::list_files(approved, &[]) {
-        Ok(listing) => scan::diff_listing(listing.prefixed(UPLOAD_PREFIX), known, errors, redo),
+        Ok(listing) => {
+            let mut s = scan::diff_listing(listing.prefixed(UPLOAD_PREFIX), known, errors, redo);
+            // An unreadable part of the uploads folder is not one of the photo folder.
+            s.unreadable_uploads = std::mem::take(&mut s.unreadable);
+            s
+        }
         Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
             if !known.is_empty() {
                 tracing::warn!(

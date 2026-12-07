@@ -323,3 +323,41 @@ pub fn one_hot(i: usize) -> Vec<f32> {
     v[i] = 1.0;
     v
 }
+
+/// Denies everyone read access to `dir` (undone by [`allow_read`]). Returns `false` when the
+/// test runs with privileges that bypass it (e.g. root): then access is restored and there is
+/// nothing to test.
+pub fn deny_read(dir: &Path) -> bool {
+    #[cfg(windows)]
+    let ok = std::process::Command::new("icacls")
+        .arg(dir)
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(RX)"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    #[cfg(unix)]
+    let ok = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).is_ok()
+    };
+    assert!(ok, "could not deny access to {}", dir.display());
+    if fs::read_dir(dir).is_ok() {
+        allow_read(dir);
+        return false;
+    }
+    true
+}
+
+pub fn allow_read(dir: &Path) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("icacls")
+        .arg(dir)
+        .args(["/remove:d", "*S-1-1-0"])
+        .output();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
+    }
+}
