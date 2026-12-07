@@ -25,7 +25,7 @@ use tower_http::trace::TraceLayer;
 use crate::client::TrustPrivateProxy;
 use crate::config::{ServerConfig, StoredSettings, Surface, keys};
 use crate::error::{ApiError, db};
-use crate::models_task::{ModelsJob, load_models};
+use crate::models_task::{ExtrasJob, ModelsJob, load_extras, load_models};
 use crate::state::AppState;
 use crate::{admin, assets, counting, guest, inflight};
 
@@ -190,8 +190,8 @@ fn open_in_browser(url: &str) {
 ///
 /// Creates `data_dir`, opens `photofinder.db`, loads or creates the cookie key, reads the stored
 /// settings (command-line values win), binds both listeners (failing with a clear message if a
-/// port is taken), starts loading the face models in the background, prints the URLs and opens
-/// the dashboard. On Ctrl+C the tunnel is stopped and in-flight requests get a few seconds.
+/// port is taken), starts loading the face models (and the extra models when they are switched
+/// on) in the background, prints the URLs and opens the dashboard. On Ctrl+C the tunnel is stopped and in-flight requests get a few seconds.
 pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     std::fs::create_dir_all(&cfg.data_dir)?;
     cfg.data_dir = std::path::absolute(&cfg.data_dir)?;
@@ -227,6 +227,15 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
         use_directml: settings.use_directml,
         threads,
     }));
+    if settings.extra_models {
+        tokio::spawn(load_extras(ExtrasJob {
+            slot: state.grader.clone(),
+            tracker: state.extras.clone(),
+            models_dir: cfg.models_dir.clone(),
+            fake: cfg.fake_analyzer,
+            threads,
+        }));
+    }
 
     let admin_url = format!("http://localhost:{}/admin/", cfg.port);
     println!(

@@ -61,6 +61,8 @@ pub struct StoredSettings {
     pub index_threads: u32,
     pub use_directml: bool,
     pub expose_admin: bool,
+    /// The extra photo analysis models (eyes, quality, smile) are switched on. Off when absent.
+    pub extra_models: bool,
 }
 
 impl StoredSettings {
@@ -83,12 +85,14 @@ impl StoredSettings {
         // matching embeddings (cos 0.9998); it falls back to the CPU by itself when unavailable.
         let use_directml = parse_bool(store.get_setting(keys::USE_DIRECTML)?, cfg!(windows));
         let expose_admin = parse_bool(store.get_setting(keys::EXPOSE_ADMIN)?, false);
+        let extra_models = parse_bool(store.get_setting(keys::EXTRA_MODELS)?, false);
         Ok(Self {
             port,
             detector_model,
             index_threads,
             use_directml,
             expose_admin,
+            extra_models,
         })
     }
 }
@@ -136,18 +140,21 @@ mod tests {
         assert!((1..=16).contains(&s.index_threads));
         assert_eq!(s.use_directml, cfg!(windows));
         assert!(!s.expose_admin);
+        assert!(!s.extra_models);
 
         store.set_setting("port", "9000").unwrap();
         store.set_setting("detector_model", "scrfd_2_5g").unwrap();
         store.set_setting("index_threads", "3").unwrap();
         store.set_setting("use_directml", "false").unwrap();
         store.set_setting("expose_admin", "true").unwrap();
+        store.set_setting("extra_models", "true").unwrap();
         let s = StoredSettings::load(&store).unwrap();
         assert_eq!(s.port, 9000);
         assert_eq!(s.detector_model, DetectorModel::Scrfd2_5g);
         assert_eq!(s.index_threads, 3);
         assert!(!s.use_directml);
         assert!(s.expose_admin);
+        assert!(s.extra_models);
 
         // Garbage falls back to the defaults instead of failing startup.
         store.set_setting("port", "banana").unwrap();
