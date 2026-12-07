@@ -18,7 +18,7 @@
 - Photo ids and face ids of already-indexed photos never change. The backfill fills columns on existing rows; it never inserts or deletes a photo or a face.
 - Nothing is ever deleted from, or written to, the couple's photo folder. Docker keeps mounting it read-only. Hiding is reversible and per event.
 - A score never removes a photo from a guest's own matches. In a guest's own matches a burst may collapse behind "+N similar"; nothing is hidden, and select-all and zip there include every frame.
-- Cleanup and people data never change the access rule (`accessible_photo`): a hidden or collapsed photo is still opened by id exactly as today.
+- Cleanup never changes the access rule (`accessible_photo`): a hidden or collapsed photo is still opened by id exactly as today. People data widen it only through a live person or family link and a guest's own family selfies (pre-flight F16).
 - Guests never get a list of people or faces. No guest route returns a person id, a person name (except the label of the link they entered through) or a face crop.
 - No new per-photo guest request. Burst and hidden data ride in `GET /photos`. Uploads are capped at `UPLOADS_IN_FLIGHT_MAX = 4` server-wide and one per guest.
 - Guest uploads are JPEG and PNG only, decided by content. Guest bytes never reach libheif: uploads are decoded only with `pf_imaging::decode_oriented`.
@@ -83,6 +83,50 @@ One line each. Where the spec says "left to the builder" the ruling is final for
 | "Add a family member" | Another selfie, as the spec says (the research's "pick a face from a photo" is not built). At most 6 members. |
 | Labelled fixture set | Built by the fake analyzer from marker pixels (bursts, a blink, a blurry face), plus real-model checks on the sample event. There is no real photo of a blink with a known licence; the computer-use checkpoint covers that by eye. |
 | Phone dock | The event page gets two more tabs (People, Uploads). The per-photo analysis panel lives in the Photos tab. |
+
+---
+
+## Pre-flight rulings (2026-12-08, binding; they override task text where they differ)
+
+Full scan: `.superpowers/sdd/2026-12-07-people-uploads-expiry-cleanup/preflight.md`.
+
+- **F1 (T8/T9):** `changing_the_background_ratio_regroups` moves from Task 8 to Task 9. Task 8 keeps the `recompute_cleanup` call.
+- **F2 (T21/T25):** `changing_grouping_settings_asks_for_a_regroup` moves from Task 21 to Task 25. Task 25 gains `crates/pf-server/src/admin/events.rs`. The test asserts one definite outcome.
+- **F3 (T14/T15/T16):** Task 14 adds `pub type PersonKey = i64;` to `pf-people/src/lib.rs`. Task 15 does not define it.
+- **F4 (T19):** Task 19 gains `crates/pf-indexer/src/lib.rs`, for `mod people;`. `a_correction_during_regroup_is_not_lost` lives in a `#[cfg(test)] mod tests` inside `people.rs`, and the functions stay `pub(crate)`.
+- **F5 (T5/T9):** the caller supplies `face_signals`' `rel_sizes`:
+  - indexing passes sizes from its own boxes;
+  - the backfill passes sizes computed over the stored boxes for the matched faces.
+- **F6 (T5/T9):** `graded` is true when a grader was present and did not fail, even if no face was passed to it. Task 9's `the_backfill_grades_ungraded_photos_once_the_models_are_on` includes a faceless photo.
+- **F7 (T0/T17):**
+  - Task 0 fills `AdminPhoto.burst_id` and `hidden` from `PhotoRow`.
+  - Task 17 gains `crates/pf-server/src/admin/events.rs` and fills `unhidden`.
+- **F8 (T0/T14):** the contract tasks may touch any file where a struct literal gained a field, adding only that field with its neutral value.
+- **F9 (T12/T13/T25):**
+  - E2E asserts on the burst trio only: that copy's strip has exactly three frames and one "Best", and the filter lists at least 3.
+  - Task 12 copies the sample photos with `preserveTimestamps`.
+  - Task 13 records how many other bursts the sample event produces.
+- **F10:** the background-ratio regroup test (now in Task 9) builds its two images by hand, with different patterns away from the corners, so their dHash distance is over 14.
+- **F11:** a Locked event that has expired keeps 403 `event_locked` on `POST /enter`. A 410 applies to sessions of an expired Open or Locked event, and to `POST /enter` on an expired Open event.
+- **F12:** tests with one definite expected result:
+  - Task 17 only adds `collapse.rs` to the guard list.
+  - Task 21's ambiguous test is gone (see F2).
+  - Task 25 seeds its conditions: two extra photo sets that share people, and one blurred copy made in the test. Each flow then has one expected result.
+- **F13 (T4/T5/T9/T19):** Task 4 creates `crates/pf-indexer/tests/common/mod.rs` with the `Env` helpers (plus `uploads_dir`). Tasks 5, 9 and 19 use `mod common;` and do not copy the helpers. `tests/indexer.rs` stays untouched.
+- **F14:** a web task with new visible UI may create one CSS file next to each component it owns and import it there. No task edits an existing stylesheet. Task 24 builds its toast inside `Gallery.tsx`.
+- **F15 (T10/T24):** every new gallery-menu entry also gets a control in the desktop header: Add your photos, Add a family member, Remove family members, Find my photos.
+- **F16:** Global Constraint reworded (done above).
+- **F17 (T10/T14):** Task 10 runs the 320 px smoke test before committing. If the dock overflows, Task 10 reports it, and Task 14 fixes it with shorter labels or a scrolling dock.
+- **F18 small points:**
+  - a. Empty-module re-exports use `#[allow(unused_imports)]`.
+  - b. `safe_name` and `guest_folder` trim after cutting and prefix `_` to Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9). Both cases are tested in `names_are_sanitised_and_unique` (Task 7).
+  - c. Task 17 adds `guest/uploads.rs` to `guest_code_uses_only_shared_photo_queries`.
+  - d. `AnalysisPanel` formats an EXIF time in UTC and a file time in local time (Task 11).
+  - e. Task 4 adds `#[doc(hidden)] pub fn waiting(&self, event: EventId) -> bool` to `IndexManager`.
+  - f. Task 4 keeps `scan::diff`'s signature and merges the two listings in `manager.rs`.
+  - g. Task 14 also bumps `exclusion_rev` on `bg_face_ratio`. Faces that become main subjects keep NULL extras, which is accepted and noted in the README.
+  - h. Task 21's face-crop route handler lives in `admin/people.rs` and calls `faces::face_crop`.
+  - i. `LinkList` (Task 23) polls `api.tunnel()` and joins `url` with `ShareLink.path`. When the tunnel is off it shows the path alone.
 
 ---
 
@@ -793,7 +837,7 @@ pub struct Photo { pub image: RgbImage, pub heic: Option<HeicMeta>,
 /// Signals for every face of one photo, and whether the grader ran. `grader` is asked only for
 /// main subjects (by `bg_face_ratio`) whose box short side is at least GRADE_MIN_FACE_PX. A
 /// grader error is logged and gives `FaceExtras::default()` for all, and `false`.
-pub(crate) fn face_signals(img: &RgbImage, faces: &[AnalyzedFace], grader: Option<&dyn FaceGrader>, bg_face_ratio: f32) -> (Vec<FaceSignals>, bool);
+pub(crate) fn face_signals(img: &RgbImage, faces: &[AnalyzedFace], rel_sizes: &[f32], grader: Option<&dyn FaceGrader>, bg_face_ratio: f32) -> (Vec<FaceSignals>, bool); // pre-flight F5: one rel_size per face, supplied by the caller
 pub(crate) fn photo_signals(img: &RgbImage, exif_time: Option<i64>, mtime_ms: i64, graded: bool) -> PhotoSignals;
 
 // pf-store/src/analysis.rs
