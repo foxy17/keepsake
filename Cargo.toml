@@ -36,6 +36,8 @@ hex = "0.4.3"
 http-body-util = "0.1.5"
 httpmock = "0.9.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# Thumbnails, previews and the phone cover: 4:2:0 chroma with optimised Huffman tables.
+jpeg-encoder = "0.6.1"
 kamadak-exif = "0.6.2"
 # HEIC decoding (feature `heic`). v1_17 = the oldest libheif we build against (Ubuntu noble).
 libheif-rs = { version = "3.0.0", default-features = false, features = ["v1_17"] }
