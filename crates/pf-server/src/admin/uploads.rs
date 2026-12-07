@@ -175,39 +175,45 @@ pub(crate) async fn decide(
     let mut seen = HashSet::new();
     let mut changed = 0u32;
     let mut approved = false;
-    for uid in req.ids.into_iter().filter(|uid| seen.insert(*uid)) {
-        let Some(row) = db(&state, move |s| s.get_upload(id, uid)).await? else {
-            continue;
-        };
-        if row.status != UploadStatus::Pending {
-            continue;
-        }
-        let (file, thumb) = pending_files(&state, &row);
-        if req.approve {
-            let rel_path = match move_to_approved(&state, &row).await {
-                Ok(rel_path) => rel_path,
-                Err(e) => {
-                    tracing::warn!("upload {uid} of event {id} not approved: {e}");
-                    continue;
-                }
+    let decided: ApiResult<()> = async {
+        for uid in req.ids.into_iter().filter(|uid| seen.insert(*uid)) {
+            let Some(row) = db(&state, move |s| s.get_upload(id, uid)).await? else {
+                continue;
             };
-            if db(&state, move |s| {
-                s.decide_upload(id, uid, Some(&rel_path), now())
-            })
-            .await?
-            {
-                changed += 1;
-                approved = true;
+            if row.status != UploadStatus::Pending {
+                continue;
             }
-        } else if db(&state, move |s| s.decide_upload(id, uid, None, now())).await? {
-            changed += 1;
-            remove_quietly(&file).await;
+            let (file, thumb) = pending_files(&state, &row);
+            if req.approve {
+                let rel_path = match move_to_approved(&state, &row).await {
+                    Ok(rel_path) => rel_path,
+                    Err(e) => {
+                        tracing::warn!("upload {uid} of event {id} not approved: {e}");
+                        continue;
+                    }
+                };
+                if db(&state, move |s| {
+                    s.decide_upload(id, uid, Some(&rel_path), now())
+                })
+                .await?
+                {
+                    changed += 1;
+                    approved = true;
+                }
+            } else if db(&state, move |s| s.decide_upload(id, uid, None, now())).await? {
+                changed += 1;
+                remove_quietly(&file).await;
+            }
+            remove_quietly(&thumb).await;
         }
-        remove_quietly(&thumb).await;
+        Ok(())
     }
+    .await;
+    // Also when the batch failed partway: what was approved before the failure is indexed.
     if approved {
         state.indexer.start_when_free(id);
     }
+    decided?;
     let pending_count = db(&state, move |s| s.count_uploads(id, UploadStatus::Pending)).await?;
     Ok(Json(UploadDecision {
         changed,

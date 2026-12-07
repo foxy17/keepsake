@@ -32,7 +32,7 @@ use crate::error::{ApiError, ApiResult, db, now};
 use crate::expiry::uploads_open;
 use crate::inflight::TunnelBudget;
 use crate::state::AppState;
-use crate::uploads::{GateBusy, safe_name, sniff};
+use crate::uploads::{GateBusy, UploadPermit, safe_name, sniff};
 
 /// Bytes [`sniff`] needs to tell a PNG (the longer of the two signatures).
 const SNIFF_BYTES: usize = 8;
@@ -144,8 +144,9 @@ pub(super) async fn receive(
             5,
         ));
     }
-    // Held until the response is sent or the request is dropped.
-    let _permit = state
+    // Held until the decode and the insert have finished, even if the guest leaves before:
+    // it moves into the blocking decode and then into `save`.
+    let permit = state
         .upload_gate
         .try_enter(guest.id)
         .map_err(|busy| match busy {
@@ -166,9 +167,10 @@ pub(super) async fn receive(
     let pending = pending_dir(&state.uploads_dir(), event.id);
     let part = receive_part(&mut multipart, &pending, event).await?;
     let path = part.file.0.clone();
-    let checked = tokio::task::spawn_blocking(move || check_image(&path))
+    let (checked, permit) = tokio::task::spawn_blocking(move || (check_image(&path), permit))
         .await
-        .map_err(ApiError::internal)??;
+        .map_err(ApiError::internal)?;
+    let checked = checked?;
 
     let new = NewUpload {
         event_id: event.id,
@@ -189,6 +191,7 @@ pub(super) async fn receive(
         new,
         checked.thumb,
         client,
+        permit,
     ))
     .await
     .map_err(ApiError::internal)??;
@@ -204,7 +207,8 @@ pub(super) async fn receive(
 
 /// Adds the row, renames the part file to `pending/<id>.<ext>`, writes `pending/<id>.thumb.jpg`
 /// and logs the upload; the upload's id. If a file step fails, the row and both files are
-/// removed again: 503 `storage`.
+/// removed again: 503 `storage`. The guest's upload slot is held until it returns, so their
+/// next upload counts this one.
 async fn save(
     state: AppState,
     pending: PathBuf,
@@ -212,6 +216,7 @@ async fn save(
     new: NewUpload,
     thumb_bytes: Vec<u8>,
     client: ClientInfo,
+    _permit: UploadPermit,
 ) -> ApiResult<i64> {
     let row = db(&state, move |s| s.insert_upload(new)).await?;
     let saved = pending.join(format!("{}.{}", row.id, row.ext));
@@ -350,6 +355,8 @@ fn check_image(path: &Path) -> ApiResult<Checked> {
     let bytes = std::fs::read(path).map_err(storage)?;
     let img = pf_imaging::decode_oriented(&bytes, MAX_DECODE_PIXELS).map_err(|_| bad_image())?;
     drop(bytes);
+    #[cfg(test)]
+    tests::hold_decode(path);
     let small = pf_imaging::resize_long_edge(&img, THUMB_LONG_EDGE);
     let thumb = pf_imaging::encode_derivative(&small, THUMB_QUALITY).map_err(ApiError::internal)?;
     Ok(Checked {
@@ -376,6 +383,30 @@ mod tests {
     use crate::testing::{SeedPhoto, TestApp, body_json, call, test_app};
 
     const BOUNDARY: &str = "keepsake-test-boundary";
+
+    /// A decode held by a test: `started` is signalled once the photo is decoded, and the
+    /// decode returns when `release` is signalled (or dropped).
+    struct Hold {
+        started: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+
+    type Holds = std::sync::Mutex<std::collections::HashMap<PathBuf, Hold>>;
+
+    /// Decodes to hold, by pending folder (each test app has its own).
+    static HOLDS: std::sync::LazyLock<Holds> = std::sync::LazyLock::new(Default::default);
+
+    /// Called by `check_image` after the decode: waits there if a test holds this folder.
+    pub(super) fn hold_decode(path: &Path) {
+        let Some(dir) = path.parent() else {
+            return;
+        };
+        let hold = HOLDS.lock().unwrap().remove(dir);
+        if let Some(hold) = hold {
+            let _ = hold.started.send(());
+            let _ = hold.release.recv();
+        }
+    }
 
     /// A real `w` x `h` JPEG: red on the left, a blue square on the right.
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
@@ -948,6 +979,64 @@ mod tests {
         assert!(names_in(&dir).is_empty(), "{:?}", names_in(&dir));
         assert_eq!(app.state.upload_gate.in_flight(), 0);
         assert_eq!(app.state.store.count_guest_uploads(guest).unwrap(), 0);
+    }
+
+    /// A guest who leaves during the decode keeps their slot (and the server's) until the
+    /// decode ends, so dropped requests cannot pile up decodes.
+    #[tokio::test]
+    async fn the_slot_is_held_until_an_abandoned_decode_ends() {
+        let (app, ev, cookie, guest) = alpha().await;
+        let dir = pending(&app, &ev);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        HOLDS.lock().unwrap().insert(
+            dir.clone(),
+            Hold {
+                started: started_tx,
+                release: release_rx,
+            },
+        );
+        let photo = jpeg(64, 48);
+        let req = post(
+            "/e/alpha/api/uploads",
+            &cookie,
+            Body::from(form("a.jpg", &photo)),
+        );
+        let router = app.public.clone();
+        let task = tokio::spawn(async move { call(&router, req).await });
+        tokio::task::spawn_blocking(move || {
+            started_rx.recv_timeout(std::time::Duration::from_secs(10))
+        })
+        .await
+        .unwrap()
+        .expect("the decode started");
+        let gate = &app.state.upload_gate;
+        assert_eq!(gate.in_flight(), 1);
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(gate.in_flight(), 1, "held while the decode runs");
+        let resp = upload(&app.public, "alpha", &cookie, "b.jpg", &photo).await;
+        assert_refused(
+            resp,
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "One photo at a time, please.",
+        )
+        .await;
+
+        release_tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while gate.in_flight() != 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the slot was never freed"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(names_in(&dir).is_empty(), "{:?}", names_in(&dir));
+        assert_eq!(app.state.store.count_guest_uploads(guest).unwrap(), 0);
+        let resp = upload(&app.public, "alpha", &cookie, "b.jpg", &photo).await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
     }
 
     #[tokio::test]
