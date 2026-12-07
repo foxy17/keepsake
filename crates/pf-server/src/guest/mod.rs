@@ -38,6 +38,7 @@ mod images;
 mod original;
 mod photos;
 mod selfie;
+mod thumbs;
 mod zip;
 
 #[cfg(test)]
@@ -62,6 +63,7 @@ pub fn router() -> Router<AppState> {
         .route("/selfie/{ticket}", get(selfie::status))
         .route("/photos", get(photos::photos))
         .route("/photo-ids", get(photos::photo_ids))
+        .route("/thumbs", get(thumbs::batch))
         .route("/photos/{id}/thumb", get(images::thumb))
         .route("/photos/{id}/preview", get(images::preview))
         .route("/photos/{id}/download", get(images::download))
@@ -175,6 +177,25 @@ async fn accessible_photo(
     db(state, move |s| s.get_shared_photo(event, id))
         .await?
         .ok_or_else(ApiError::not_found)
+}
+
+/// [`accessible_photo`] for many ids in one database call: the photos the guest may open, in
+/// the order of `ids`. An id that fails the rule is left out, with nothing to say why.
+async fn accessible_photos(
+    state: &AppState,
+    session: &GuestSession,
+    ids: &[PhotoId],
+) -> ApiResult<Vec<PhotoRow>> {
+    let ids: Vec<PhotoId> = ids
+        .iter()
+        .copied()
+        .filter(|&id| may_open(state, session, id))
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let event = session.event.id;
+    db(state, move |s| s.get_shared_photos_by_ids(event, &ids)).await
 }
 
 /// The allowed-set half of the access rule (the event and shared halves are checked by the
