@@ -75,6 +75,19 @@ describe('rebuild thumbnails', () => {
     await waitFor(() => expect(screen.getByTestId('rebuild-status').textContent).toBe('Thumbnails rebuilt · 3,000 photos'));
   });
 
+  it('sends nothing when the dialog is cancelled', async () => {
+    const { api } = scripted(rebuild({}));
+    const command = vi.spyOn(api, 'rebuildCommand');
+    show(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rebuild thumbnails' }));
+    expect(screen.getByText(CONFIRM_TEXT)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('rebuild-dismiss'));
+    await waitFor(() => expect(screen.queryByText(CONFIRM_TEXT)).toBeNull());
+    await nextPoll();
+    expect(command).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Rebuild thumbnails' })).toBeTruthy();
+  });
+
   it('reports skipped photos', async () => {
     const { api } = scripted(rebuild({ state: 'done', total: 3000, done: 3000, skipped: 12 }));
     show(api);
@@ -161,6 +174,12 @@ describe('mock rebuild', () => {
     while (s.state === 'running') s = await api.rebuildStatus(1);
     expect(s).toEqual(rebuild({ state: 'done', total: 300, done: 300 }));
 
+    // Resuming a paused index is refused during a rebuild too.
+    await api.indexCommand(1, 'start');
+    await api.indexCommand(1, 'pause');
+    await api.rebuildCommand(1, 'start');
+    await expect(api.indexCommand(1, 'start')).rejects.toMatchObject({ status: 409, code: 'rebuild_running' });
+    await api.rebuildCommand(1, 'cancel');
     await api.indexCommand(1, 'start');
     await expect(api.rebuildCommand(1, 'start')).rejects.toMatchObject({ status: 409, code: 'indexing_running' });
   });

@@ -360,12 +360,11 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
           st.eta_secs = null;
           st.photos_per_sec = 0;
         }
+      } else if (st.state !== 'running' && st.state !== 'scanning' && rebuilds.get(id)?.state === 'running') {
+        throw new ApiError(409, 'rebuild_running', 'Thumbnails are being rebuilt. Wait for that to finish, or cancel it.');
       } else if (st.state === 'paused') {
         st.state = 'running';
       } else if (st.state !== 'running' && st.state !== 'scanning') {
-        if (rebuilds.get(id)?.state === 'running') {
-          throw new ApiError(409, 'rebuild_running', 'Thumbnails are being rebuilt. Wait for that to finish, or cancel it.');
-        }
         Object.assign(st, blankStatus(), { state: 'scanning', errors: st.errors });
       }
       index.set(id, st);
