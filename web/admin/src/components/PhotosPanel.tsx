@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import { Dialog } from '@photofinder/shared/navigation';
+import { AnalysisPanel } from './AnalysisPanel';
 import './PhotosPanel.css';
 
 const PAGE = 60;
@@ -11,7 +12,35 @@ const FILTERS: { value: PhotoFilter; label: string }[] = [
   { value: 'all', label: 'All photos' },
   { value: 'shared', label: 'Shared with guests' },
   { value: 'excluded', label: 'Not shared' },
+  { value: 'in_burst', label: 'In a burst' },
+  { value: 'hidden', label: 'Hidden' },
 ];
+
+/** The folder approved guest uploads are stored under (`pf_core::config::UPLOAD_PREFIX` without its slash). */
+const UPLOADS_FOLDER = '.keepsake-uploads';
+
+/** How a folder is shown: the guest uploads folder reads "Guest uploads", every other path as it is. */
+export function folderLabel(path: string): string {
+  if (path === UPLOADS_FOLDER) return 'Guest uploads';
+  if (path.startsWith(`${UPLOADS_FOLDER}/`)) return `Guest uploads${path.slice(UPLOADS_FOLDER.length)}`;
+  return path;
+}
+
+/** What an empty page says, by filter. */
+function emptyText(filter: PhotoFilter, folder: string): string {
+  switch (filter) {
+    case 'excluded':
+      return 'Every photo is shared with guests.';
+    case 'shared':
+      return 'None of these photos are shared with guests.';
+    case 'in_burst':
+      return 'None of these photos are in a burst. Bursts are found when the photos are analysed.';
+    case 'hidden':
+      return 'None of these photos are hidden as bad shots.';
+    default:
+      return folder ? 'There are no photos in this folder.' : 'Index the photos first.';
+  }
+}
 
 /** The status line after a change, e.g. `4 photos are no longer shared.` */
 export function changeLine(changed: number, excluded: boolean, coverCleared: boolean): string {
@@ -50,6 +79,8 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmShare, setConfirmShare] = useState(false);
+  /** The photo whose analysis is open, or null. */
+  const [analysisOf, setAnalysisOf] = useState<number | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   /** Set by the pager below the grid: bring the top of the next page into view once it is shown. */
   const scrollToGrid = useRef(false);
@@ -172,7 +203,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                 <option value="">Every folder</option>
                 {folders.data.map((f) => (
                   <option key={f.path} value={f.path}>
-                    {f.path} ({f.photo_count}, {f.excluded_count} not shared)
+                    {folderLabel(f.path)} ({f.photo_count}, {f.excluded_count} not shared)
                   </option>
                 ))}
               </select>
@@ -211,8 +242,8 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
         <Dialog title="Share this folder again?" onClose={() => setConfirmShare(false)}>
           <p>
             {folderInfo.photo_count === 1
-              ? `This shares the photo in "${folderInfo.path}" with guests. `
-              : `This shares all ${plural(folderInfo.photo_count, 'photo')} in "${folderInfo.path}" with guests. `}
+              ? `This shares the photo in "${folderLabel(folderInfo.path)}" with guests. `
+              : `This shares all ${plural(folderInfo.photo_count, 'photo')} in "${folderLabel(folderInfo.path)}" with guests. `}
             {folderInfo.excluded_count.toLocaleString('en')} of them {folderInfo.excluded_count === 1 ? 'is' : 'are'} not
             shared now, including any you marked one by one.
           </p>
@@ -292,15 +323,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
       ) : !page.data ? (
         <p class="muted small">Loading photos…</p>
       ) : total === 0 ? (
-        <p class="photos-empty muted">
-          {filter === 'excluded'
-            ? 'Every photo is shared with guests.'
-            : filter === 'shared'
-              ? 'None of these photos are shared with guests.'
-              : folder
-                ? 'There are no photos in this folder.'
-                : 'Index the photos first.'}
-        </p>
+        <p class="photos-empty muted">{emptyText(filter, folder)}</p>
       ) : (
         <>
           <div class="photo-grid" ref={gridRef}>
@@ -335,6 +358,18 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                   >
                     <EyeIcon off={p.excluded} />
                   </button>
+                  <button
+                    type="button"
+                    class="photo-analysis"
+                    data-testid="photo-analysis"
+                    aria-label={`Analysis of ${p.rel_path}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAnalysisOf(p.id);
+                    }}
+                  >
+                    Analysis
+                  </button>
                 </div>
               );
             })}
@@ -353,6 +388,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
           )}
         </>
       )}
+      {analysisOf !== null && <AnalysisPanel event={event} photoId={analysisOf} onClose={() => setAnalysisOf(null)} />}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { Fragment } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 import { formatEta, formatTime, plural } from '../lib/format';
+import { AnalysePhotos } from './AnalysePhotos';
 import { RebuildThumbs } from './RebuildThumbs';
 import './IndexPanel.css';
 
@@ -105,7 +106,7 @@ function Breakable({ text }: { text: string }) {
   );
 }
 
-/** Indexing tab: start / pause / resume / rescan, live progress, the skipped-files list and the thumbnail rebuild. */
+/** Indexing tab: start / pause / resume / rescan, live progress, the skipped-files list, the thumbnail rebuild and the photo analysis. */
 export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinished: () => void }) {
   const api = useApi();
   const models = useContext(ModelsContext);
@@ -119,6 +120,7 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
   const [countFrom, setCountFrom] = useState<EventAdmin | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [rebuilding, setRebuilding] = useState(false);
+  const [analysing, setAnalysing] = useState(false);
 
   const prev = useRef<IndexStatus['state'] | undefined>(undefined);
   // Counts need refreshing on entry and after any start, so a fast rescan that finishes
@@ -189,7 +191,13 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
   const scanning = s.state === 'scanning';
   const showBar = s.state === 'running' || s.state === 'paused' || scanning;
   const detail = statusDetail(s);
-  const startReason = !ready ? notReadyReason(models) : rebuilding ? 'Thumbnails are being rebuilt.' : null;
+  const startReason = !ready
+    ? notReadyReason(models)
+    : rebuilding
+      ? 'Thumbnails are being rebuilt.'
+      : analysing
+        ? 'Photos are being analysed.'
+        : null;
   const blocked = Boolean(label) && startReason !== null;
   const firstRun = label === 'Start indexing';
 
@@ -282,6 +290,9 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
         )}
       </div>
       {event.photo_count > 0 && <RebuildThumbs event={event} indexBusy={busyState(s)} onRunning={setRebuilding} />}
+      {event.photo_count > 0 && (
+        <AnalysePhotos event={event} onFinished={onFinished} indexBusy={busyState(s)} rebuilding={rebuilding} onRunning={setAnalysing} />
+      )}
     </>
   );
 }
