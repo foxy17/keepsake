@@ -1136,7 +1136,8 @@ small.error {
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* Three cards, or four while the free link runs, share one row on wide screens. */
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: var(--space-4);
 }
 .stat {
