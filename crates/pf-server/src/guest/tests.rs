@@ -2440,3 +2440,4 @@ async fn zip_stops_during_checksum_pass_when_client_disconnects() {
 }
 
 mod exclusion;
+mod thumbs;
