@@ -65,6 +65,13 @@ export function RetryImg({ src, queue, onLoad, onGiveUp, ...rest }: Props) {
     [src],
   );
 
+  // On unmount only: without a src the browser drops a load still in progress, so a preview the
+  // guest swiped past stops using a slot on the tunnel. (On a src change the new one is in place.)
+  useEffect(() => {
+    const el = img.current;
+    return () => el?.removeAttribute('src');
+  }, []);
+
   // A queued image waits until it is near the screen, then for a free slot.
   useEffect(() => {
     if (!queue || current.ready) return;
