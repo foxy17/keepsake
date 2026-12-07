@@ -1,7 +1,7 @@
 import type { EventAdmin } from '@photofinder/shared';
 import { useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
-import { plural } from '../lib/format';
+import { closesIn, plural } from '../lib/format';
 import { hrefFor } from '../router';
 
 export const STATUS_LABEL: Record<EventAdmin['status'], string> = { open: 'Open', locked: 'Locked', closed: 'Closed' };
@@ -48,6 +48,8 @@ export function Events() {
 
 function EventCard({ ev }: { ev: EventAdmin }) {
   const api = useApi();
+  // A Closed event is closed whatever its link time says; one badge is enough.
+  const closes = ev.status === 'closed' ? null : closesIn(ev.features.expires_at, Date.now() / 1000);
   return (
     <a class="card event-card" href={hrefFor({ name: 'event', id: ev.id })} data-testid="event-card" data-event-id={ev.id}>
       <div class="event-cover">
@@ -63,6 +65,11 @@ function EventCard({ ev }: { ev: EventAdmin }) {
         <div class="event-title">
           <h2>{ev.name}</h2>
           {ev.status !== 'open' && <span class={`badge ${ev.status}`}>{STATUS_LABEL[ev.status]}</span>}
+          {closes && (
+            <span class={closes === 'Closed' ? 'badge closed' : 'badge'} data-testid="event-closes">
+              {closes}
+            </span>
+          )}
         </div>
         <p class="muted small">
           {ev.photo_count === 0

@@ -6,6 +6,7 @@ import { cleanPath } from '../screens/Events';
 import { Appearance } from './Appearance';
 import { CoverPicker } from './CoverPicker';
 import { Dialog } from '@photofinder/shared/navigation';
+import { FeatureSettings } from './FeatureSettings';
 import './EventSettings.css';
 
 const THRESHOLD_MIN = 0.25;
@@ -49,9 +50,13 @@ export function SaveNote({ fb, k }: { fb: SaveFeedback | null; k: string }) {
   );
 }
 
-type Patch = (p: EventPatch, key: string, ok: string) => Promise<boolean>;
+/** Saves a patch and shows the outcome beside the control `key`; true when it was saved. */
+export type Patch = (p: EventPatch, key: string, ok: string) => Promise<boolean>;
 
-/** Event settings tab: details, guest access, matching, cover, password, delete. */
+/**
+ * Event settings tab: details, guest access, matching, cover, then access, photo analysis and
+ * guest uploads (`FeatureSettings`), then password and delete.
+ */
 export function EventSettings({ event, onChange }: { event: EventAdmin; onChange: (ev: EventAdmin) => void }) {
   const api = useApi();
   const { fb, show } = useSaveFeedback();
@@ -220,6 +225,8 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
         <CoverPicker event={event} onPick={(id) => patch({ cover_photo_id: id }, 'cover', id === null ? 'Cover removed.' : 'Cover set.')} />
         <SaveNote fb={fb} k="cover" />
       </section>
+
+      <FeatureSettings event={event} patch={patch} fb={fb} />
 
       <section class="card" aria-labelledby="removal-heading">
         <h2 id="removal-heading">Password and removal</h2>

@@ -1,0 +1,8 @@
+/* Event settings: access times, photo analysis and guest uploads. */
+.time-row {
+  flex-wrap: nowrap;
+}
+.time-row input {
+  flex: 1;
+  min-width: 0;
+}

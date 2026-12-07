@@ -5,8 +5,14 @@ use std::path::{Path, PathBuf};
 use axum::extract::{Json, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use pf_core::api::{AdminPhoto, AdminPhotoPage, EventAdmin, EventCreate, EventPatch, PhotoFilter};
-use pf_core::config::{PAGE_DEFAULT, PAGE_MAX, THRESHOLD_MAX, THRESHOLD_MIN};
+use pf_core::api::{
+    AdminPhoto, AdminPhotoPage, EventAdmin, EventCreate, EventFeatures, EventFeaturesPatch,
+    EventPatch, PhotoFilter,
+};
+use pf_core::config::{
+    BG_FACE_RATIO_MAX, BG_FACE_RATIO_MIN, PAGE_DEFAULT, PAGE_MAX, THRESHOLD_MAX, THRESHOLD_MIN,
+    UPLOAD_MAX_COUNT_LIMIT, UPLOAD_MAX_MB_LIMIT,
+};
 use pf_core::types::{EventId, PhotoId};
 use pf_store::{EventRow, EventUpdate, NewEvent};
 use serde::Deserialize;
@@ -74,6 +80,50 @@ fn check_guest_password(pw: &str) -> ApiResult<()> {
         return Err(invalid("Set a guest password."));
     }
     Ok(())
+}
+
+/// Checks a settings patch against the stored `current` settings: each value in its range, each
+/// time above 0, and, as they will be once the patch is applied, downloads and uploads closing
+/// no later than the link. A time in the past is allowed (it closes at once).
+fn check_features(current: &EventFeatures, p: &EventFeaturesPatch) -> ApiResult<()> {
+    if let Some(r) = p.bg_face_ratio
+        && !(BG_FACE_RATIO_MIN..=BG_FACE_RATIO_MAX).contains(&r)
+    {
+        return Err(invalid("Background faces must be between 10% and 60%."));
+    }
+    if let Some(n) = p.upload_max_count
+        && !(1..=UPLOAD_MAX_COUNT_LIMIT).contains(&n)
+    {
+        return Err(invalid("Uploads per guest must be between 1 and 500."));
+    }
+    if let Some(n) = p.upload_max_mb
+        && !(1..=UPLOAD_MAX_MB_LIMIT).contains(&n)
+    {
+        return Err(invalid("Max upload size must be between 1 and 90 MB."));
+    }
+    let times = [p.expires_at, p.downloads_until, p.uploads_until];
+    if times.iter().any(|t| matches!(t, Some(Some(t)) if *t <= 0)) {
+        return Err(invalid("That date is not valid."));
+    }
+    let expires_at = p.expires_at.unwrap_or(current.expires_at);
+    let downloads_until = p.downloads_until.unwrap_or(current.downloads_until);
+    let uploads_until = p.uploads_until.unwrap_or(current.uploads_until);
+    if let Some(end) = expires_at {
+        if downloads_until.is_some_and(|t| t > end) {
+            return Err(invalid("Downloads can't close after the link does."));
+        }
+        if uploads_until.is_some_and(|t| t > end) {
+            return Err(invalid("Uploads can't stay open after the link closes."));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the patch changes a setting that bursts and hidden flags are computed from.
+fn changes_cleanup(current: &EventFeatures, p: &EventFeaturesPatch) -> bool {
+    p.bg_face_ratio.is_some_and(|r| r != current.bg_face_ratio)
+        || p.cleanup_strictness
+            .is_some_and(|s| s != current.cleanup_strictness)
 }
 
 fn folder_not_found() -> ApiError {
@@ -165,7 +215,14 @@ pub(crate) async fn patch(
     ApiPath(id): ApiPath<EventId>,
     ApiJson(p): ApiJson<EventPatch>,
 ) -> ApiResult<Json<EventAdmin>> {
-    load_event(&state, id).await?;
+    let current = load_event(&state, id).await?.features;
+    let regroup = match &p.features {
+        Some(f) => {
+            check_features(&current, f)?;
+            changes_cleanup(&current, f)
+        }
+        None => false,
+    };
     let name = p.name.as_deref().map(check_name).transpose()?;
     let photo_dir = match p.photo_dir.as_deref() {
         Some(d) => Some(check_folder(d).await?),
@@ -203,7 +260,6 @@ pub(crate) async fn patch(
         download_mode: p.download_mode,
         require_contact: p.require_contact,
         theme: p.theme,
-        // Passed through as sent for now; checking the values is a later task.
         features: p.features,
     };
     // The store re-checks the cover inside its transaction, in case it was excluded meanwhile.
@@ -213,6 +269,13 @@ pub(crate) async fn patch(
             "cover_excluded" => invalid(COVER_EXCLUDED),
             _ => e,
         })?;
+    if regroup {
+        // Bursts and hidden flags follow the new settings before the reply; a failure leaves
+        // the old ones in place and does not undo the save.
+        if let Err(e) = db(&state, move |s| pf_indexer::recompute_cleanup(s, id)).await {
+            tracing::warn!("event {id}: could not recompute cleanup: {e}");
+        }
+    }
     if password_changed {
         // The version bump already ends old guest sessions; drop them from Live too, and
         // forget their selfie embeddings (as delete and revoke do).
@@ -346,7 +409,186 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
 
-    use crate::testing::{SeedPhoto, TestApp, call, test_app};
+    use pf_core::api::EventFeatures;
+    use serde_json::{Value, json};
+
+    use crate::testing::{SeedPhoto, TestApp, body_json, call, test_app};
+
+    /// `PATCH /events/{id}` with `{"features": features}`; the status and the JSON body.
+    async fn patch_features(
+        app: &TestApp,
+        cookie: &str,
+        id: i64,
+        features: Value,
+    ) -> (StatusCode, Value) {
+        let req = Request::patch(format!("/admin/api/events/{id}"))
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "features": features }).to_string()))
+            .unwrap();
+        let resp = call(&app.local, req).await;
+        let status = resp.status();
+        (status, body_json(resp).await)
+    }
+
+    fn stored(app: &TestApp, id: i64) -> EventFeatures {
+        app.state.store.get_event(id).unwrap().unwrap().features
+    }
+
+    async fn assert_refused(app: &TestApp, cookie: &str, id: i64, features: Value, message: &str) {
+        let before = stored(app, id);
+        let (status, body) = patch_features(app, cookie, id, features.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{features}: {body}"
+        );
+        assert_eq!(body["error"], "invalid", "{features}: {body}");
+        assert_eq!(body["message"], message, "{features}: {body}");
+        assert_eq!(stored(app, id), before, "{features} stored something");
+    }
+
+    async fn assert_accepted(app: &TestApp, cookie: &str, id: i64, features: Value) -> Value {
+        let (status, body) = patch_features(app, cookie, id, features.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{features}: {body}");
+        body
+    }
+
+    #[tokio::test]
+    async fn feature_patch_is_validated() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let ev = app.seed_event("Alpha", "pw", &[]).await;
+        let id = ev.id;
+
+        const RATIO: &str = "Background faces must be between 10% and 60%.";
+        const COUNT: &str = "Uploads per guest must be between 1 and 500.";
+        const MB: &str = "Max upload size must be between 1 and 90 MB.";
+        const DATE: &str = "That date is not valid.";
+        let refused = [
+            (json!({"bg_face_ratio": 0.09}), RATIO),
+            (json!({"bg_face_ratio": 0.61}), RATIO),
+            (json!({"bg_face_ratio": -1.0}), RATIO),
+            (json!({"upload_max_count": 0}), COUNT),
+            (json!({"upload_max_count": 501}), COUNT),
+            (json!({"upload_max_mb": 0}), MB),
+            (json!({"upload_max_mb": 91}), MB),
+            (json!({"expires_at": 0}), DATE),
+            (json!({"expires_at": -5}), DATE),
+            (json!({"downloads_until": 0}), DATE),
+            (json!({"uploads_until": -1}), DATE),
+            // A refused field keeps the valid ones in the same patch from being stored.
+            (json!({"uploads_enabled": true, "upload_max_mb": 91}), MB),
+        ];
+        for (features, message) in refused {
+            assert_refused(&app, &cookie, id, features, message).await;
+        }
+
+        for (features, field) in [
+            (json!({"bg_face_ratio": 0.10}), "bg_face_ratio"),
+            (json!({"bg_face_ratio": 0.60}), "bg_face_ratio"),
+            (json!({"upload_max_count": 1}), "upload_max_count"),
+            (json!({"upload_max_count": 500}), "upload_max_count"),
+            (json!({"upload_max_mb": 1}), "upload_max_mb"),
+            (json!({"upload_max_mb": 90}), "upload_max_mb"),
+        ] {
+            let body = assert_accepted(&app, &cookie, id, features.clone()).await;
+            let sent = features[field].as_f64().unwrap();
+            let got = body["features"][field].as_f64().unwrap();
+            assert!((sent - got).abs() < 1e-6, "{features}: {body}");
+        }
+        let f = stored(&app, id);
+        assert!((f.bg_face_ratio - 0.60).abs() < 1e-6);
+        assert_eq!((f.upload_max_count, f.upload_max_mb), (500, 90));
+
+        // A time in the past is allowed: the link closes at once.
+        assert_accepted(&app, &cookie, id, json!({"expires_at": 1})).await;
+        assert_eq!(stored(&app, id).expires_at, Some(1));
+    }
+
+    #[tokio::test]
+    async fn times_are_checked_against_each_other_after_the_patch() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let id = app.seed_event("Alpha", "pw", &[]).await.id;
+        const DOWNLOADS: &str = "Downloads can't close after the link does.";
+        const UPLOADS: &str = "Uploads can't stay open after the link closes.";
+
+        assert_accepted(&app, &cookie, id, json!({"expires_at": 100})).await;
+        assert_refused(
+            &app,
+            &cookie,
+            id,
+            json!({"downloads_until": 150}),
+            DOWNLOADS,
+        )
+        .await;
+        assert_refused(&app, &cookie, id, json!({"uploads_until": 150}), UPLOADS).await;
+        // Equal to the link's end is fine.
+        assert_accepted(&app, &cookie, id, json!({"downloads_until": 100})).await;
+        // Both in one patch are checked against each other.
+        assert_refused(
+            &app,
+            &cookie,
+            id,
+            json!({"expires_at": 200, "downloads_until": 250}),
+            DOWNLOADS,
+        )
+        .await;
+        assert_accepted(
+            &app,
+            &cookie,
+            id,
+            json!({"expires_at": 300, "downloads_until": 250}),
+        )
+        .await;
+
+        // With no link end, any later time is fine.
+        assert_accepted(&app, &cookie, id, json!({"expires_at": null})).await;
+        assert_accepted(&app, &cookie, id, json!({"downloads_until": 150})).await;
+        assert_accepted(&app, &cookie, id, json!({"uploads_until": 150})).await;
+        let f = stored(&app, id);
+        assert_eq!(
+            (f.expires_at, f.downloads_until, f.uploads_until),
+            (None, Some(150), Some(150))
+        );
+
+        // Moving the link's end before a stored time is refused.
+        assert_accepted(&app, &cookie, id, json!({"downloads_until": null})).await;
+        assert_refused(&app, &cookie, id, json!({"expires_at": 100}), UPLOADS).await;
+    }
+
+    #[tokio::test]
+    async fn clearing_a_time_with_null() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let id = app.seed_event("Alpha", "pw", &[]).await.id;
+        let all = json!({
+            "expires_at": 5000, "downloads_until": 4000, "uploads_until": 3000,
+            "people_enabled": false, "people_strictness": "loose", "bg_face_ratio": 0.5,
+            "guest_family": false, "person_links": false, "cleanup": "collapse_hide",
+            "cleanup_strictness": "strict", "uploads_enabled": true,
+            "upload_max_count": 7, "upload_max_mb": 9
+        });
+        assert_accepted(&app, &cookie, id, all).await;
+        let before = stored(&app, id);
+
+        let body = assert_accepted(&app, &cookie, id, json!({"expires_at": null})).await;
+        assert!(body["features"]["expires_at"].is_null(), "{body}");
+        let after = stored(&app, id);
+        assert_eq!(
+            after,
+            EventFeatures {
+                expires_at: None,
+                ..before
+            }
+        );
+        assert_eq!(after.downloads_until, Some(4000));
+
+        // An empty patch keeps everything.
+        assert_accepted(&app, &cookie, id, json!({})).await;
+        assert_eq!(stored(&app, id), after);
+    }
 
     async fn delete_event(app: &TestApp, cookie: &str, id: i64) -> StatusCode {
         let req = Request::delete(format!("/admin/api/events/{id}"))
