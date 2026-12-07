@@ -7,7 +7,7 @@ use pf_core::types::FaceSignals;
 use crate::eyes::eye_state;
 
 fn eyes(s: &FaceSignals) -> EyeState {
-    eye_state(s.extras.eye_ratio, s.yaw, s.pitch)
+    eye_state(s.extras.eye_ratio, s.extras.smile, s.yaw, s.pitch)
 }
 
 /// Weighted mean of the components that are present (weights renormalised), in the order of

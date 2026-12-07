@@ -91,6 +91,9 @@ pub const EYES_PITCH_MAX: f32 = 0.70;
 /// Eye opening (height / width of the eye contour): closed below, open above, "can't tell" between.
 pub const EYE_CLOSED_BELOW: f32 = 0.14;
 pub const EYE_OPEN_ABOVE: f32 = 0.22;
+/// A smile (HSEmotion happiness, 0..=1) at or above this squints the eyes, so a narrow eye
+/// opening reads "can't tell" instead of closed. Research default from the Phase 1 checkpoint.
+pub const SMILE_SQUINT_ABOVE: f32 = 0.8;
 /// Laplacian variance of the aligned face at which a face counts as fully sharp.
 pub const BLUR_SHARP_AT: f32 = 120.0;
 /// Laplacian variance below which a face is severely blurred: [Strict, Normal, Loose].

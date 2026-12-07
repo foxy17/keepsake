@@ -357,22 +357,23 @@ fn pair(best: FaceSignals, other: FaceSignals, s: Strictness) -> (CleanupRow, Cl
 #[test]
 fn hidden_needs_a_fault_and_a_margin() {
     let perfect = face(120.0, Some(0.30), Some(1.0), Some(1.0), 1.0);
-    let good = face(120.0, Some(0.30), Some(1.0), Some(0.5), 1.0);
-    let fair = face(120.0, Some(0.30), Some(1.0), Some(0.0), 1.0);
-    let blink = face(120.0, Some(0.05), Some(1.0), Some(1.0), 1.0);
+    let good = face(120.0, Some(0.30), Some(0.0), Some(0.5), 1.0);
+    let fair = face(120.0, Some(0.30), Some(0.0), Some(0.0), 1.0);
+    // Not smiling: a grin's narrow eyes are "can't tell", not a blink.
+    let blink = face(120.0, Some(0.05), Some(0.0), Some(1.0), 1.0);
     let worse_blink = face(120.0, Some(0.05), Some(0.0), Some(0.0), 1.0);
     let score = |f: FaceSignals| photo_score(&[f]).unwrap();
     assert!((score(perfect) - 1.0).abs() < 1e-5);
-    assert!((score(good) - 0.8).abs() < 1e-5);
-    assert!((score(fair) - 0.6).abs() < 1e-5);
-    assert!((score(blink) - 0.4).abs() < 1e-5);
+    assert!((score(good) - 0.65).abs() < 1e-5);
+    assert!((score(fair) - 0.45).abs() < 1e-5);
+    assert!((score(blink) - 0.25).abs() < 1e-5);
 
     // A blink 0.4 below the best.
     let (best, other) = pair(good, blink, Strictness::Normal);
     assert!(best.burst_best && !best.auto_hidden);
     assert!(!other.burst_best && other.auto_hidden);
 
-    // 0.4 below, but nothing wrong with it.
+    // 0.55 below, but nothing wrong with it.
     for s in [Strictness::Strict, Strictness::Normal, Strictness::Loose] {
         let (_, other) = pair(perfect, fair, s);
         assert!(!other.auto_hidden, "{s:?}");
@@ -455,6 +456,20 @@ fn a_turned_face_with_narrow_eyes_is_not_a_fault() {
     let (best, other) = pair(perfect, turned, Strictness::Loose);
     assert!(best.burst_best);
     assert!(1.0 - other.score.unwrap() >= 0.35);
+    assert!(!other.auto_hidden);
+}
+
+#[test]
+fn a_grinning_face_with_narrow_eyes_is_not_a_fault() {
+    let perfect = face(120.0, Some(0.30), Some(1.0), Some(1.0), 1.0);
+    let grin = face(120.0, Some(0.12), Some(0.99), Some(0.0), 1.0);
+    let straight = face(120.0, Some(0.12), Some(0.01), Some(0.0), 1.0);
+    // Control: without a smile, the same eyes are a blink and the frame goes.
+    assert!(pair(perfect, straight, Strictness::Loose).1.auto_hidden);
+    // Grinning, the eyes are "can't tell": no fault, so it stays even far below the best.
+    let (best, other) = pair(perfect, grin, Strictness::Loose);
+    assert!(best.burst_best);
+    assert!(1.0 - other.score.unwrap() >= 0.15);
     assert!(!other.auto_hidden);
 }
 

@@ -5,7 +5,9 @@ use pf_analysis::{
     dhash, eye_distance, eye_state, face_score, hamming, iou, is_main, photo_score, pose, rel_sizes,
 };
 use pf_core::api::EyeState;
-use pf_core::config::{BG_FACE_RATIO_MAX, BLUR_SHARP_AT, SCORE_BLINK_PENALTY, SCORE_WEIGHTS};
+use pf_core::config::{
+    BG_FACE_RATIO_MAX, BLUR_SHARP_AT, SCORE_BLINK_PENALTY, SCORE_WEIGHTS, SMILE_SQUINT_ABOVE,
+};
 use pf_core::types::{BBox, FaceExtras, FaceSignals};
 
 /// InsightFace `arcface_dst` on a 112x112 crop: left eye, right eye, nose tip, mouth corners.
@@ -178,15 +180,15 @@ fn iou_of_boxes() {
 #[test]
 fn eyes_cannot_be_closed_when_turned_or_looking_down() {
     let (yaw, pitch) = (0.0, 0.49);
-    assert_eq!(eye_state(Some(0.05), 0.5, pitch), EyeState::Unknown);
-    assert_eq!(eye_state(Some(0.05), -0.5, pitch), EyeState::Unknown);
-    assert_eq!(eye_state(Some(0.05), yaw, 0.8), EyeState::Unknown);
-    assert_eq!(eye_state(Some(0.05), yaw, 0.2), EyeState::Unknown);
-    assert_eq!(eye_state(Some(0.05), yaw, pitch), EyeState::Closed);
-    assert_eq!(eye_state(Some(0.18), yaw, pitch), EyeState::Unknown);
-    assert_eq!(eye_state(Some(0.30), yaw, pitch), EyeState::Open);
-    assert_eq!(eye_state(Some(0.22), yaw, pitch), EyeState::Open);
-    assert_eq!(eye_state(None, yaw, pitch), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.05), None, 0.5, pitch), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.05), None, -0.5, pitch), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.05), None, yaw, 0.8), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.05), None, yaw, 0.2), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.05), None, yaw, pitch), EyeState::Closed);
+    assert_eq!(eye_state(Some(0.18), None, yaw, pitch), EyeState::Unknown);
+    assert_eq!(eye_state(Some(0.30), None, yaw, pitch), EyeState::Open);
+    assert_eq!(eye_state(Some(0.22), None, yaw, pitch), EyeState::Open);
+    assert_eq!(eye_state(None, None, yaw, pitch), EyeState::Unknown);
 }
 
 #[test]
@@ -250,7 +252,61 @@ fn small_faces_weigh_less() {
 
 #[test]
 fn a_nan_pose_is_never_closed() {
-    assert_eq!(eye_state(Some(0.05), f32::NAN, 0.49), EyeState::Unknown);
-    assert_eq!(eye_state(Some(0.05), 0.0, f32::NAN), EyeState::Unknown);
-    assert_eq!(eye_state(Some(0.30), f32::NAN, 0.49), EyeState::Unknown);
+    assert_eq!(
+        eye_state(Some(0.05), None, f32::NAN, 0.49),
+        EyeState::Unknown
+    );
+    assert_eq!(
+        eye_state(Some(0.05), None, 0.0, f32::NAN),
+        EyeState::Unknown
+    );
+    assert_eq!(
+        eye_state(Some(0.30), None, f32::NAN, 0.49),
+        EyeState::Unknown
+    );
+}
+
+/// Facing the camera.
+const FRONT: (f32, f32) = (0.0, 0.49);
+
+#[test]
+fn a_big_smile_is_not_a_blink() {
+    let (yaw, pitch) = FRONT;
+    assert_eq!(
+        eye_state(Some(0.12), Some(0.99), yaw, pitch),
+        EyeState::Unknown
+    );
+    // A smiling face can still have open eyes.
+    assert_eq!(
+        eye_state(Some(0.30), Some(0.99), yaw, pitch),
+        EyeState::Open
+    );
+}
+
+#[test]
+fn a_low_smile_closed_stays_closed() {
+    let (yaw, pitch) = FRONT;
+    assert_eq!(
+        eye_state(Some(0.12), Some(0.01), yaw, pitch),
+        EyeState::Closed
+    );
+}
+
+#[test]
+fn a_smile_at_the_threshold_is_not_a_blink() {
+    let (yaw, pitch) = FRONT;
+    assert_eq!(
+        eye_state(Some(0.12), Some(SMILE_SQUINT_ABOVE), yaw, pitch),
+        EyeState::Unknown
+    );
+}
+
+#[test]
+fn no_smile_reading_keeps_the_old_rule() {
+    let (yaw, pitch) = FRONT;
+    assert_eq!(eye_state(Some(0.12), None, yaw, pitch), EyeState::Closed);
+    assert_eq!(
+        eye_state(Some(0.12), Some(f32::NAN), yaw, pitch),
+        EyeState::Closed
+    );
 }

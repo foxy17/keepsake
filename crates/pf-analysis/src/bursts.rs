@@ -134,7 +134,7 @@ fn mark_burst(photos: &[BurstPhoto], rows: &mut [CleanupRow], run: &[usize], idx
 fn has_fault(p: &BurstPhoto, idx: usize) -> bool {
     p.faces.iter().any(|f| {
         let s = &f.signals;
-        eye_state(s.extras.eye_ratio, s.yaw, s.pitch) == EyeState::Closed
+        eye_state(s.extras.eye_ratio, s.extras.smile, s.yaw, s.pitch) == EyeState::Closed
             || s.blur < BLUR_SEVERE_BELOW[idx]
     })
 }
