@@ -7,12 +7,16 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./navigation": "./src/navigation.tsx",
     "./tokens.css": "./src/tokens.css",
     "./brand.css": "./src/brand.css",
     "./keepsake-mark.svg": "./src/keepsake-mark.svg"
   },
   "scripts": {
     "build": "tsc --noEmit -p ."
+  },
+  "peerDependencies": {
+    "preact": "^11.3.0"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

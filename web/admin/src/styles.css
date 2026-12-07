@@ -1245,8 +1245,6 @@ small.error {
   }
 }
 
-/* Phones (and desktop at 200% zoom): brand and Log out on the first row, the four nav links on
-   the second; filters on full-width rows with the pager beneath. */
 @media (max-width: 640px) {
   .auth-spread {
     max-width: 440px;
@@ -1282,27 +1280,6 @@ small.error {
   .share-grid,
   .stats {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .topbar-inner {
-    row-gap: 0;
-    padding-bottom: var(--space-1);
-  }
-  .topbar-inner .brand {
-    order: 1;
-  }
-  .topbar-inner > .btn {
-    order: 2;
-    margin-left: auto;
-  }
-  .nav {
-    order: 3;
-    flex: 1 0 100%;
-    gap: 0;
-    margin-inline: -10px;
-  }
-  .nav a {
-    padding: 0 7px;
-    font-size: .9375rem;
   }
   .card {
     padding: var(--space-4);
@@ -1340,20 +1317,42 @@ small.error {
   .overlay {
     padding: var(--space-4);
   }
-  .tabs {
-    margin-inline: calc(-1 * var(--space-4));
-    padding-inline: var(--space-4);
-  }
-  .tab {
-    padding-inline: 14px;
-  }
 }
 
-/* Keep the four nav links on one row on the narrowest phones; they still wrap with larger text. */
-@media (max-width: 360px) {
-  .nav a {
-    padding: 0 5px;
-    font-size: .875rem;
+@media (max-width: 719px) {
+  html { scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .page { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(4.75rem + env(safe-area-inset-bottom)); }
+  .topbar {
+    padding-top: env(safe-area-inset-top);
+    background: var(--surface);
+    color: var(--ink);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    min-height: 56px;
+    gap: 10px;
+    flex-wrap: nowrap;
+    padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+  }
+  .topbar-inner > .brand-mark { width: 28px; height: 28px; flex: none; margin-inline: 8px 2px; }
+  .topbar .appbar-title {
+    flex: 1;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 680 1.2rem/1.3 var(--sans);
+    letter-spacing: -.035em;
+  }
+  .topbar :focus-visible { outline-color: var(--focus); }
+  .page :is(.events-intro,.page-head) h1 { display: none; }
+  .events-intro p { margin-top: 0; }
+  .page .event-masthead {
+    padding: 12px 16px 2px;
+    background: var(--surface);
+    border-color: var(--line);
+    box-shadow: none;
   }
 }
 

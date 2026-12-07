@@ -1,4 +1,5 @@
 import type { EventPublic, GuestPage, PhotoItem, Scope } from '@photofinder/shared';
+import { Dialog, Icon, usePhoneLayout } from '@photofinder/shared/navigation';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ALL_PHOTOS_OFF, ApiError, errorMessage, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
@@ -74,6 +75,9 @@ function postZip(action: string, ids: number[]) {
 }
 
 export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRev }: Props) {
+  const phone = usePhoneLayout();
+  const [menu, setMenu] = useState(false);
+  useEffect(() => { if (!phone) setMenu(false); }, [phone]);
   const [tab, setTab] = useState<Scope>('mine');
   const [adjust, setAdjust] = useState(() => readAdjust(event.slug));
   const [list, setList] = useState<ListState>(EMPTY_LIST);
@@ -311,56 +315,48 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
 
   const countText = list.loaded ? (list.total === 1 ? '1 photo' : `${list.total} photos`) : ' ';
   const initialLoad = loading && !list.loaded;
+  const dock = phone && !allOff;
+  const select = canDownload && (
+    <button type="button" class={dock ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
+      aria-pressed={selecting} disabled={!list.items.length && !selecting}
+      onClick={() => selecting ? stopSelecting() : setSelecting(true)}>
+      {dock && <Icon name="select" />}{selecting ? 'Cancel' : 'Select'}
+    </button>
+  );
+  const tabs = !allOff && (
+    <div class={phone ? 'dock-tabs' : 'tabs'} role="tablist" aria-label="Photo collections">
+      {(['mine', 'all'] as const).map((id) =>
+        <button key={id} type="button" role="tab" class={phone ? 'dock-item' : 'tab'} data-testid={`tab-${id}`}
+          aria-selected={scope === id} aria-current={scope === id ? 'page' : undefined} onClick={() => switchTab(id)}>
+          {phone && <Icon name={id === 'mine' ? 'mine' : 'photos'} />}{id === 'mine' ? 'Your photos' : 'All photos'}
+        </button>
+      )}
+    </div>
+  );
 
   return (
-    <div class={`gallery${selecting ? ' has-selectbar' : ''}`}>
+    <div class={`gallery${selecting ? ' has-selectbar' : dock ? ' has-dock' : ''}`}>
       <header class="topbar">
         <div class="topbar-row">
           <span class="topbar-title">{event.name}</span>
-          {canDownload && (
-            <button
-              type="button"
-              class="link-btn topbar-action"
-              data-testid="select-toggle"
-              aria-pressed={selecting}
-              onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
-              disabled={!list.items.length && !selecting}
-            >
-              {selecting ? 'Cancel' : 'Select'}
+          {(!phone || (allOff && !selecting)) && select}
+          {phone && (
+            <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
+              onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
+              <Icon name="more" />
             </button>
           )}
         </div>
-        {/* A switch only when there is something to switch to; otherwise a heading below. */}
-        {!allOff && (
-          <div class="tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              class="tab"
-              data-testid="tab-mine"
-              aria-selected={scope === 'mine'}
-              onClick={() => switchTab('mine')}
-            >
-              Your photos
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="tab"
-              data-testid="tab-all"
-              aria-selected={scope === 'all'}
-              onClick={() => switchTab('all')}
-            >
-              All photos
-            </button>
-          </div>
-        )}
+        {!phone && tabs}
       </header>
+      {phone && menu && <Dialog sheet title="Album menu" onClose={() => setMenu(false)}>
+        <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
+      </Dialog>}
 
       <section class="toolbar">
-        {allOff && (
-          <h1 class="gallery-heading" data-testid="mine-heading">
-            Your photos
+        {(allOff || phone) && (
+          <h1 class="gallery-heading" data-testid={allOff ? 'mine-heading' : undefined}>
+            {scope === 'mine' ? 'Your photos' : 'All photos'}
           </h1>
         )}
         <div class="toolbar-row">
@@ -390,7 +386,7 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
             </div>
           )}
         </div>
-        {scope === 'mine' && (
+        {!phone && scope === 'mine' && (
           <button type="button" class="link-btn retake" data-testid="retake" onClick={onRetake}>
             Not you? Retake selfie
           </button>
@@ -438,8 +434,9 @@ export function Gallery({ api, event, onSessionError, onRetake, onPage, photosRe
         </div>
       )}
 
+      {dock && !selecting && viewer === null && <nav class="dock" aria-label="Gallery">{tabs}{select}</nav>}
       {selecting && (
-        <SelectBar count={selection.count} busy={selectingAll} onSelectAll={selectAll} onDownload={download} />
+        <SelectBar count={selection.count} busy={selectingAll} onSelectAll={selectAll} onDownload={download} onCancel={phone ? stopSelecting : undefined} />
       )}
 
       {toast && (

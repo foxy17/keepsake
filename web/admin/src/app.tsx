@@ -1,14 +1,16 @@
 import { APP_NAME, type ModelsStatus } from '@photofinder/shared';
+import { Dialog, Icon, usePhoneLayout } from '@photofinder/shared/navigation';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { type AdminApi, ApiContext, ModelsContext, errorText, guardApi, useApi, usePoll } from './api';
 import { ModelsBanner } from './components/ModelsBanner';
-import { type Route, hrefFor, useRoute } from './router';
+import { hrefFor, useRoute } from './router';
 import { Auth } from './screens/Auth';
 import { EventDetail } from './screens/EventDetail';
 import { Events } from './screens/Events';
 import { Live } from './screens/Live';
 import { Log } from './screens/Log';
 import { Settings } from './screens/Settings';
+import { dashboardTheme, THEME_NAMES } from './lib/theme';
 
 export function App({ api }: { api: AdminApi }) {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -55,19 +57,28 @@ export function App({ api }: { api: AdminApi }) {
   );
 }
 
-const NAV: { route: Route; label: string; testid: string }[] = [
-  { route: { name: 'events' }, label: 'Events', testid: 'nav-events' },
-  { route: { name: 'live' }, label: 'Live now', testid: 'nav-live' },
-  { route: { name: 'log' }, label: 'Access log', testid: 'nav-log' },
-  { route: { name: 'settings' }, label: 'App settings', testid: 'nav-settings' },
-];
+const NAV = [
+  { name: 'events', label: 'Events', short: 'Events' },
+  { name: 'live', label: 'Live now', short: 'Live' },
+  { name: 'log', label: 'Access log', short: 'Log' },
+  { name: 'settings', label: 'App settings', short: 'Settings' },
+] as const;
 
 function Shell({ version, onLogout }: { version: string; onLogout: () => void }) {
   const route = useRoute();
   const api = useApi();
   const models = usePoll<ModelsStatus>(() => api.models(), (m) => (m?.state === 'ready' ? null : 1000), [api]);
   const active = route.name === 'event' ? 'events' : route.name;
+  const phone = usePhoneLayout();
+  const [more, setMore] = useState(false);
+  const [eventName, setEventName] = useState('');
+  const title = route.name === 'event' ? eventName || 'Event' : NAV.find(n => n.name === active)?.label;
   const topbar = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    setMore(false);
+    if (phone) document.documentElement.scrollTop = 0;
+  }, [route, phone]);
 
   // The sticky top bar changes height when it wraps (phones, larger text). Publish its height so
   // `scroll-padding-top` keeps focused and scrolled-to controls out from under it.
@@ -86,32 +97,49 @@ function Shell({ version, onLogout }: { version: string; onLogout: () => void })
     <ModelsContext.Provider value={models.data ?? null}>
       <header class="topbar" ref={topbar}>
         <div class="topbar-inner">
-          <a class="brand" href="#/events">
+          {phone ? <>
+            {route.name === 'event'
+              ? <a class="icon-button" href="#/events" aria-label="Back to events"><Icon name="back" /></a>
+              : <span class="brand-mark" aria-hidden="true" />}
+            <h1 class="appbar-title">{title}</h1>
+            <button class="icon-button" aria-label="More" aria-haspopup="dialog" aria-expanded={more}
+              onClick={(e) => { e.currentTarget.focus(); setMore(true); }}>
+              <Icon name="more" />
+            </button>
+          </> : <a class="brand" href="#/events">
             <span class="brand-mark" aria-hidden="true" />
             {APP_NAME}
-          </a>
-          <nav class="nav">
+          </a>}
+          {(!phone || route.name !== 'event') && <nav class={phone ? 'dock' : 'nav'} aria-label="Dashboard">
             {NAV.map((n) => (
               <a
-                key={n.testid}
-                href={hrefFor(n.route)}
-                data-testid={n.testid}
-                class={active === n.route.name ? 'active' : undefined}
-                aria-current={active === n.route.name ? 'page' : undefined}
+                key={n.name}
+                href={hrefFor({ name: n.name })}
+                data-testid={`nav-${n.name}`}
+                class={phone ? 'dock-item' : active === n.name ? 'active' : undefined}
+                aria-label={n.label}
+                aria-current={active === n.name ? 'page' : undefined}
               >
-                {n.label}
+                {phone && <Icon name={n.name} />}
+                {phone ? n.short : n.label}
               </a>
             ))}
-          </nav>
-          <button class="btn ghost small" onClick={onLogout} data-testid="logout">
+          </nav>}
+          {!phone && <button class="btn ghost small" onClick={onLogout} data-testid="logout">
             Log out
-          </button>
+          </button>}
         </div>
       </header>
+      {phone && more && <Dialog sheet title="More" onClose={() => setMore(false)}>
+        <a href="#/settings" class="sheet-action" onClick={() => { setMore(false); document.documentElement.scrollTop = 0; }}>
+          <Icon name="settings" />Dashboard theme <span>{THEME_NAMES[dashboardTheme()]}</span>
+        </a>
+        <button class="sheet-action" data-testid="logout" onClick={onLogout}><Icon name="logout" />Log out</button>
+      </Dialog>}
       <ModelsBanner />
       <main class="page">
         {route.name === 'events' && <Events />}
-        {route.name === 'event' && <EventDetail key={route.id} id={route.id} />}
+        {route.name === 'event' && <EventDetail key={route.id} id={route.id} phone={phone} onTitle={setEventName} />}
         {route.name === 'live' && <Live />}
         {route.name === 'log' && <Log />}
         {route.name === 'settings' && <Settings version={version} />}

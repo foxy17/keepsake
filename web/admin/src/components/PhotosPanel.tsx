@@ -2,7 +2,7 @@ import type { AdminPhoto, EventAdmin, ExclusionRequest, PhotoFilter } from '@pho
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
-import { Dialog } from './Dialog';
+import { Dialog } from '@photofinder/shared/navigation';
 import './PhotosPanel.css';
 
 const PAGE = 60;

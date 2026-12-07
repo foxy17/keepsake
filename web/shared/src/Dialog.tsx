@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import './Dialog.css';
+import { Icon } from './Icon';
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
@@ -10,7 +11,7 @@ const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([di
  * marked `data-autofocus` (else the first control) and returns to the opener on close, if it
  * is still on the page. Put the buttons in a `.dialog-actions` row.
  */
-export function Dialog(props: { title: string; children: ComponentChildren; onClose: () => void }) {
+export function Dialog(props: { title: string; children: ComponentChildren; onClose: () => void; sheet?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const onClose = useRef(props.onClose);
   onClose.current = props.onClose;
@@ -37,6 +38,14 @@ export function Dialog(props: { title: string; children: ComponentChildren; onCl
     };
     const key = (e: KeyboardEvent) => {
       if (!native && e.key === 'Escape') onClose.current();
+      if (e.key === 'Tab') {
+        const controls = Array.from(d.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(el => el.getClientRects().length);
+        const edge = e.shiftKey ? controls[0] : controls.at(-1);
+        if (edge && document.activeElement === edge) {
+          e.preventDefault();
+          (e.shiftKey ? controls.at(-1) : controls[0])?.focus();
+        }
+      }
     };
     d.addEventListener('cancel', cancel);
     d.addEventListener('keydown', key);
@@ -51,7 +60,7 @@ export function Dialog(props: { title: string; children: ComponentChildren; onCl
   return (
     <dialog
       ref={ref}
-      class="modal"
+      class={props.sheet ? 'modal sheet' : 'modal'}
       aria-label={props.title}
       // The dialog element itself is only the target on its backdrop; the card fills the rest.
       onPointerDown={(e) => (downOnBackdrop.current = e.target === e.currentTarget)}
@@ -60,8 +69,9 @@ export function Dialog(props: { title: string; children: ComponentChildren; onCl
         downOnBackdrop.current = false;
       }}
     >
-      <div class="card dialog">
+      <div class={props.sheet ? 'sheet-body' : 'card dialog'}>
         <h2>{props.title}</h2>
+        {props.sheet && <button class="icon-button sheet-close" type="button" aria-label="Close" onClick={props.onClose}><Icon name="close" /></button>}
         {props.children}
       </div>
     </dialog>

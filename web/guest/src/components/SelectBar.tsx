@@ -1,11 +1,14 @@
+import { Icon } from '@photofinder/shared/navigation';
+
 interface Props {
   count: number;
   busy: boolean;
   onSelectAll(): void;
   onDownload(): void;
+  onCancel?: () => void;
 }
 
-export function SelectBar({ count, busy, onSelectAll, onDownload }: Props) {
+export function SelectBar({ count, busy, onSelectAll, onDownload, onCancel }: Props) {
   return (
     <div class="selectbar" role="toolbar" aria-label="Selection">
       <div class="selectbar-row">
@@ -16,14 +19,16 @@ export function SelectBar({ count, busy, onSelectAll, onDownload }: Props) {
           Select all
         </button>
       </div>
+      {onCancel && <button type="button" class="btn btn-ghost" data-testid="select-toggle" aria-pressed="true" onClick={onCancel}>Cancel</button>}
       <button
         type="button"
         class="btn btn-primary btn-block"
         data-testid="download-selected"
+        aria-label={`Download selected (${count})`}
         onClick={onDownload}
         disabled={count === 0}
       >
-        {`Download selected (${count})`}
+        {onCancel ? <><Icon name="download" />Download</> : `Download selected (${count})`}
       </button>
     </div>
   );

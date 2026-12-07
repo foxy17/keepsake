@@ -270,7 +270,19 @@ test('guest: viewer and single download', async () => {
 });
 
 test('guest: select three and download zip', async () => {
+  const menu = guest.getByRole('button', { name: 'Album menu' });
+  await menu.click();
+  const sheet = guest.getByRole('dialog', { name: 'Album menu' });
+  await expect(sheet.getByRole('button', { name: 'Close' })).toBeFocused();
+  await guest.keyboard.press('Shift+Tab');
+  await expect(sheet.getByRole('button', { name: 'Retake selfie' })).toBeFocused();
+  await guest.keyboard.press('Tab');
+  await expect(sheet.getByRole('button', { name: 'Close' })).toBeFocused();
+  await guest.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
   await guest.getByTestId('select-toggle').click();
+  await expect(guest.getByRole('navigation', { name: 'Gallery' })).toHaveCount(0);
+  await expect(guest.getByRole('button', { name: 'Cancel' })).toBeVisible();
   for (let i = 0; i < 3; i++) await tiles(guest).nth(i).click();
   await expect(guest.getByTestId('selected-count')).toHaveText('3 selected');
 
@@ -281,6 +293,7 @@ test('guest: select three and download zip', async () => {
   const bytes = readFileSync(await zip.path());
   expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK');
   expect(centralRecords(bytes)).toBe(3);
+  await expect(guest.getByRole('navigation', { name: 'Gallery' })).toBeVisible();
 });
 
 test('guest: session survives reload', async () => {
@@ -432,29 +445,32 @@ test('admin: revoke sends the guest back to the password page', async () => {
   await expect(guest.getByTestId('enter-submit')).toBeVisible();
 });
 
-test('admin: no page scrolls sideways on a 390 px phone', async () => {
+test('admin: phone destinations and event sections fit at 320 and 390 px', async () => {
   const phone = await adminCtx.newPage();
   await phone.setViewportSize({ width: 390, height: 844 });
   const fits = async (what: string) => {
-    const { scroll, client } = await phone.evaluate(() => ({
-      scroll: document.documentElement.scrollWidth,
-      client: document.documentElement.clientWidth,
-    }));
-    expect(scroll, `${what}: page width ${scroll} > viewport ${client}`).toBeLessThanOrEqual(client);
+    for (const width of [320, 390]) {
+      await phone.setViewportSize({ width, height: 844 });
+      const scroll = await phone.evaluate(() => document.documentElement.scrollWidth);
+      expect(scroll, `${what}: page width ${scroll} > viewport ${width}`).toBeLessThanOrEqual(width);
+    }
   };
   try {
-    const pages: [string, string][] = [
-      ['/admin/#/events', 'Events'],
-      ['/admin/#/live', 'Live now'],
-      ['/admin/#/log', 'Access log'],
-      ['/admin/#/settings', 'App settings'],
-    ];
-    for (const [url, heading] of pages) {
-      await phone.goto(url);
+    await phone.goto('/admin/#/events');
+    for (const [id, heading] of [['events', 'Events'], ['live', 'Live now'], ['log', 'Access log'], ['settings', 'App settings']]) {
+      const link = phone.getByRole('navigation', { name: 'Dashboard' }).getByTestId(`nav-${id}`);
+      await link.click();
+      await expect(link).toHaveAttribute('aria-current', 'page');
       await expect(phone.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-      if (url.endsWith('/log')) await expect(phone.getByTestId('log-row').first()).toBeVisible();
+      if (id === 'log') await expect(phone.getByTestId('log-row').first()).toBeVisible();
       await fits(heading);
     }
+    await phone.getByRole('button', { name: 'More' }).click();
+    const sheet = phone.getByRole('dialog', { name: 'More' });
+    await expect(sheet.getByRole('link', { name: /Dashboard theme/ })).toBeVisible();
+    await expect(sheet.getByTestId('logout')).toBeVisible();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(phone.getByRole('button', { name: 'More' })).toBeFocused();
     await phone.goto(eventUrl(eventId!));
     await expect(phone.getByRole('heading', { name: EVENT_NAME })).toBeVisible();
     for (const tab of ['indexing', 'photos', 'sharing', 'settings', 'guests']) {
@@ -464,6 +480,8 @@ test('admin: no page scrolls sideways on a 390 px phone', async () => {
       if (tab === 'guests') await expect(phone.getByTestId('guest-row').first()).toBeVisible();
       await fits(`event ${tab} tab`);
     }
+    await phone.getByRole('link', { name: 'Back to events' }).click();
+    await expect(phone.getByTestId('nav-events')).toHaveAttribute('aria-current', 'page');
   } finally {
     await phone.close();
   }

@@ -5,7 +5,7 @@ import { navigate } from '../router';
 import { cleanPath } from '../screens/Events';
 import { Appearance } from './Appearance';
 import { CoverPicker } from './CoverPicker';
-import { Dialog } from './Dialog';
+import { Dialog } from '@photofinder/shared/navigation';
 import './EventSettings.css';
 
 const THRESHOLD_MIN = 0.25;
