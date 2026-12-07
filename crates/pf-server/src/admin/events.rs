@@ -228,8 +228,9 @@ pub(crate) async fn patch(
     Ok(Json(to_admin(&state, ev).await?))
 }
 
-/// `DELETE /events/{id}`: removes the index (rows, cache, loaded search index) and the event's
-/// guests and log. Nothing under the photo folder is touched.
+/// `DELETE /events/{id}`: removes the index (rows, cache, loaded search index), the event's
+/// guest uploads (`<data>/uploads/<id>`), guests and log. Nothing under the photo folder is
+/// touched.
 pub(crate) async fn delete(
     _: AdminSession,
     State(state): State<AppState>,
@@ -242,10 +243,13 @@ pub(crate) async fn delete(
     let guests = db(&state, move |s| s.list_guests(Some(id))).await?;
     db(&state, move |s| s.delete_event(id)).await?;
     let cache = state.cache_dir().join(id.to_string());
-    match tokio::fs::remove_dir_all(&cache).await {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::warn!("could not remove {}: {e}", cache.display()),
+    let uploads = state.uploads_dir().join(id.to_string());
+    for dir in [cache, uploads] {
+        match tokio::fs::remove_dir_all(&dir).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("could not remove {}: {e}", dir.display()),
+        }
     }
     state.registry.remove(id);
     state.presence.remove_event(id);
@@ -335,4 +339,57 @@ pub(crate) async fn thumb(
         bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+
+    use crate::testing::{SeedPhoto, TestApp, call, test_app};
+
+    async fn delete_event(app: &TestApp, cookie: &str, id: i64) -> StatusCode {
+        let req = Request::delete(format!("/admin/api/events/{id}"))
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        call(&app.local, req).await.status()
+    }
+
+    #[tokio::test]
+    async fn deleting_an_event_removes_its_uploads() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let photo = SeedPhoto {
+            rel_path: "a.png",
+            left: [255, 0, 0],
+            right: [0, 255, 0],
+        };
+        let ev = app.seed_event("Alpha", "pw", &[photo]).await;
+        let other = app.seed_event("Beta", "pw", &[]).await;
+        let uploads = app.state.uploads_dir();
+        let mine = uploads.join(ev.id.to_string());
+        let theirs = uploads.join(other.id.to_string()).join("pending");
+        std::fs::create_dir_all(mine.join("pending")).unwrap();
+        std::fs::write(mine.join("pending").join("x"), b"x").unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let original = std::path::Path::new(&ev.photo_dir).join("a.png");
+        let bytes = std::fs::read(&original).unwrap();
+
+        assert_eq!(
+            delete_event(&app, &cookie, ev.id).await,
+            StatusCode::NO_CONTENT
+        );
+        assert!(!mine.exists());
+        assert!(theirs.is_dir());
+        assert_eq!(std::fs::read(&original).unwrap(), bytes);
+
+        // An event that never had uploads is deleted all the same.
+        std::fs::remove_dir_all(uploads.join(other.id.to_string())).unwrap();
+        assert_eq!(
+            delete_event(&app, &cookie, other.id).await,
+            StatusCode::NO_CONTENT
+        );
+        assert!(app.state.store.get_event(other.id).unwrap().is_none());
+    }
 }

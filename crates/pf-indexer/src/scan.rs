@@ -5,6 +5,8 @@ use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use pf_core::sources::resolve;
+use pf_core::types::EventId;
 use pf_core::{Error, Result};
 use pf_store::{IndexErrorRow, PhotoFile};
 use walkdir::{DirEntry, WalkDir};
@@ -21,9 +23,13 @@ pub(crate) struct Listing {
 }
 
 /// A diff plus what the run needs beyond the public [`ScanDiff`].
+#[derive(Default)]
 pub(crate) struct Scanned {
     pub diff: ScanDiff,
+    /// Items of the photo folder that could not be read.
     pub unreadable: u32,
+    /// Items of the approved uploads folder that could not be read (1 for the folder itself).
+    pub unreadable_uploads: u32,
     /// Recorded errors that no longer apply: the file is gone (only when the walk was complete)
     /// or has changed and will be retried.
     pub stale_errors: Vec<String>,
@@ -37,13 +43,40 @@ fn inside(dir: &Path, skip: &Path) -> Option<PathBuf> {
     skip.strip_prefix(&dir).ok().map(Path::to_path_buf)
 }
 
-/// Every supported, non-hidden image under `dir`, except anything under `skip` (PhotoFinder's
-/// own cache, if the owner put the app inside the photo folder). Fails only when `dir` itself
-/// cannot be read; unreadable subfolders and files are counted in [`Listing::unreadable`].
-pub(crate) fn list_files(dir: &Path, skip: Option<&Path>) -> Result<Listing> {
+impl Listing {
+    /// The same files with `prefix` in front of every `rel_path` (order is kept).
+    pub fn prefixed(mut self, prefix: &str) -> Self {
+        for file in &mut self.files {
+            file.rel_path.insert_str(0, prefix);
+        }
+        self
+    }
+}
+
+impl Scanned {
+    /// `self` and `other` (two disjoint sources) as one result; `self`'s files come first.
+    pub fn merge(mut self, other: Scanned) -> Self {
+        let (a, b) = (&mut self.diff, other.diff);
+        a.new.extend(b.new);
+        a.changed.extend(b.changed);
+        a.missing.extend(b.missing);
+        a.skipped_known_errors += b.skipped_known_errors;
+        a.total_files = a.total_files.saturating_add(b.total_files);
+        self.unreadable += other.unreadable;
+        self.unreadable_uploads += other.unreadable_uploads;
+        self.stale_errors.extend(other.stale_errors);
+        self
+    }
+}
+
+/// Every supported, non-hidden image under `dir`, except anything under one of `skip`
+/// (PhotoFinder's own cache and uploads, if the owner put the app inside the photo folder).
+/// Fails only when `dir` itself cannot be read; unreadable subfolders and files are counted in
+/// [`Listing::unreadable`].
+pub(crate) fn list_files(dir: &Path, skip: &[&Path]) -> Result<Listing> {
     // Surface a missing or unreadable root as an error instead of an empty listing.
     std::fs::read_dir(dir)?;
-    let skip_rel = skip.and_then(|s| inside(dir, s));
+    let skip_rel: Vec<PathBuf> = skip.iter().filter_map(|s| inside(dir, s)).collect();
 
     let mut files = Vec::new();
     let mut unreadable = 0u32;
@@ -51,8 +84,8 @@ pub(crate) fn list_files(dir: &Path, skip: Option<&Path>) -> Result<Listing> {
         e.depth() == 0
             || !(is_hidden(e)
                 || skip_rel
-                    .as_deref()
-                    .is_some_and(|s| e.path().strip_prefix(dir).is_ok_and(|r| r.starts_with(s))))
+                    .iter()
+                    .any(|s| e.path().strip_prefix(dir).is_ok_and(|r| r.starts_with(s))))
     });
     for item in walker {
         let entry = match item {
@@ -107,13 +140,27 @@ pub(crate) fn diff(
     known_errors: &[IndexErrorRow],
     redo: &dyn Fn(&PhotoFile) -> bool,
 ) -> Result<Scanned> {
+    let listing = list_files(dir, skip.as_slice())?;
+    let known: Vec<&PhotoFile> = known.iter().collect();
+    let known_errors: Vec<&IndexErrorRow> = known_errors.iter().collect();
+    Ok(diff_listing(listing, &known, &known_errors, redo))
+}
+
+/// [`diff`] of a listing already made. `known` and `known_errors` are those of the listing's
+/// own source, with `rel_path`s as the listing has them.
+pub(crate) fn diff_listing(
+    listing: Listing,
+    known: &[&PhotoFile],
+    known_errors: &[&IndexErrorRow],
+    redo: &dyn Fn(&PhotoFile) -> bool,
+) -> Scanned {
     let heic_now = pf_imaging::heic_available();
-    let Listing { files, unreadable } = list_files(dir, skip)?;
+    let Listing { files, unreadable } = listing;
     let by_path: HashMap<&str, &PhotoFile> =
-        known.iter().map(|p| (p.rel_path.as_str(), p)).collect();
+        known.iter().map(|p| (p.rel_path.as_str(), *p)).collect();
     let errors: HashMap<&str, &IndexErrorRow> = known_errors
         .iter()
-        .map(|e| (e.rel_path.as_str(), e))
+        .map(|e| (e.rel_path.as_str(), *e))
         .collect();
 
     let mut out = ScanDiff {
@@ -154,11 +201,25 @@ pub(crate) fn diff(
                 .map(|e| e.rel_path.clone()),
         );
     }
-    Ok(Scanned {
+    Scanned {
         diff: out,
         unreadable,
+        unreadable_uploads: 0,
         stale_errors,
-    })
+    }
+}
+
+/// Where a stored photo's file is: its source folder (the photo folder, or the event's approved
+/// uploads for a path under `UPLOAD_PREFIX`) and its absolute path.
+pub(crate) fn source_path(
+    photo_dir: &Path,
+    uploads_dir: &Path,
+    event: EventId,
+    rel_path: &str,
+) -> (PathBuf, PathBuf) {
+    let (dir, below) = resolve(photo_dir, uploads_dir, event, rel_path);
+    let file = abs_path(&dir, below);
+    (dir, file)
 }
 
 /// `rel` (forward slashes) resolved under `dir`, one component at a time.

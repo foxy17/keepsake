@@ -1,4 +1,5 @@
-//! Rebuilding an event's thumbnails and previews from its photo folder, without face detection
+//! Rebuilding an event's thumbnails and previews from their sources (the photo folder, or the
+//! approved uploads in the data folder), without face detection
 //! and without touching photo ids, the database rows, the search index or the HEIC copies.
 //!
 //! Each file is written to `<name>.tmp`, synced and renamed over the old one, so a guest
@@ -21,7 +22,7 @@ use pf_core::{Error, InferenceGate};
 use pf_store::{PhotoFile, Store};
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::scan::{abs_path, mtime_ms};
+use crate::scan::{mtime_ms, source_path};
 use crate::worker::{Cancel, blocking, tmp_path, wait_gate};
 use crate::{IndexerDeps, cache_paths, cover_dir};
 
@@ -103,6 +104,7 @@ pub(crate) fn start(rebuild: &mut Rebuild, cell: &RebuildCell, deps: &IndexerDep
         store: deps.store.clone(),
         gate: Arc::clone(&deps.gate),
         cache_dir: deps.cache_dir.clone(),
+        uploads_dir: deps.uploads_dir.clone(),
         threads: deps.threads.max(1),
         cancel,
         replaced: AtomicU32::new(0),
@@ -116,6 +118,8 @@ struct Ctx {
     store: Store,
     gate: Arc<InferenceGate>,
     cache_dir: PathBuf,
+    /// `<data>/uploads`: approved uploads are read from below it.
+    uploads_dir: PathBuf,
     threads: usize,
     cancel: Arc<Cancel>,
     /// Files replaced so far (a thumbnail and a preview per rebuilt photo).
@@ -239,7 +243,12 @@ async fn work(run: Arc<Run>) {
 /// Makes one photo's thumbnail and preview again; `true` when both files were replaced.
 /// A source that is gone or no longer the indexed version, or cannot be decoded, is skipped.
 fn rebuild_photo(run: &Run, photo: &PhotoFile) -> bool {
-    let src = abs_path(&run.dir, &photo.rel_path);
+    let (_, src) = source_path(
+        &run.dir,
+        &run.ctx.uploads_dir,
+        run.ctx.event,
+        &photo.rel_path,
+    );
     let unchanged = std::fs::metadata(&src)
         .is_ok_and(|m| m.is_file() && m.len() == photo.file_size && mtime_ms(&m) == photo.mtime_ms);
     if !unchanged {
