@@ -24,6 +24,7 @@ export type * from './generated/Heartbeat';
 export type * from './generated/IndexAction';
 export type * from './generated/IndexCommand';
 export type * from './generated/IndexErrorItem';
+export type * from './generated/IndexErrorKind';
 export type * from './generated/IndexState';
 export type * from './generated/IndexStatus';
 export type * from './generated/LiveGuest';

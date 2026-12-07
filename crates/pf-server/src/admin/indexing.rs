@@ -2,7 +2,7 @@
 
 use axum::extract::{Json, State};
 use axum::http::StatusCode;
-use pf_core::api::{IndexAction, IndexCommand, IndexErrorItem, IndexStatus};
+use pf_core::api::{IndexAction, IndexCommand, IndexErrorItem, IndexErrorKind, IndexStatus};
 use pf_core::types::EventId;
 
 use super::events::check_folder;
@@ -74,10 +74,47 @@ pub(crate) async fn errors(
     Ok(Json(
         rows.into_iter()
             .map(|e| IndexErrorItem {
+                kind: Some(error_kind(&e.message)),
                 rel_path: e.rel_path,
                 message: e.message,
                 ts: e.ts,
             })
             .collect(),
     ))
+}
+
+/// Classifies a stored index error. Only the decoder-unavailable marker (also matched by the
+/// indexer to retry such files) is special; anything else, whatever the file's extension, is
+/// a generic unreadable file. Works on older rows too, since it reads the stored text.
+fn error_kind(message: &str) -> IndexErrorKind {
+    if message.contains(pf_imaging::HEIC_UNAVAILABLE) {
+        IndexErrorKind::HeicUnavailable
+    } else {
+        IndexErrorKind::Unreadable
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_heic_unavailable_and_everything_else() {
+        assert_eq!(
+            error_kind(pf_imaging::HEIC_UNAVAILABLE),
+            IndexErrorKind::HeicUnavailable
+        );
+        assert_eq!(
+            error_kind(&format!("IMG_4198.HEIC: {}", pf_imaging::HEIC_UNAVAILABLE)),
+            IndexErrorKind::HeicUnavailable
+        );
+        assert_eq!(
+            error_kind("No 'iloc' box found in HEIF file"),
+            IndexErrorKind::Unreadable
+        );
+        assert_eq!(
+            error_kind("the file is cut short (truncated)"),
+            IndexErrorKind::Unreadable
+        );
+    }
 }

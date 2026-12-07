@@ -292,13 +292,29 @@ pub struct IndexCommand {
     pub action: IndexAction,
 }
 
+/// Why a file was skipped, so the owner sees the right fix ahead of the stored diagnostic.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum IndexErrorKind {
+    /// The file could not be read (damaged, cut short, or not a supported photo).
+    Unreadable,
+    /// HEIC content that this installation cannot decode; it is retried once it can.
+    HeicUnavailable,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct IndexErrorItem {
     pub rel_path: String,
+    /// The stored diagnostic, unchanged (shown as technical details).
     pub message: String,
     #[ts(type = "number")]
     pub ts: i64,
+    /// Absent only from older servers; clients treat that as `unreadable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<IndexErrorKind>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
