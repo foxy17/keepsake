@@ -46,3 +46,40 @@ export function formatMB(bytes: number): string {
 export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n.toLocaleString('en')} ${n === 1 ? word : many}`;
 }
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Unix seconds to the value of an <input type="datetime-local"> in the browser's time zone, '' for null. */
+export function toLocalInput(secs: number | null): string {
+  if (secs === null) return '';
+  const d = new Date(secs * 1000);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** The reverse; null for '' or an unparsable value. */
+export function fromLocalInput(value: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(value.trim());
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0));
+  // Also refuses a year still being typed (0002, 0202) in browsers that fire `change` per key.
+  if (y < 1970) return null;
+  const daysInMonth = new Date(y, mo, 0).getDate();
+  if (mo < 1 || mo > 12 || d < 1 || d > daysInMonth || h > 23 || mi > 59 || s > 59) return null;
+  // `setFullYear`, because the `Date` constructor reads years 0 to 99 as 1900 to 1999. A time
+  // inside a daylight-saving gap moves forward, as the browser's own picker does.
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(y, mo - 1, d);
+  date.setHours(h, mi, s, 0);
+  return Math.floor(date.getTime() / 1000);
+}
+
+/** "Closes in 3 days", "Closes in 5 hours", "Closes in under an hour", "Closed"; null when there is no expiry. */
+export function closesIn(expiresAt: number | null, nowSecs: number): string | null {
+  if (expiresAt === null) return null;
+  const left = expiresAt - nowSecs;
+  // The server treats the link as closed from `expires_at` on.
+  if (left <= 0) return 'Closed';
+  if (left < 3_600) return 'Closes in under an hour';
+  if (left < 86_400) return `Closes in ${plural(Math.floor(left / 3_600), 'hour')}`;
+  return `Closes in ${plural(Math.floor(left / 86_400), 'day')}`;
+}
