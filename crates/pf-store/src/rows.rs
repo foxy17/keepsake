@@ -19,6 +19,8 @@ pub struct EventRow {
     pub require_contact: bool,
     pub theme: Theme,
     pub created_at: i64,
+    /// Goes up by one each time the event's thumbnails and previews are rebuilt.
+    pub derivative_rev: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

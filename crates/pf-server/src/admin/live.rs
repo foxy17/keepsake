@@ -14,5 +14,6 @@ pub(crate) async fn live(_: AdminSession, State(state): State<AppState>) -> Json
         guests: state.presence.active(t),
         bandwidth_bps: state.meter.bps(t),
         selfie_queue: u32::try_from(state.selfie_jobs.pending()).unwrap_or(u32::MAX),
+        tunnel_load: None,
     })
 }

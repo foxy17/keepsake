@@ -108,6 +108,16 @@ pub fn full_copy_path(cache_dir: &Path, event: EventId, photo: PhotoId) -> PathB
         .join(format!("{photo}.jpg"))
 }
 
+/// `<cache>/<event>/cover`: the phone-sized cover lives here.
+pub fn cover_dir(cache_dir: &Path, event: EventId) -> PathBuf {
+    cache_dir.join(event.to_string()).join("cover")
+}
+
+/// `<cache>/<event>/cover/<photo>.jpg`.
+pub fn cover_path(cache_dir: &Path, event: EventId, photo: PhotoId) -> PathBuf {
+    cover_dir(cache_dir, event).join(format!("{photo}.jpg"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +173,16 @@ mod tests {
             full_copy_path(cache, 7, 42),
             cache.join("7").join("full").join("42.jpg")
         );
+    }
+
+    #[test]
+    fn cover_path_layout() {
+        let cache = Path::new("cache");
+        assert_eq!(
+            cover_path(cache, 7, 42),
+            cache.join("7").join("cover").join("42.jpg")
+        );
+        assert_eq!(cover_dir(cache, 7), cache.join("7").join("cover"));
     }
 
     #[test]

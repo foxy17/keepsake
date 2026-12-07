@@ -10,6 +10,19 @@ pub const THUMB_LONG_EDGE: u32 = 400;
 pub const THUMB_QUALITY: u8 = 80;
 pub const PREVIEW_LONG_EDGE: u32 = 1920;
 pub const PREVIEW_QUALITY: u8 = 85;
+/// Most thumbnails one `GET /thumbs` request may ask for.
+pub const THUMB_BATCH_MAX: usize = 50;
+/// Content type of a thumbnail batch. Kept out of response compression.
+pub const THUMB_BATCH_CONTENT_TYPE: &str = "application/vnd.keepsake.thumbs";
+/// First four bytes of a thumbnail batch.
+pub const THUMB_BATCH_MAGIC: [u8; 4] = *b"KST1";
+/// Cloudflare refuses requests through a quick tunnel past this many in flight.
+pub const TUNNEL_INFLIGHT_CAP: usize = 200;
+/// Tunnel budget mode: image requests are turned away once this many guest requests are in
+/// flight on the public listener. The one number to adjust after a test with real phones.
+pub const TUNNEL_INFLIGHT_SOFT: usize = 150;
+/// Width of the cover served to phones. Must stay above the landing page's 700 px breakpoint.
+pub const COVER_PHONE_WIDTH: u32 = 720;
 pub const DETECT_LONG_EDGE: u32 = 1920;
 pub const SELFIE_DETECT_LONG_EDGE: u32 = 640;
 pub const MIN_FACE_PX: u32 = 40;

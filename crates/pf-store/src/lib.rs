@@ -30,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/003_photo_exclusions.sql"),
     include_str!("../migrations/004_heic.sql"),
     include_str!("../migrations/005_event_theme.sql"),
+    include_str!("../migrations/006_derivative_rev.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were

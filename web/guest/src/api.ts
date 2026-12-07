@@ -11,6 +11,15 @@ import type {
   SelfieTicket,
 } from '@photofinder/shared';
 
+/** Called once per requested id as its record arrives; `null` means the server would not serve it. */
+export type ThumbSink = (id: number, jpeg: Blob | null) => void;
+export interface ThumbBatchOptions {
+  signal?: AbortSignal;
+  /** Keep the browser's HTTP cache out of it (the page stores thumbnails itself). */
+  noStore?: boolean;
+}
+export type ThumbBatchFetch = (ids: number[], onThumb: ThumbSink, opts?: ThumbBatchOptions) => Promise<void>;
+
 export interface GuestApi {
   event(): Promise<EventPublic>;
   enter(req: EnterRequest): Promise<GuestSessionInfo>;
@@ -24,7 +33,10 @@ export interface GuestApi {
   previewUrl(id: number): string;
   downloadUrl(id: number): string;
   zipUrl(): string;
-  coverUrl(): string;
+  /** One request for many thumbnails. Absent on the mock: tiles then load `thumbUrl` one by one. */
+  thumbs?: ThumbBatchFetch;
+  /** The cover; `'phone'` asks for the 720 px wide copy. */
+  coverUrl(size?: 'phone'): string;
 }
 
 export class ApiError extends Error {
@@ -41,7 +53,7 @@ export class ApiError extends Error {
   }
 }
 
-async function toError(res: Response): Promise<ApiError> {
+export async function toError(res: Response): Promise<ApiError> {
   let body: Partial<ApiErrorBody> = {};
   try {
     body = (await res.json()) as Partial<ApiErrorBody>;
@@ -140,7 +152,7 @@ export function httpGuestApi(slug: string): GuestApi {
     previewUrl: (id) => `${base}/photos/${id}/preview`,
     downloadUrl: (id) => `${base}/photos/${id}/download`,
     zipUrl: () => `${base}/zip`,
-    coverUrl: () => `${base}/cover`,
+    coverUrl: (size) => `${base}/cover${size === 'phone' ? '?size=phone' : ''}`,
   };
 }
 

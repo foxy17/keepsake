@@ -1,0 +1,1 @@
+ALTER TABLE events ADD COLUMN derivative_rev INTEGER NOT NULL DEFAULT 0;

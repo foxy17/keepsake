@@ -4,4 +4,8 @@ import type { EventStatus } from "./EventStatus";
 import type { GuestSessionInfo } from "./GuestSessionInfo";
 import type { Theme } from "./Theme";
 
-export type EventPublic = { slug: string, name: string, has_cover: boolean, theme: Theme, status: EventStatus, require_contact: boolean, allow_all_photos: boolean, download_mode: DownloadMode, session: GuestSessionInfo | null, };
+export type EventPublic = { slug: string, name: string, has_cover: boolean, theme: Theme, status: EventStatus, require_contact: boolean, allow_all_photos: boolean, download_mode: DownloadMode, session: GuestSessionInfo | null, 
+/**
+ * Goes up when the event's thumbnails and previews are rebuilt. The server always sends it.
+ */
+derivative_rev?: number, };

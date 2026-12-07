@@ -75,6 +75,10 @@ pub struct EventPublic {
     pub allow_all_photos: bool,
     pub download_mode: DownloadMode,
     pub session: Option<GuestSessionInfo>,
+    /// Goes up when the event's thumbnails and previews are rebuilt. The server always sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub derivative_rev: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -306,6 +310,43 @@ pub struct IndexCommand {
     pub action: IndexAction,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RebuildState {
+    Idle,
+    Running,
+    Done,
+    Cancelled,
+    Error,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct RebuildStatus {
+    pub state: RebuildState,
+    /// Photos to go through, photos gone through so far (rebuilt or skipped), and how many of
+    /// those were skipped.
+    pub total: u32,
+    pub done: u32,
+    pub skipped: u32,
+    pub message: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RebuildAction {
+    Start,
+    Cancel,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct RebuildCommand {
+    pub action: RebuildAction,
+}
+
 /// Why a file was skipped, so the owner sees the right fix ahead of the stored diagnostic.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
 #[serde(rename_all = "snake_case")]
@@ -446,6 +487,21 @@ pub struct LiveStatus {
     #[ts(type = "number")]
     pub bandwidth_bps: u64,
     pub selfie_queue: u32,
+    /// Present only while the built-in quick tunnel is running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tunnel_load: Option<TunnelLoad>,
+}
+
+/// Guest requests in flight through the free link, shown in "Live now".
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct TunnelLoad {
+    pub in_flight: u32,
+    /// Highest in the last minute.
+    pub peak: u32,
+    pub soft_limit: u32,
+    pub cap: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]

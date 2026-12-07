@@ -14,7 +14,7 @@ mod resize;
 mod sniff;
 
 pub use decode::{Photo, decode_oriented, decode_photo, is_supported, load_oriented, load_photo};
-pub use encode::{Derivatives, encode_full_jpeg, encode_jpeg, make_derivatives};
+pub use encode::{Derivatives, encode_derivative, encode_full_jpeg, encode_jpeg, make_derivatives};
 pub use heic::{HEIC_UNAVAILABLE, HeicMeta, heic_available, heic_compiled, heic_info};
 pub use image::RgbImage;
 pub use orient::reset_exif_orientation;

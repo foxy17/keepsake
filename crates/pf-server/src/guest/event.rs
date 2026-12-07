@@ -36,6 +36,7 @@ pub(super) async fn event_info(
         allow_all_photos: ev.allow_all_photos,
         download_mode: ev.download_mode,
         session,
+        derivative_rev: Some(ev.derivative_rev),
     }))
 }
 

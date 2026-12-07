@@ -29,6 +29,11 @@ pub fn encode_jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// JPEG for a thumbnail, preview or phone cover. No metadata is written.
+pub fn encode_derivative(img: &RgbImage, quality: u8) -> Result<Vec<u8>> {
+    encode_jpeg(img, quality)
+}
+
 /// The full-size JPEG copy of a HEIC: quality [`FULL_JPEG_QUALITY`], with the HEIC's EXIF
 /// (Orientation already 1) and ICC profile embedded. `img` must already be upright.
 /// Metadata the JPEG cannot hold (EXIF over one segment, an ICC profile over 255 segments) is
@@ -53,7 +58,7 @@ pub fn make_derivatives(img: &RgbImage) -> Result<Derivatives> {
     // The thumbnail is cut from the preview: same result at a fraction of the cost.
     let thumb = resize_long_edge(&preview, THUMB_LONG_EDGE);
     Ok(Derivatives {
-        thumb: encode_jpeg(&thumb, THUMB_QUALITY)?,
-        preview: encode_jpeg(&preview, PREVIEW_QUALITY)?,
+        thumb: encode_derivative(&thumb, THUMB_QUALITY)?,
+        preview: encode_derivative(&preview, PREVIEW_QUALITY)?,
     })
 }

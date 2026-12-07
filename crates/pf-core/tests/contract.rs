@@ -166,3 +166,81 @@ fn constants() {
     assert_eq!(DEFAULT_PORT, 8470);
     assert_eq!(SELFIE_MAX_BYTES, 10 * 1024 * 1024);
 }
+
+#[test]
+fn thumb_batch_contract_is_the_same_in_rust_and_web() {
+    let web = include_str!("../../../web/shared/src/wire.ts");
+    assert!(
+        web.contains(&format!("THUMB_BATCH_MAX = {THUMB_BATCH_MAX};")),
+        "{web}"
+    );
+    assert!(
+        web.contains(&format!(
+            "THUMB_BATCH_CONTENT_TYPE = '{THUMB_BATCH_CONTENT_TYPE}'"
+        )),
+        "{web}"
+    );
+    let magic = std::str::from_utf8(&THUMB_BATCH_MAGIC).unwrap();
+    assert!(
+        web.contains(&format!("THUMB_BATCH_MAGIC = '{magic}'")),
+        "{web}"
+    );
+    const { assert!(TUNNEL_INFLIGHT_SOFT < TUNNEL_INFLIGHT_CAP && COVER_PHONE_WIDTH > 700) };
+}
+
+#[test]
+fn optional_fields_are_omitted_when_absent() {
+    let live = LiveStatus {
+        guests: vec![],
+        bandwidth_bps: 0,
+        selfie_queue: 0,
+        tunnel_load: None,
+    };
+    assert!(json(&live).get("tunnel_load").is_none(), "{}", json(&live));
+    let event = EventPublic {
+        slug: "party".into(),
+        name: "Party".into(),
+        has_cover: false,
+        theme: Theme::Ledger,
+        status: EventStatus::Open,
+        require_contact: false,
+        allow_all_photos: true,
+        download_mode: DownloadMode::Originals,
+        session: None,
+        derivative_rev: None,
+    };
+    assert!(
+        json(&event).get("derivative_rev").is_none(),
+        "{}",
+        json(&event)
+    );
+    let live = LiveStatus {
+        tunnel_load: Some(TunnelLoad {
+            in_flight: 37,
+            peak: 112,
+            soft_limit: 150,
+            cap: 200,
+        }),
+        ..live
+    };
+    assert_eq!(
+        json(&live)["tunnel_load"],
+        json!({"in_flight":37,"peak":112,"soft_limit":150,"cap":200})
+    );
+}
+
+#[test]
+fn rebuild_contract_json() {
+    assert_eq!(json(&RebuildState::Cancelled), json!("cancelled"));
+    let c: RebuildCommand = serde_json::from_str(r#"{"action":"start"}"#).unwrap();
+    assert_eq!(c.action, RebuildAction::Start);
+    let s = RebuildStatus {
+        state: RebuildState::Running,
+        total: 10,
+        done: 4,
+        skipped: 1,
+        message: None,
+    };
+    let back: RebuildStatus = serde_json::from_value(json(&s)).unwrap();
+    assert_eq!(back, s);
+}

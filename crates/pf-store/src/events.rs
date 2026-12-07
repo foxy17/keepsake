@@ -12,7 +12,8 @@ use crate::{
 };
 
 const EVENT_COLS: &str = "id, slug, name, photo_dir, password_hash, password_version, cover_photo_id, \
-     status, match_threshold, allow_all_photos, download_mode, require_contact, created_at, theme";
+     status, match_threshold, allow_all_photos, download_mode, require_contact, created_at, theme, \
+     derivative_rev";
 
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
     let status: String = r.get(7)?;
@@ -40,6 +41,7 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
             "blush" => Theme::Blush,
             other => return Err(bad_column(13, format!("unknown event theme {other:?}"))),
         },
+        derivative_rev: r.get(14)?,
     })
 }
 
@@ -221,6 +223,21 @@ impl Store {
                 },
             )
             .db()
+    }
+
+    /// Adds one to the event's derivative revision and returns the new value.
+    /// `Error::NotFound` for an unknown event.
+    pub fn bump_derivative_rev(&self, id: EventId) -> Result<u32> {
+        self.conn()
+            .query_row(
+                "UPDATE events SET derivative_rev = derivative_rev + 1 WHERE id = ?1
+                 RETURNING derivative_rev",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?
+            .ok_or(Error::NotFound)
     }
 
     /// Goes up by one whenever the event's set of excluded photos changes; `0` for an unknown

@@ -110,7 +110,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[test]
@@ -157,6 +157,18 @@ fn duplicate_slug_is_slug_taken() {
         matches!(err, Error::Invalid(ref c) if c == "slug_taken"),
         "{err:?}"
     );
+}
+
+#[test]
+fn derivative_rev_starts_at_zero_and_counts_up() {
+    let s = store();
+    let e = s.create_event(new_event("party", 1)).unwrap();
+    let other = s.create_event(new_event("other", 2)).unwrap();
+    assert_eq!(e.derivative_rev, 0);
+    assert_eq!(s.bump_derivative_rev(e.id).unwrap(), 1);
+    assert_eq!(s.bump_derivative_rev(e.id).unwrap(), 2);
+    assert_eq!(s.get_event(e.id).unwrap().unwrap().derivative_rev, 2);
+    assert_eq!(s.get_event(other.id).unwrap().unwrap().derivative_rev, 0);
 }
 
 #[test]
@@ -1047,7 +1059,7 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
     assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
     assert!(s.list_index_errors(1).unwrap().is_empty());
