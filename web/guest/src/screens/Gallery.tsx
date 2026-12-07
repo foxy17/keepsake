@@ -8,6 +8,7 @@ import { SelectBar } from '../components/SelectBar';
 import { UploadSheet } from '../components/UploadSheet';
 import { Viewer } from '../components/Viewer';
 import { DOWNLOADS_CLOSED } from '../lib/closed';
+import type { UploadQueue } from '../lib/uploadQueue';
 import { Selection } from '../lib/selection';
 import type { ThumbStore } from '../lib/thumbStore';
 import './Gallery.css';
@@ -83,6 +84,10 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   const phone = usePhoneLayout();
   const [menu, setMenu] = useState(false);
   const [adding, setAdding] = useState(false);
+  // The guest's photos on their way: kept while the sheet is closed, so they keep going and a
+  // reopened sheet shows them. Leaving the gallery lets the one being sent finish and drops the rest.
+  const uploadQueue = useRef<UploadQueue | null>(null);
+  useEffect(() => () => uploadQueue.current?.cancel(), []);
   // The event as read again during the visit (downloads closed meanwhile); the app's copy until then.
   const [reread, setReread] = useState<EventPublic | null>(null);
   useEffect(() => setReread(null), [given]);
@@ -407,7 +412,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
         )}
         <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
       </Dialog>}
-      {adding && <UploadSheet api={api} onClose={() => setAdding(false)} onSessionError={uploadError} />}
+      {adding && <UploadSheet api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
         {(allOff || phone) && (

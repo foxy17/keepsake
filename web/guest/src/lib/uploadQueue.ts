@@ -9,10 +9,16 @@ export type UploadItem = {
   error?: string;
   /** Unique within the queue, for list keys (names can repeat). */
   id: number;
+  /** Sending, but the server was busy: waiting out its Retry-After before starting the file again. */
+  retrying?: boolean;
 };
 
 export interface UploadQueue {
-  /** Adds files; ones that are not image/jpeg or image/png, or larger than maxBytes, fail at once with a message. */
+  /**
+   * Adds files; ones that are not JPEG or PNG (by their first bytes, not the type the browser
+   * reports), or larger than maxBytes, fail without a request. They join the list once their
+   * first bytes are read, in the order added.
+   */
   add(files: File[]): void;
   readonly items: UploadItem[];
   /**
@@ -21,7 +27,7 @@ export interface UploadQueue {
    */
   readonly stopped: unknown;
   subscribe(listener: () => void): () => void;
-  /** Stops after the file being sent. */
+  /** Stops after the file being sent; files still waiting, or still being looked at, are dropped. */
   cancel(): void;
 }
 
@@ -68,6 +74,24 @@ function stopsEverything(e: unknown): boolean {
   );
 }
 
+const JPEG_MAGIC = [0xff, 0xd8, 0xff];
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * True when the file starts like a JPEG or a PNG. The browser's `type` comes from the name, so a
+ * JPEG may arrive as "" or "image/jpg", and a HEIC renamed .jpg as "image/jpeg".
+ */
+export async function isJpegOrPng(file: Blob): Promise<boolean> {
+  let head: Uint8Array;
+  try {
+    head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  } catch {
+    return false;
+  }
+  const starts = (magic: number[]) => magic.every((b, i) => head[i] === b);
+  return starts(JPEG_MAGIC) || starts(PNG_MAGIC);
+}
+
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export function createUploadQueue(
@@ -83,6 +107,9 @@ export function createUploadQueue(
   let free = Math.max(0, limits.remaining);
   let running = false;
   let stopped: unknown = null;
+  // Files are looked at before they join the list; `epoch` moves on a cancel so those are dropped.
+  let checking: Promise<void> = Promise.resolve();
+  let epoch = 0;
 
   const notify = () => {
     for (const l of [...listeners]) l();
@@ -104,7 +131,10 @@ export function createUploadQueue(
       } catch (e) {
         if (e instanceof ApiError && e.status === 429 && attempt < BUSY_RETRIES) {
           const secs = Math.min(RETRY_MAX_SECS, e.retryAfterSecs ?? RETRY_DEFAULT_SECS);
+          // The file is sent again from the start.
+          update(item.id, { sent: 0, retrying: true });
           await sleep(secs * 1000);
+          update(item.id, { retrying: false });
           continue;
         }
         const error = uploadErrorMessage(e);
@@ -114,11 +144,11 @@ export function createUploadQueue(
           for (const i of ended) files.delete(i.id);
           // The server says the allowance is used up; otherwise the places come back.
           free = e instanceof ApiError && e.code === 'upload_limit' ? 0 : free + ended.length;
-          items = items.map((i) => (ended.includes(i) ? { ...i, state: 'failed', error } : i));
+          items = items.map((i) => (ended.includes(i) ? { ...i, state: 'failed', error, retrying: false } : i));
           notify();
         } else {
           free += 1;
-          update(item.id, { state: 'failed', error });
+          update(item.id, { state: 'failed', error, retrying: false });
         }
         return;
       }
@@ -149,34 +179,43 @@ export function createUploadQueue(
       return stopped;
     },
     add(list) {
-      const added: UploadItem[] = [];
-      for (const file of list) {
-        const item: UploadItem = { id: nextId++, name: file.name, state: 'waiting', sent: 0, total: file.size };
-        if (file.type !== 'image/jpeg' && file.type !== 'image/png') {
-          item.state = 'failed';
-          item.error = WRONG_TYPE;
-        } else if (file.size > limits.maxBytes) {
-          item.state = 'failed';
-          item.error = `That photo is larger than ${mb} MB.`;
-        } else if (free <= 0) {
-          item.state = 'failed';
-          item.error = `This album allows ${limits.limit} photos per guest.`;
-        } else {
-          free -= 1;
-          files.set(item.id, file);
-        }
-        added.push(item);
-      }
-      if (added.some((i) => i.state === 'waiting')) stopped = null;
-      items = [...items, ...added];
-      notify();
-      void run();
+      const asked = epoch;
+      const looks = list.map((file) => isJpegOrPng(file));
+      // Chained, so files join in the order they were added even if one batch reads faster.
+      checking = checking.then(async () => {
+        const kinds = await Promise.all(looks);
+        if (asked !== epoch) return;
+        const added: UploadItem[] = [];
+        list.forEach((file, n) => {
+          const item: UploadItem = { id: nextId++, name: file.name, state: 'waiting', sent: 0, total: file.size };
+          if (!kinds[n]) {
+            item.state = 'failed';
+            item.error = WRONG_TYPE;
+          } else if (file.size > limits.maxBytes) {
+            item.state = 'failed';
+            item.error = `That photo is larger than ${mb} MB.`;
+          } else if (free <= 0) {
+            item.state = 'failed';
+            item.error = `This album allows ${limits.limit} photos per guest.`;
+          } else {
+            free -= 1;
+            files.set(item.id, file);
+          }
+          added.push(item);
+        });
+        if (added.length === 0) return;
+        if (added.some((i) => i.state === 'waiting')) stopped = null;
+        items = [...items, ...added];
+        notify();
+        void run();
+      });
     },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     cancel() {
+      epoch += 1;
       const dropped = items.filter((i) => i.state === 'waiting');
       if (dropped.length === 0) return;
       for (const i of dropped) files.delete(i.id);

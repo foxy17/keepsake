@@ -11,15 +11,23 @@ export interface UploadSheetProps {
   onClose: () => void;
   /** Errors every session route can return (as in the gallery); true when it was dealt with. */
   onSessionError: SessionErrorHandler;
+  /**
+   * Where the queue lives between openings (the gallery holds it). Closing the sheet then leaves
+   * the photos going, and opening it again shows the same queue. Without it the sheet keeps its
+   * own queue and closing stops the photos still waiting.
+   */
+  holder?: { current: UploadQueue | null };
 }
 
 const CLOSED = 'Adding photos has closed for this album.';
 
-function itemText(item: UploadItem): string {
+/** What a row says about its file. */
+export function itemText(item: UploadItem): string {
   switch (item.state) {
     case 'waiting':
       return 'Waiting';
     case 'sending':
+      if (item.retrying) return 'Waiting for a turn';
       return item.total > 0 ? `${Math.min(100, Math.round((item.sent / item.total) * 100))}%` : 'Sending';
     case 'done':
       return 'Added';
@@ -29,37 +37,52 @@ function itemText(item: UploadItem): string {
 }
 
 /** The sheet where a guest picks photos to add to the album and watches them upload. */
-export function UploadSheet({ api, onClose, onSessionError }: UploadSheetProps) {
+export function UploadSheet({ api, onClose, onSessionError, holder }: UploadSheetProps) {
+  const own = useRef<UploadQueue | null>(null);
+  const slot = holder ?? own;
   const [info, setInfo] = useState<GuestUploads | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [queue, setQueue] = useState<UploadQueue | null>(null);
-  const [items, setItems] = useState<UploadItem[]>([]);
-  const [stopped, setStopped] = useState(false);
+  const [queue, setQueue] = useState<UploadQueue | null>(slot.current);
+  const [items, setItems] = useState<UploadItem[]>(slot.current?.items ?? []);
+  // The refusal that stopped the queue while this sheet was open (an older one is not shown again).
+  const [stop, setStop] = useState<unknown>(null);
+  // Photos already added when the allowance was read: the server's count includes them.
+  const [doneAtRead, setDoneAtRead] = useState(0);
   const sessionError = useRef(onSessionError);
   sessionError.current = onSessionError;
 
   useEffect(() => {
     let live = true;
     let unsubscribe = () => {};
-    let made: UploadQueue | null = null;
+    const watch = (q: UploadQueue) => {
+      // A stop from before this opening was already dealt with.
+      let reported = q.stopped;
+      setQueue(q);
+      setItems(q.items);
+      unsubscribe = q.subscribe(() => {
+        setItems(q.items);
+        const now = q.stopped;
+        if (now === null) {
+          setStop(null);
+        } else if (now !== reported) {
+          reported = now;
+          setStop(now);
+          // A refusal that ended the queue may be the session ending: the app takes the guest away then.
+          sessionError.current(now);
+        }
+      });
+    };
+    if (slot.current) watch(slot.current);
     api.uploads().then(
       (i) => {
         if (!live) return;
-        const q = createUploadQueue(api, { maxBytes: i.max_bytes, remaining: Math.max(0, i.limit - i.used), limit: i.limit });
-        made = q;
-        // Subscribed before the picker is on screen, so no change is missed.
-        let seen: unknown = null;
-        unsubscribe = q.subscribe(() => {
-          setItems(q.items);
-          setStopped(q.stopped !== null);
-          // A refusal that ended the queue may be the session ending: the app takes the guest away then.
-          if (q.stopped !== null && q.stopped !== seen) {
-            seen = q.stopped;
-            sessionError.current(q.stopped);
-          }
-        });
+        if (!slot.current) {
+          slot.current = createUploadQueue(api, { maxBytes: i.max_bytes, remaining: Math.max(0, i.limit - i.used), limit: i.limit });
+          // Subscribed before the picker is on screen, so no change is missed.
+          watch(slot.current);
+        }
+        setDoneAtRead(slot.current.items.filter((it) => it.state === 'done').length);
         setInfo(i);
-        setQueue(q);
       },
       (e: unknown) => {
         if (live && !sessionError.current(e)) setError(uploadErrorMessage(e));
@@ -68,30 +91,29 @@ export function UploadSheet({ api, onClose, onSessionError }: UploadSheetProps) 
     return () => {
       live = false;
       unsubscribe();
-      // Leaving the gallery: the photo on its way finishes, the rest are not sent.
-      made?.cancel();
+      // A queue of the sheet's own: the photo on its way finishes, the rest are not sent.
+      if (!holder) own.current?.cancel();
     };
   }, [api]);
 
   function close() {
-    // The photo on its way finishes; the ones still waiting are not sent.
-    queue?.cancel();
+    // Held by the gallery, the photos keep going; otherwise the ones still waiting are not sent.
+    if (!holder) queue?.cancel();
     onClose();
   }
 
   const added = items.filter((i) => i.state === 'done').length;
-  const used = info ? info.used + added : 0;
+  const used = info ? info.used + Math.max(0, added - doneAtRead) : 0;
   const busy = items.some((i) => i.state === 'waiting' || i.state === 'sending');
   const full = info !== null && used >= info.limit;
+  const failed = items.filter((i) => i.state === 'failed').length;
+  // One line for screen readers: the refusal that stopped everything, else how many were refused.
+  const alert =
+    stop !== null ? uploadErrorMessage(stop) : failed > 0 ? (failed === 1 ? '1 photo was not added.' : `${failed} photos were not added.`) : '';
 
   return (
     <Dialog sheet title="Add your photos" onClose={close}>
       <div class="upload-sheet">
-        {error && (
-          <p class="upload-error" role="alert">
-            {error}
-          </p>
-        )}
         {!info && !error && <p class="upload-note">Loading…</p>}
         {info && (
           <>
@@ -103,7 +125,7 @@ export function UploadSheet({ api, onClose, onSessionError }: UploadSheetProps) 
                 {CLOSED}
               </p>
             ) : (
-              <label class={`btn btn-primary btn-block${full || stopped ? ' is-disabled' : ''}`}>
+              <label class={`btn btn-primary btn-block${full || stop !== null ? ' is-disabled' : ''}`}>
                 Choose photos
                 <input
                   type="file"
@@ -111,7 +133,7 @@ export function UploadSheet({ api, onClose, onSessionError }: UploadSheetProps) 
                   multiple
                   class="visually-hidden"
                   data-testid="upload-file"
-                  disabled={full || stopped}
+                  disabled={full || stop !== null}
                   onChange={(e) => {
                     const input = e.currentTarget;
                     const files = Array.from(input.files ?? []);
@@ -124,6 +146,9 @@ export function UploadSheet({ api, onClose, onSessionError }: UploadSheetProps) 
             )}
           </>
         )}
+        <p class={stop !== null || error ? 'upload-error' : 'upload-note'} role="alert" data-testid="upload-alert" hidden={!alert && !error}>
+          {error ?? alert}
+        </p>
         {items.length > 0 && (
           <ul class="upload-list" aria-label="Your photos being added">
             {items.map((item) => (
@@ -134,9 +159,7 @@ export function UploadSheet({ api, onClose, onSessionError }: UploadSheetProps) 
                   value={item.state === 'done' ? (item.total > 0 ? item.total : 1) : item.state === 'failed' ? 0 : item.sent}
                   aria-label={item.name}
                 />
-                <span class="upload-state" role={item.state === 'failed' ? 'alert' : undefined}>
-                  {itemText(item)}
-                </span>
+                <span class="upload-state">{itemText(item)}</span>
               </li>
             ))}
           </ul>

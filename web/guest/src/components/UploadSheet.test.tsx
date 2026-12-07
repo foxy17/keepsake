@@ -2,7 +2,7 @@ import type { GuestUploads, UploadReceipt } from '@photofinder/shared';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { ApiError, type GuestApi, type UploadOptions } from '../api';
 import { mockGuestApi } from '../mock';
-import { UploadSheet } from './UploadSheet';
+import { itemText, UploadSheet } from './UploadSheet';
 
 const INFO: GuestUploads = { open: true, used: 3, limit: 50, max_bytes: 40 * 1024 * 1024 };
 
@@ -12,7 +12,7 @@ function choose(files: File[]) {
   fireEvent.change(input);
 }
 
-const jpeg = (name: string) => new File([new Uint8Array(10)], name, { type: 'image/jpeg' });
+const jpeg = (name: string) => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0])], name, { type: 'image/jpeg' });
 
 function show(overrides: Partial<GuestApi>, onSessionError = vi.fn(() => false), onClose = vi.fn()) {
   const api = mockGuestApi({ uploads: async () => INFO, ...overrides });
@@ -79,6 +79,35 @@ describe('UploadSheet', () => {
     const early = new ApiError(410, 'event_expired', 'This album has closed.');
     const second = show({ uploads: async () => Promise.reject(early) }, vi.fn(() => true));
     await waitFor(() => expect(second.onSessionError).toHaveBeenCalledWith(early));
+  });
+
+  it('one alert line when a stop fails several photos, plain text in the rows', async () => {
+    const closed = new ApiError(403, 'uploads_closed', 'Adding photos has closed for this album.');
+    show({ uploadPhoto: async () => Promise.reject(closed) });
+    await screen.findByTestId('upload-allowance');
+    choose([jpeg('a.jpg'), jpeg('b.jpg'), jpeg('c.jpg')]);
+    await waitFor(() => expect(screen.getAllByTestId('upload-item').every((r) => r.dataset.state === 'failed')).toBe(true));
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toBe('Adding photos has closed for this album.');
+    for (const row of screen.getAllByTestId('upload-item')) {
+      expect(row.textContent).toContain('Adding photos has closed for this album.');
+      expect(row.querySelector('[role]')).toBeNull();
+    }
+  });
+
+  it('counts photos refused one by one in the alert line', async () => {
+    show({});
+    await screen.findByTestId('upload-allowance');
+    choose([new File(['plain text'], 'a.jpg', { type: 'image/jpeg' }), new File(['plain text'], 'b.png', { type: 'image/png' })]);
+    await waitFor(() => expect(screen.getAllByTestId('upload-item')).toHaveLength(2));
+    expect(screen.getByRole('alert').textContent).toBe('2 photos were not added.');
+  });
+
+  it('says when a photo waits for a turn', () => {
+    const item = { id: 1, name: 'a.jpg', state: 'sending' as const, sent: 0, total: 10 };
+    expect(itemText({ ...item, retrying: true })).toBe('Waiting for a turn');
+    expect(itemText({ ...item, sent: 5 })).toBe('50%');
   });
 
   it('Done stops the files still waiting and closes', async () => {

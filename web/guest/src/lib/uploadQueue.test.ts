@@ -30,8 +30,18 @@ function fakeApi() {
   };
 }
 
-const jpeg = (name: string, size = 10) => new File([new Uint8Array(size)], name, { type: 'image/jpeg' });
-const png = (name: string) => new File([new Uint8Array(10)], name, { type: 'image/png' });
+const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0];
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+// What an iPhone HEIC starts with: a box size, then `ftypheic`.
+const HEIC_HEAD = [0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63];
+function bytes(head: number[], size: number): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(Math.max(size, head.length));
+  b.set(head);
+  return b;
+}
+const jpeg = (name: string, size = 10, type = 'image/jpeg') => new File([bytes(JPEG_HEAD, size)], name, { type });
+const png = (name: string) => new File([bytes(PNG_HEAD, 10)], name, { type: 'image/png' });
+const heic = (name: string, type: string) => new File([bytes(HEIC_HEAD, 20)], name, { type });
 const LIMITS = { maxBytes: 1000, remaining: 10, limit: 50 };
 /** Lets every settled promise run its callbacks. */
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
@@ -69,8 +79,8 @@ describe('createUploadQueue', () => {
     const f = fakeApi();
     const q = createUploadQueue(f.api, { ...LIMITS, maxBytes: 40 * 1024 * 1024 });
     q.add([
-      new File(['x'], 'IMG_1.HEIC', { type: 'image/heic' }),
-      new File(['x'], 'notes.txt', { type: 'text/plain' }),
+      heic('IMG_1.HEIC', 'image/heic'),
+      new File(['some notes'], 'notes.txt', { type: 'text/plain' }),
       jpeg('huge.jpg', 40 * 1024 * 1024 + 1),
     ]);
     await flush();
@@ -80,6 +90,40 @@ describe('createUploadQueue', () => {
       ['failed', 'Only JPEG and PNG photos can be added.'],
       ['failed', 'That photo is larger than 40 MB.'],
     ]);
+  });
+
+  it('goes by the first bytes, not the type the browser gives', async () => {
+    const f = fakeApi();
+    const q = createUploadQueue(f.api, LIMITS);
+    q.add([jpeg('a.jpg', 10, ''), jpeg('b.jpg', 10, 'image/jpg'), heic('c.jpg', 'image/jpeg'), new File([new Uint8Array([0xff, 0xd8])], 'd.jpg', { type: 'image/jpeg' })]);
+    await flush();
+    expect(q.items.map((i) => [i.name, i.state, i.error])).toEqual([
+      ['a.jpg', 'sending', undefined],
+      ['b.jpg', 'waiting', undefined],
+      ['c.jpg', 'failed', 'Only JPEG and PNG photos can be added.'],
+      ['d.jpg', 'failed', 'Only JPEG and PNG photos can be added.'],
+    ]);
+    f.ok(0);
+    await flush();
+    f.ok(1);
+    await flush();
+    expect(f.calls.map((c) => c.name)).toEqual(['a.jpg', 'b.jpg']);
+  });
+
+  it('a busy answer starts the file over and says it is waiting for a turn', async () => {
+    const f = fakeApi();
+    let wake = () => {};
+    const q = createUploadQueue(f.api, LIMITS, () => new Promise<void>((r) => (wake = r)));
+    q.add([jpeg('a.jpg')]);
+    await flush();
+    f.calls[0].opts?.onProgress?.(6, 10);
+    f.calls[0].reject(new ApiError(429, 'busy', 'One photo at a time, please.', 2));
+    await flush();
+    expect(q.items[0]).toMatchObject({ state: 'sending', sent: 0, retrying: true });
+    wake();
+    await flush();
+    expect(f.calls).toHaveLength(2);
+    expect(q.items[0]).toMatchObject({ state: 'sending', sent: 0, retrying: false });
   });
 
   it('waits for Retry-After and sends the same file again', async () => {
@@ -168,6 +212,7 @@ describe('createUploadQueue', () => {
     f.calls[0].reject(new ApiError(422, 'bad_image', 'That photo could not be read.'));
     await flush();
     q.add([jpeg('e.jpg')]);
+    await flush();
     expect(q.items[4]).toMatchObject({ name: 'e.jpg', state: 'waiting' });
   });
 
@@ -187,6 +232,16 @@ describe('createUploadQueue', () => {
     q.add([jpeg('d.jpg')]);
     await flush();
     expect(f.calls.map((c) => c.name)).toEqual(['a.jpg', 'd.jpg']);
+  });
+
+  it('cancel also drops files still being looked at', async () => {
+    const f = fakeApi();
+    const q = createUploadQueue(f.api, LIMITS);
+    q.add([jpeg('a.jpg')]);
+    q.cancel();
+    await flush();
+    expect(q.items).toEqual([]);
+    expect(f.calls).toHaveLength(0);
   });
 });
 

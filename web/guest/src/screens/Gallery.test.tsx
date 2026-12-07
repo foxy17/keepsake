@@ -1,4 +1,4 @@
-import type { EventPublic, PhotoPage } from '@photofinder/shared';
+import type { EventPublic, PhotoPage, UploadReceipt } from '@photofinder/shared';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { ApiError, type GuestApi } from '../api';
 import { DOWNLOADS_CLOSED } from '../lib/closed';
@@ -22,6 +22,14 @@ const page = (ids: number[]): PhotoPage => ({
   total: ids.length,
   next_offset: null,
 });
+
+const jpegFile = (name: string) => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])], name, { type: 'image/jpeg' });
+
+function choose(files: File[]) {
+  const input = screen.getByTestId('upload-file') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  fireEvent.change(input);
+}
 
 class FakeIO {
   observe() {}
@@ -121,12 +129,49 @@ describe('Gallery: uploads closing mid-visit', () => {
     );
     fireEvent.click(await screen.findByTestId('add-photos'));
     const input = (await screen.findByTestId('upload-file')) as HTMLInputElement;
-    Object.defineProperty(input, 'files', { value: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })], configurable: true });
+    Object.defineProperty(input, 'files', { value: [jpegFile('a.jpg')], configurable: true });
     fireEvent.change(input);
     await waitFor(() => expect(screen.getByTestId('upload-item').textContent).toContain('Adding photos has closed for this album.'));
     expect(screen.queryByTestId('add-photos')).toBeNull();
     fireEvent.click(screen.getByTestId('upload-done'));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add your photos' })).toBeNull());
     expect(screen.queryByTestId('add-photos')).toBeNull();
+  });
+});
+
+describe('Gallery: the upload queue outlives the sheet', () => {
+  it('closing and reopening shows the same queue, and new files join it', async () => {
+    phoneLayout(false);
+    const answers: ((r: UploadReceipt) => void)[] = [];
+    let added = 0;
+    const answer = (i: number) => {
+      added += 1;
+      answers[i]({ id: i + 1, used: added, limit: 50 });
+    };
+    const uploadPhoto = vi.fn((_f: Blob, _name: string) => new Promise<UploadReceipt>((resolve) => answers.push(resolve)));
+    show({ ...event, uploads_open: true }, { uploads: async () => ({ open: true, used: added, limit: 50, max_bytes: 1_000_000 }), uploadPhoto });
+    fireEvent.click(await screen.findByTestId('add-photos'));
+    await screen.findByTestId('upload-file');
+    choose([jpegFile('a.jpg'), jpegFile('b.jpg')]);
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('upload-done'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add your photos' })).toBeNull());
+
+    // a.jpg finishes while the sheet is closed, and b.jpg goes next.
+    answer(0);
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(screen.getByTestId('add-photos'));
+    await waitFor(() => expect(screen.getAllByTestId('upload-item').map((r) => r.dataset.state)).toEqual(['done', 'sending']));
+    // The server's count already has a.jpg: it is not counted twice.
+    await waitFor(() => expect(screen.getByTestId('upload-allowance').textContent).toMatch(/^1 of 50 added\./));
+    choose([jpegFile('c.jpg')]);
+    await waitFor(() => expect(screen.getAllByTestId('upload-item')).toHaveLength(3));
+    expect(uploadPhoto).toHaveBeenCalledTimes(2);
+    answer(1);
+    await waitFor(() => expect(uploadPhoto).toHaveBeenCalledTimes(3));
+    expect(uploadPhoto.mock.calls.map((c) => c[1])).toEqual(['a.jpg', 'b.jpg', 'c.jpg']);
+    answer(2);
+    await waitFor(() => expect(screen.getByTestId('upload-allowance').textContent).toMatch(/^3 of 50 added\./));
   });
 });
