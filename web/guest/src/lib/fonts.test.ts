@@ -1,6 +1,5 @@
 // @vitest-environment node
 // (jsdom's URL does not resolve file: URLs, and this test needs no DOM.)
-// @ts-expect-error The web workspace has no @types/node; the test runs in Node, so this import works.
 import { readFileSync } from 'node:fs';
 
 const shared = new URL('../../../shared/src/', import.meta.url);
