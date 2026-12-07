@@ -2,6 +2,8 @@
 //!
 //! Port, detector model, indexing threads and DirectML apply after a restart (the dashboard
 //! says so); `expose_admin` applies at once because the public gate reads it per request.
+//! `extra_models` applies at once too: on starts downloading and loading the extra models (see
+//! [`crate::models_task::load_extras`]), off empties their slot and keeps the files.
 
 use axum::extract::{Json, State};
 use axum::http::StatusCode;
@@ -14,7 +16,8 @@ use super::{ApiJson, invalid};
 use crate::auth::{AdminSession, hash_password, verify_limited};
 use crate::client::ClientInfo;
 use crate::config::{StoredSettings, detector_setting, keys};
-use crate::error::{ApiResult, db};
+use crate::error::{ApiError, ApiResult, db};
+use crate::models_task::{ExtrasJob, load_extras, unload_extras};
 use crate::state::AppState;
 
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
@@ -37,7 +40,7 @@ async fn current(state: &AppState) -> ApiResult<GlobalSettings> {
         index_threads: stored.index_threads,
         use_directml: stored.use_directml,
         expose_admin: stored.expose_admin,
-        extra_models: false,
+        extra_models: stored.extra_models,
     })
 }
 
@@ -77,13 +80,47 @@ pub(crate) async fn patch(
     if let Some(v) = p.expose_admin {
         writes.push((keys::EXPOSE_ADMIN, v.to_string()));
     }
-    db(&state, move |s| {
-        for (k, v) in &writes {
-            s.set_setting(k, v)?;
+    if let Some(v) = p.extra_models {
+        writes.push((keys::EXTRA_MODELS, v.to_string()));
+    }
+    // In a task of its own, so a client that goes away mid-request cannot leave the setting
+    // written but the models not started or stopped. With `extra_models` it runs under the
+    // tracker's switch lock: of two racing patches the last one wins for both the setting and
+    // the slot.
+    let task_state = state.clone();
+    tokio::spawn(async move {
+        let state = task_state;
+        let extra = p.extra_models;
+        let _switch = match extra {
+            Some(_) => Some(state.extras.switch_lock().await),
+            None => None,
+        };
+        let threads = db(&state, move |s| {
+            for (k, v) in &writes {
+                s.set_setting(k, v)?;
+            }
+            Ok(StoredSettings::load(s)?.index_threads)
+        })
+        .await?;
+        match extra {
+            // `load_extras` claims the tracker when called and does nothing while the models
+            // are downloading, loading or ready.
+            Some(true) => {
+                tokio::spawn(load_extras(ExtrasJob {
+                    slot: state.grader.clone(),
+                    tracker: state.extras.clone(),
+                    models_dir: state.cfg.models_dir.clone(),
+                    fake: state.cfg.fake_analyzer,
+                    threads: threads as usize,
+                }));
+            }
+            Some(false) => unload_extras(&state.grader, &state.extras),
+            None => {}
         }
-        Ok(())
+        ApiResult::Ok(())
     })
-    .await?;
+    .await
+    .map_err(ApiError::internal)??;
     Ok(Json(current(&state).await?))
 }
 
@@ -115,4 +152,161 @@ pub(crate) async fn change_password(
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use serde_json::{Value, json};
+
+    use crate::testing::{TestApp, body_json, call, test_app};
+
+    async fn api(
+        app: &TestApp,
+        method: &str,
+        path: &str,
+        cookie: &str,
+        body: Option<Value>,
+    ) -> Value {
+        let b = Request::builder()
+            .method(method)
+            .uri(format!("/admin/api{path}"))
+            .header(header::COOKIE, cookie);
+        let req = match body {
+            Some(v) => b
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(v.to_string())),
+            None => b.body(Body::empty()),
+        }
+        .unwrap();
+        let resp = call(&app.local, req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        body_json(resp).await
+    }
+
+    /// Polls `GET /models` until the extra models reach `state` (5 s).
+    async fn wait_extras(app: &TestApp, cookie: &str, state: &str) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let m = api(app, "GET", "/models", cookie, None).await;
+            if m["extras"]["state"] == state {
+                return m["extras"].clone();
+            }
+            assert!(Instant::now() < deadline, "extras never {state}: {m}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    fn grader(app: &TestApp) -> Option<Arc<dyn pf_core::FaceGrader>> {
+        app.state.grader.read().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn extra_models_is_off_by_default_and_round_trips() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let s = api(&app, "GET", "/settings", &cookie, None).await;
+        assert_eq!(s["extra_models"], false);
+        let m = api(&app, "GET", "/models", &cookie, None).await;
+        assert_eq!(m["extras"]["enabled"], false);
+        assert_eq!(m["extras"]["state"], "missing");
+        assert!(grader(&app).is_none());
+
+        let s = api(
+            &app,
+            "PATCH",
+            "/settings",
+            &cookie,
+            Some(json!({"extra_models": true})),
+        )
+        .await;
+        assert_eq!(s["extra_models"], true);
+        let extras = wait_extras(&app, &cookie, "ready").await;
+        assert_eq!(extras["enabled"], true);
+        assert_eq!(extras["total_bytes"], 28_353_400);
+        assert_eq!(extras["error"], Value::Null);
+        assert!(grader(&app).is_some());
+        let s = api(&app, "GET", "/settings", &cookie, None).await;
+        assert_eq!(s["extra_models"], true);
+
+        let s = api(
+            &app,
+            "PATCH",
+            "/settings",
+            &cookie,
+            Some(json!({"extra_models": false})),
+        )
+        .await;
+        assert_eq!(s["extra_models"], false);
+        assert!(
+            grader(&app).is_none(),
+            "switching off empties the slot at once"
+        );
+        let m = api(&app, "GET", "/models", &cookie, None).await;
+        assert_eq!(m["extras"]["enabled"], false);
+        assert_eq!(m["extras"]["state"], "missing");
+    }
+
+    #[tokio::test]
+    async fn turning_it_on_twice_loads_once() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let on = Some(json!({"extra_models": true}));
+        api(&app, "PATCH", "/settings", &cookie, on.clone()).await;
+        api(&app, "PATCH", "/settings", &cookie, on.clone()).await;
+        wait_extras(&app, &cookie, "ready").await;
+        let first = grader(&app).expect("loaded");
+        api(&app, "PATCH", "/settings", &cookie, on).await;
+        wait_extras(&app, &cookie, "ready").await;
+        // Give a second load, had one been started, the chance to replace the grader.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let second = grader(&app).expect("still loaded");
+        assert!(Arc::ptr_eq(&first, &second), "the grader was loaded again");
+    }
+
+    #[tokio::test]
+    async fn racing_on_and_off_ends_consistent() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        for round in 0..20 {
+            let (a, b) = if round % 2 == 0 {
+                (true, false)
+            } else {
+                (false, true)
+            };
+            tokio::join!(
+                api(
+                    &app,
+                    "PATCH",
+                    "/settings",
+                    &cookie,
+                    Some(json!({ "extra_models": a }))
+                ),
+                api(
+                    &app,
+                    "PATCH",
+                    "/settings",
+                    &cookie,
+                    Some(json!({ "extra_models": b }))
+                ),
+            );
+            let on = api(&app, "GET", "/settings", &cookie, None).await["extra_models"] == true;
+            if on {
+                wait_extras(&app, &cookie, "ready").await;
+                assert!(
+                    grader(&app).is_some(),
+                    "round {round}: on but nothing loaded"
+                );
+            } else {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let m = api(&app, "GET", "/models", &cookie, None).await;
+                assert_eq!(m["extras"]["state"], "missing", "round {round}: {m}");
+                assert!(grader(&app).is_none(), "round {round}: off but loaded");
+            }
+        }
+    }
 }

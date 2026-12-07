@@ -4,6 +4,7 @@ import { useContext, useRef, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 import { SaveNote, useSaveFeedback } from '../components/EventSettings';
 import { Appearance } from '../components/Appearance';
+import { ExtraModels } from '../components/ExtraModels';
 import { DASHBOARD_THEME_KEY, dashboardTheme } from '../lib/theme';
 import '../components/EventSettings.css';
 
@@ -142,6 +143,7 @@ export function Settings({ version }: { version: string }) {
           note={<SaveNote fb={fb} k="directml" />}
           onChange={(use_directml, restore) => patch({ use_directml }, 'directml', `Graphics card setting saved. ${RESTART}`, restore)}
         />
+        <ExtraModels settings={s} onChange={settings.set} />
       </section>
 
       <section class="card">
