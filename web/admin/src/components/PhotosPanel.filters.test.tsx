@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AdminApi } from '../api';
 import { App } from '../app';
 import { mockAdminApi } from '../mock';
-import { folderLabel } from './PhotosPanel';
+import { folderLabel } from './AnalysisPanel';
 
 async function openPhotos(api: AdminApi) {
   window.location.hash = '#/events/1';

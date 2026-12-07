@@ -1,6 +1,6 @@
 import type { EventAdmin, FaceAnalysis, PhotoAnalysis } from '@photofinder/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AdminApi, ApiContext } from '../api';
 import { mockAdminApi } from '../mock';
 import { AnalysisPanel, takenLine } from './AnalysisPanel';
@@ -165,6 +165,50 @@ describe('analysis panel', () => {
     expect(screen.getAllByTestId('burst-frame')[2].getAttribute('aria-current')).toBe('true');
   });
 
+  it('keeps keyboard focus on the burst frame while the next photo loads', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const third = analysis({ photo_id: 13, rel_path: 'IMG_1012.jpg', faces: [TWO_FACES[0]], burst: BURST });
+    const first = analysis({ faces: TWO_FACES, burst: BURST });
+    const base = mockAdminApi();
+    event = await base.event(1);
+    const api: AdminApi = mockAdminApi({
+      photoAnalysis: async (_id, pid) => {
+        if (pid === 13) await gate;
+        return pid === 13 ? third : first;
+      },
+    });
+    render(
+      <ApiContext.Provider value={api}>
+        <AnalysisPanel event={event} photoId={11} onClose={() => {}} />
+      </ApiContext.Provider>,
+    );
+    await screen.findByTestId('analysis-preview');
+    const frame = screen.getAllByTestId('burst-frame')[2];
+    frame.focus();
+    fireEvent.click(frame);
+
+    // While the next analysis is on its way the previous one stays, so the focused button stays too.
+    await waitFor(() => expect(screen.getByTestId('analysis-panel').getAttribute('aria-busy')).toBe('true'));
+    expect(screen.getAllByTestId('burst-frame')).toHaveLength(3);
+    expect(document.activeElement).toBe(frame);
+
+    release();
+    await waitFor(() => expect(screen.getByText('IMG_1012.jpg')).toBeTruthy());
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.getAttribute('data-testid')).toBe('burst-frame');
+    expect(focused.getAttribute('data-photo-id')).toBe('13');
+    expect(focused.getAttribute('aria-current')).toBe('true');
+    expect(focused.closest('dialog')).toBeTruthy();
+    expect(screen.getByTestId('analysis-panel').getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('names a guest upload by its Guest uploads folder', async () => {
+    await show({ 11: analysis({ rel_path: '.keepsake-uploads/7-Priya/12-IMG_5.jpg', faces: TWO_FACES }) });
+    expect(screen.getByText('Guest uploads/7-Priya/12-IMG_5.jpg')).toBeTruthy();
+    expect(screen.queryByText(/\.keepsake-uploads/)).toBeNull();
+  });
+
   it('says when a photo has not been analysed', async () => {
     const raw = TWO_FACES.map((f) => ({ ...f, analysed: false, score: null }));
     await show({ 11: analysis({ analysed: false, graded: false, taken_at: null, taken_exif: false, dhash: null, score: null, faces: raw }) });
@@ -183,17 +227,31 @@ describe('analysis panel', () => {
 });
 
 describe('capture time', () => {
+  // Pinned to a zone away from UTC (and off the hour), so reading a camera time in local time,
+  // or a file time in UTC, shows up as a different clock time.
+  const savedTz = process.env.TZ;
+  beforeEach(() => {
+    process.env.TZ = 'Asia/Kolkata';
+  });
+  afterEach(() => {
+    if (savedTz === undefined) delete process.env.TZ;
+    else process.env.TZ = savedTz;
+  });
+
   it('reads a camera time in UTC and a file time in local time', () => {
     // 2025-12-06 14:05:03 as written by the camera, stored as if it were UTC.
     const secs = Date.UTC(2025, 11, 6, 14, 5, 3) / 1000;
+    // The zone really is in force (UTC+5:30).
+    expect(new Date(secs * 1000).getHours()).toBe(19);
+
     const camera = takenLine(secs, true);
     expect(camera).toContain('14:05:03');
+    expect(camera).not.toContain('19:35:03');
     expect(camera).toContain('from the camera');
-    const local = new Date(secs * 1000);
-    const hh = String(local.getHours()).padStart(2, '0');
-    const mm = String(local.getMinutes()).padStart(2, '0');
+
     const file = takenLine(secs, false);
-    expect(file).toContain(`${hh}:${mm}:03`);
+    expect(file).toContain('19:35:03');
+    expect(file).not.toContain('14:05:03');
     expect(file).toContain('from the file date');
     expect(takenLine(null, false)).toBe('Capture time unknown');
   });

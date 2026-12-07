@@ -1,6 +1,6 @@
 import type { EventAdmin, EyeState, FaceAnalysis, PhotoAnalysis } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import './AnalysisPanel.css';
 
@@ -16,6 +16,16 @@ const fixed2 = (v: number) => v.toFixed(2);
 const orNotMeasured = (v: number | null, show: (v: number) => string) => (v === null ? NOT_MEASURED : show(v));
 /** A score in 0..1 with two decimals, or "no score" before the photo has one. */
 const scoreText = (v: number | null) => (v === null ? 'no score' : fixed2(v));
+
+/** The folder approved guest uploads are stored under (`pf_core::config::UPLOAD_PREFIX` without its slash). */
+const UPLOADS_FOLDER = '.keepsake-uploads';
+
+/** How a folder or photo path is shown: under the guest uploads folder it reads "Guest uploads", else as it is. */
+export function folderLabel(path: string): string {
+  if (path === UPLOADS_FOLDER) return 'Guest uploads';
+  if (path.startsWith(`${UPLOADS_FOLDER}/`)) return `Guest uploads${path.slice(UPLOADS_FOLDER.length)}`;
+  return path;
+}
 
 const EYES: Record<EyeState, string> = { open: 'Open', closed: 'Closed', unknown: "Can't tell" };
 
@@ -65,20 +75,22 @@ export function AnalysisPanel({ event, photoId, onClose }: AnalysisPanelProps) {
   const api = useApi();
   const [current, setCurrent] = useState(photoId);
   const res = usePoll(() => api.photoAnalysis(event.id, current), () => null, [api, event.id, current]);
-  const a = res.data;
+  // While another frame's analysis loads, the last one stays on screen, so the burst strip (and
+  // the frame button that has keyboard focus) is not torn down and rebuilt.
+  const shown = useRef<PhotoAnalysis | undefined>(undefined);
+  if (res.data) shown.current = res.data;
+  const a = shown.current;
+  const loading = res.data === undefined;
 
   return (
     <Dialog title="Photo analysis" onClose={onClose}>
-      <div class="analysis-panel" data-testid="analysis-panel">
-        {res.error && !a ? (
+      <div class="analysis-panel" data-testid="analysis-panel" aria-busy={loading ? 'true' : undefined}>
+        {res.error !== undefined && (
           <p class="error" role="alert">
             {errorText(res.error)}
           </p>
-        ) : !a ? (
-          <p class="muted">Loading…</p>
-        ) : (
-          <Body event={event} a={a} onFrame={setCurrent} />
         )}
+        {a ? <Body event={event} a={a} onFrame={setCurrent} /> : !res.error && <p class="muted">Loading…</p>}
         <div class="dialog-actions">
           <button type="button" class="btn" data-autofocus onClick={onClose}>
             Close
@@ -91,6 +103,17 @@ export function AnalysisPanel({ event, photoId, onClose }: AnalysisPanelProps) {
 
 function Body({ event, a, onFrame }: { event: EventAdmin; a: PhotoAnalysis; onFrame: (photoId: number) => void }) {
   const api = useApi();
+  const strip = useRef<HTMLOListElement>(null);
+  // If a frame was chosen and focus fell out of the dialog anyway, put it on the new current frame.
+  const chose = useRef(false);
+  useEffect(() => {
+    if (!chose.current) return;
+    chose.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) {
+      strip.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
+    }
+  }, [a.photo_id]);
   const best = a.burst.some((f) => f.photo_id === a.photo_id && f.best);
   const photoLine = [takenLine(a.taken_at, a.taken_exif)];
   if (a.score !== null) photoLine.push(`Score ${fixed2(a.score)}`);
@@ -99,9 +122,9 @@ function Body({ event, a, onFrame }: { event: EventAdmin; a: PhotoAnalysis; onFr
 
   return (
     <>
-      <p class="mono small analysis-path">{a.rel_path}</p>
+      <p class="mono small analysis-path">{folderLabel(a.rel_path)}</p>
       <div class="analysis-preview" data-testid="analysis-preview">
-        <img src={api.photoPreviewUrl(event.id, a.photo_id)} alt={a.rel_path} />
+        <img src={api.photoPreviewUrl(event.id, a.photo_id)} alt={folderLabel(a.rel_path)} />
         {a.faces.map((f, i) => (
           <div
             key={f.face_id}
@@ -171,7 +194,7 @@ function Body({ event, a, onFrame }: { event: EventAdmin; a: PhotoAnalysis; onFr
       {a.burst.length > 0 && (
         <div class="burst">
           <h3 class="burst-title">Its burst</h3>
-          <ol class="burst-strip">
+          <ol class="burst-strip" ref={strip}>
             {a.burst.map((f, k) => {
               const here = f.photo_id === a.photo_id;
               const marks = [f.best && 'Best', f.hidden && 'Hidden'].filter(Boolean).join(', ');
@@ -184,7 +207,11 @@ function Body({ event, a, onFrame }: { event: EventAdmin; a: PhotoAnalysis; onFr
                     data-photo-id={f.photo_id}
                     aria-current={here ? 'true' : undefined}
                     aria-label={`Frame ${k + 1} of ${a.burst.length}, score ${scoreText(f.score)}${marks ? `, ${marks}` : ''}`}
-                    onClick={() => !here && onFrame(f.photo_id)}
+                    onClick={() => {
+                      if (here) return;
+                      chose.current = true;
+                      onFrame(f.photo_id);
+                    }}
                   >
                     <img src={api.eventPhotoThumbUrl(event.id, f.photo_id)} alt="" loading="lazy" />
                     <span class="burst-score">{scoreText(f.score)}</span>

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import { Dialog } from '@photofinder/shared/navigation';
-import { AnalysisPanel } from './AnalysisPanel';
+import { AnalysisPanel, folderLabel } from './AnalysisPanel';
 import './PhotosPanel.css';
 
 const PAGE = 60;
@@ -15,16 +15,6 @@ const FILTERS: { value: PhotoFilter; label: string }[] = [
   { value: 'in_burst', label: 'In a burst' },
   { value: 'hidden', label: 'Hidden' },
 ];
-
-/** The folder approved guest uploads are stored under (`pf_core::config::UPLOAD_PREFIX` without its slash). */
-const UPLOADS_FOLDER = '.keepsake-uploads';
-
-/** How a folder is shown: the guest uploads folder reads "Guest uploads", every other path as it is. */
-export function folderLabel(path: string): string {
-  if (path === UPLOADS_FOLDER) return 'Guest uploads';
-  if (path.startsWith(`${UPLOADS_FOLDER}/`)) return `Guest uploads${path.slice(UPLOADS_FOLDER.length)}`;
-  return path;
-}
 
 /** What an empty page says, by filter. */
 function emptyText(filter: PhotoFilter, folder: string): string {
