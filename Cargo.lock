@@ -1953,6 +1953,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "pf-analysis"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "pf-core",
+]
+
+[[package]]
 name = "pf-core"
 version = "0.1.0"
 dependencies = [
@@ -2002,6 +2010,7 @@ name = "pf-indexer"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
+ "pf-analysis",
  "pf-core",
  "pf-imaging",
  "pf-search",
@@ -2026,6 +2035,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pf-people"
+version = "0.1.0"
+dependencies = [
+ "pf-core",
+]
+
+[[package]]
 name = "pf-search"
 version = "0.1.0"
 dependencies = [
@@ -2047,6 +2063,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "mime_guess",
+ "pf-analysis",
  "pf-core",
  "pf-imaging",
  "pf-indexer",

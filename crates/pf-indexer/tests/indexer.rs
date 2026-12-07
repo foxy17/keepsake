@@ -109,6 +109,8 @@ fn env_from(
         gate: gate.clone(),
         cache_dir: cache.clone(),
         threads,
+        uploads_dir: root.join("uploads"),
+        grader: Default::default(),
     });
     Env {
         _tmp: tmp,
@@ -974,6 +976,7 @@ async fn full_copy_is_regenerated(leave_empty_copy: bool) {
                 height: 90,
                 indexed_at: 1,
                 converted: true,
+                ..Default::default()
             },
             &[],
         )

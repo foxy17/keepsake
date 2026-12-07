@@ -31,6 +31,7 @@ fn new_photo(event_id: EventId, rel_path: &str) -> NewPhoto {
         height: 3000,
         indexed_at: 1_700_000_100,
         converted: false,
+        analysis: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn face(seed: f32) -> NewFace {
         },
         det_score: 0.9,
         embedding: (0..512).map(|i| i as f32 * 0.001 + seed).collect(),
+        signals: None,
     }
 }
 
@@ -110,7 +112,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 9);
 }
 
 #[test]
@@ -221,6 +223,7 @@ fn update_event_sets_every_field() {
                 download_mode: Some(DownloadMode::Previews),
                 require_contact: Some(true),
                 theme: Some(pf_core::api::Theme::Nocturne),
+                features: None,
             },
         )
         .unwrap();
@@ -1059,7 +1062,7 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 9);
     assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
     assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
     assert!(s.list_index_errors(1).unwrap().is_empty());
@@ -1079,4 +1082,234 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     drop(s);
     let s = Store::open(&path).unwrap();
     assert_eq!(s.list_index_errors(1).unwrap().len(), 1);
+}
+
+// ---------------------------------------------------------------- settings, analysis columns
+
+#[test]
+fn a_new_event_has_default_features() {
+    let s = store();
+    let ev = s.create_event(new_event("feat", 1)).unwrap();
+    assert_eq!(ev.features, pf_core::api::EventFeatures::default());
+    assert_eq!(
+        s.get_event(ev.id).unwrap().unwrap().features,
+        pf_core::api::EventFeatures::default()
+    );
+}
+
+#[test]
+fn features_round_trip() {
+    use pf_core::api::{CleanupMode, EventFeatures, EventFeaturesPatch, Strictness};
+    let s = store();
+    let ev = s.create_event(new_event("feat", 1)).unwrap();
+    let want = EventFeatures {
+        expires_at: Some(1_800_000_000),
+        downloads_until: Some(1_790_000_000),
+        people_enabled: false,
+        people_strictness: Strictness::Strict,
+        bg_face_ratio: 0.5,
+        guest_family: false,
+        person_links: false,
+        cleanup: CleanupMode::CollapseHide,
+        cleanup_strictness: Strictness::Loose,
+        uploads_enabled: true,
+        upload_max_count: 7,
+        upload_max_mb: 90,
+        uploads_until: Some(1_795_000_000),
+    };
+    let patch = EventFeaturesPatch {
+        expires_at: Some(want.expires_at),
+        downloads_until: Some(want.downloads_until),
+        people_enabled: Some(want.people_enabled),
+        people_strictness: Some(want.people_strictness),
+        bg_face_ratio: Some(want.bg_face_ratio),
+        guest_family: Some(want.guest_family),
+        person_links: Some(want.person_links),
+        cleanup: Some(want.cleanup),
+        cleanup_strictness: Some(want.cleanup_strictness),
+        uploads_enabled: Some(want.uploads_enabled),
+        upload_max_count: Some(want.upload_max_count),
+        upload_max_mb: Some(want.upload_max_mb),
+        uploads_until: Some(want.uploads_until),
+    };
+    let updated = s
+        .update_event(
+            ev.id,
+            EventUpdate {
+                features: Some(patch),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(updated.features, want);
+    assert_eq!(s.get_event(ev.id).unwrap().unwrap().features, want);
+
+    // Absent keeps a value; `Some(None)` clears a time.
+    let cleared = s
+        .update_event(
+            ev.id,
+            EventUpdate {
+                features: Some(EventFeaturesPatch {
+                    expires_at: Some(None),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let want = EventFeatures {
+        expires_at: None,
+        ..want
+    };
+    assert_eq!(cleared.features, want);
+    assert_eq!(s.get_event(ev.id).unwrap().unwrap().features, want);
+}
+
+#[test]
+fn old_rows_read_back_with_null_signals() {
+    let s = store();
+    let ev = s.create_event(new_event("old", 1)).unwrap();
+    let id = add_photo(&s, ev.id, "a.jpg", 2);
+    let row = s.get_photo(ev.id, id).unwrap().unwrap();
+    assert_eq!(row.burst_id, None);
+    assert!(!row.auto_hidden);
+    let counts = s.event_counts(ev.id).unwrap();
+    assert_eq!(counts.unanalysed, 1);
+    assert_eq!(counts.pending_uploads, 0);
+}
+
+fn photo_signals(dhash: u64) -> pf_core::types::PhotoSignals {
+    pf_core::types::PhotoSignals {
+        taken_at: 1_700_000_000,
+        taken_exif: true,
+        dhash,
+        graded: true,
+    }
+}
+
+#[test]
+fn signals_are_stored_with_the_photo() {
+    use pf_core::types::{FaceExtras, FaceSignals};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    let s = Store::open(&path).unwrap();
+    let ev = s.create_event(new_event("sig", 1)).unwrap();
+    let signals = FaceSignals {
+        landmarks: [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0], [9.0, 10.0]],
+        norm: 21.5,
+        rel_size: 1.0,
+        blur: 88.0,
+        roll: 0.1,
+        yaw: 0.2,
+        pitch: 0.5,
+        extras: FaceExtras {
+            eye_ratio: Some(0.25),
+            quality: None,
+            smile: Some(0.75),
+        },
+    };
+    let (id, faces) = s
+        .insert_photo(
+            NewPhoto {
+                analysis: Some(photo_signals(0xdead_beef)),
+                ..new_photo(ev.id, "a.jpg")
+            },
+            &[NewFace {
+                signals: Some(signals),
+                ..face(0.0)
+            }],
+        )
+        .unwrap();
+    assert_eq!(s.event_counts(ev.id).unwrap().unanalysed, 0);
+
+    let conn = raw(&path);
+    let (ver, taken_at, exif, graded): (i64, i64, bool, bool) = conn
+        .query_row(
+            "SELECT analysis_ver, taken_at, taken_exif, graded FROM photos WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(ver, i64::from(pf_core::config::ANALYSIS_VERSION));
+    assert_eq!((taken_at, exif, graded), (1_700_000_000, true, true));
+    let lm: Vec<u8> = conn
+        .query_row("SELECT lm FROM faces WHERE id = ?1", [faces[0]], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let (norm, blur, pitch): (f64, f64, f64) = conn
+        .query_row(
+            "SELECT emb_norm, blur, pitch FROM faces WHERE id = ?1",
+            [faces[0]],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    let (eye, quality, smile): (Option<f64>, Option<f64>, Option<f64>) = conn
+        .query_row(
+            "SELECT eye_ratio, quality, smile FROM faces WHERE id = ?1",
+            [faces[0]],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(lm.len(), 40);
+    assert_eq!(f32::from_le_bytes(lm[36..40].try_into().unwrap()), 10.0);
+    assert_eq!((norm, blur, pitch), (21.5, 88.0, 0.5));
+    assert_eq!((eye, quality, smile), (Some(0.25), None, Some(0.75)));
+}
+
+#[test]
+fn dhash_keeps_all_64_bits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    let s = Store::open(&path).unwrap();
+    let ev = s.create_event(new_event("hash", 1)).unwrap();
+    let conn = raw(&path);
+    for (i, hash) in [u64::MAX, 1 << 63].into_iter().enumerate() {
+        let (id, _) = s
+            .insert_photo(
+                NewPhoto {
+                    analysis: Some(photo_signals(hash)),
+                    ..new_photo(ev.id, &format!("{i}.jpg"))
+                },
+                &[],
+            )
+            .unwrap();
+        let stored: i64 = conn
+            .query_row("SELECT dhash FROM photos WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored as u64, hash);
+    }
+}
+
+#[test]
+fn burst_and_hidden_filters_select_by_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pf.db");
+    let s = Store::open(&path).unwrap();
+    let ev = s.create_event(new_event("burst", 1)).unwrap();
+    let a = add_photo(&s, ev.id, "a.jpg", 0);
+    let b = add_photo(&s, ev.id, "b.jpg", 0);
+    add_photo(&s, ev.id, "c.jpg", 0);
+    raw(&path)
+        .execute_batch(&format!(
+            "UPDATE photos SET burst_id = {a} WHERE id IN ({a}, {b});
+             UPDATE photos SET auto_hidden = 1 WHERE id = {b};"
+        ))
+        .unwrap();
+    let ids = |f| -> Vec<PhotoId> {
+        s.list_photos_filtered(ev.id, f, None, 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect()
+    };
+    assert_eq!(ids(PhotoFilter::InBurst), vec![a, b]);
+    assert_eq!(ids(PhotoFilter::Hidden), vec![b]);
+    assert_eq!(
+        s.count_photos_filtered(ev.id, PhotoFilter::InBurst, None)
+            .unwrap(),
+        2
+    );
+    let row = s.get_photo(ev.id, b).unwrap().unwrap();
+    assert_eq!((row.burst_id, row.auto_hidden), (Some(a), true));
 }

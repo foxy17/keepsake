@@ -45,6 +45,9 @@ async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
         face_count: counts.faces,
         guest_count: counts.guests,
         excluded_count: counts.excluded,
+        features: ev.features,
+        pending_uploads: Some(counts.pending_uploads),
+        unanalysed_count: Some(counts.unanalysed),
     })
 }
 
@@ -200,6 +203,8 @@ pub(crate) async fn patch(
         download_mode: p.download_mode,
         require_contact: p.require_contact,
         theme: p.theme,
+        // Passed through as sent for now; checking the values is a later task.
+        features: p.features,
     };
     // The store re-checks the cover inside its transaction, in case it was excluded meanwhile.
     let ev = db(&state, move |s| s.update_event(id, update))
@@ -290,6 +295,8 @@ pub(crate) async fn photos(
                 rel_path: p.rel_path,
                 face_count: p.face_count,
                 excluded: p.excluded,
+                burst_id: p.burst_id,
+                hidden: p.auto_hidden.then_some(true),
             })
             .collect(),
         total,

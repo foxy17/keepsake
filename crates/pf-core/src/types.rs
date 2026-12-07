@@ -29,6 +29,45 @@ pub struct AnalyzedFace {
     pub det_score: f32,
     /// Length `EMBED_DIM` (512), L2-normalized.
     pub embedding: Vec<f32>,
+    /// Left eye, right eye, nose tip, left and right mouth corner, in pixels of the image passed in.
+    pub landmarks: [[f32; 2]; 5],
+    /// L2 norm of the embedding before it was normalised.
+    pub norm: f32,
+    /// Laplacian variance of the 112x112 aligned crop (higher is sharper).
+    pub blur: f32,
+}
+
+/// What the extra models say about one face. `None` = not run, or not sure.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FaceExtras {
+    pub eye_ratio: Option<f32>,
+    pub quality: Option<f32>,
+    pub smile: Option<f32>,
+}
+
+/// Everything the analysis stage stores for one face.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FaceSignals {
+    pub landmarks: [[f32; 2]; 5],
+    pub norm: f32,
+    /// Box area divided by the area of the photo's largest face (1.0 for the largest).
+    pub rel_size: f32,
+    pub blur: f32,
+    pub roll: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub extras: FaceExtras,
+}
+
+/// What the analysis stage stores for one photo.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PhotoSignals {
+    /// Seconds. From EXIF DateTimeOriginal (as written, no time zone) or the file's modified time.
+    pub taken_at: i64,
+    pub taken_exif: bool,
+    pub dhash: u64,
+    /// The extra models were loaded when this photo was analysed.
+    pub graded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

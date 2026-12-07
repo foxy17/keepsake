@@ -1,12 +1,13 @@
 //! Shared application state handed to every handler.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::FromRef;
 use axum_extra::extract::cookie::Key;
 use pf_core::api::SelfieStatus;
 use pf_core::config::{SELFIE_QUEUE_CAP, SELFIE_WORKERS};
-use pf_core::{AnalyzerSlot, InferenceGate};
+use pf_core::{AnalyzerSlot, GraderSlot, InferenceGate};
 use pf_indexer::{IndexManager, IndexerDeps};
 use pf_search::SearchRegistry;
 use pf_services::{BandwidthMeter, JobQueue, Presence, RateLimiter};
@@ -17,6 +18,7 @@ use crate::config::ServerConfig;
 use crate::guest_mem::GuestMemory;
 use crate::inflight::InFlight;
 use crate::models_task::ModelsTracker;
+use crate::uploads::UploadGate;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -36,12 +38,19 @@ pub struct AppState {
     /// Guest requests in flight on the public listener (tunnel budget mode).
     pub inflight: Arc<InFlight>,
     pub models: Arc<ModelsTracker>,
+    /// The extra models (eyes, quality, smile): empty until they are switched on and loaded.
+    pub grader: GraderSlot,
+    /// Download and load progress of the extra models.
+    pub extras: Arc<ModelsTracker>,
+    /// Guest uploads being received.
+    pub upload_gate: Arc<UploadGate>,
     pub cookie_key: Key,
 }
 
 impl AppState {
-    /// Wires up every service. The analyzer slot starts empty (the models task fills it);
-    /// thumbnails and previews are cached under `<data_dir>/cache`.
+    /// Wires up every service. The analyzer and grader slots start empty (the models task fills
+    /// them); thumbnails and previews are cached under `<data_dir>/cache`, guest uploads kept
+    /// under `<data_dir>/uploads`.
     pub fn new(
         cfg: ServerConfig,
         store: Store,
@@ -50,6 +59,7 @@ impl AppState {
         index_threads: usize,
     ) -> Self {
         let analyzer = AnalyzerSlot::default();
+        let grader = GraderSlot::default();
         let registry = SearchRegistry::new();
         let gate = InferenceGate::new();
         let indexer = IndexManager::new(IndexerDeps {
@@ -59,6 +69,8 @@ impl AppState {
             gate: gate.clone(),
             cache_dir: cfg.data_dir.join("cache"),
             threads: index_threads.max(1),
+            uploads_dir: cfg.data_dir.join("uploads"),
+            grader: grader.clone(),
         });
         Self {
             cfg: Arc::new(cfg),
@@ -75,13 +87,21 @@ impl AppState {
             guest_mem: GuestMemory::new(),
             inflight: InFlight::new(),
             models: Arc::new(ModelsTracker::default()),
+            grader,
+            extras: Arc::new(ModelsTracker::default()),
+            upload_gate: UploadGate::new(),
             cookie_key,
         }
     }
 
     /// `<data_dir>/cache`: thumbnails and previews (`pf_indexer::cache_paths`).
-    pub fn cache_dir(&self) -> std::path::PathBuf {
+    pub fn cache_dir(&self) -> PathBuf {
         self.cfg.data_dir.join("cache")
+    }
+
+    /// `<data_dir>/uploads`: guest uploads (`pf_core::sources`).
+    pub fn uploads_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("uploads")
     }
 }
 

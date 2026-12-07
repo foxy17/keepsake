@@ -24,6 +24,7 @@ impl Default for ModelsTracker {
                 files: Vec::new(),
                 provider: None,
                 error: None,
+                extras: None,
             }),
         }
     }

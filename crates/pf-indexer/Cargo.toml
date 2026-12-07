@@ -13,6 +13,7 @@ pf-core.workspace = true
 pf-store.workspace = true
 pf-imaging.workspace = true
 pf-search.workspace = true
+pf-analysis.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 walkdir.workspace = true
 parking_lot.workspace = true

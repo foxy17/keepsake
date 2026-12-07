@@ -173,6 +173,7 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
                 bbox: f.bbox,
                 det_score: f.det_score,
                 embedding: f.embedding,
+                signals: None,
             })
             .collect();
         // Replaces the earlier row for this path (if any) in one transaction; the event cover
@@ -187,6 +188,7 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
                 height,
                 indexed_at: unix_secs(),
                 converted: full.is_some(),
+                analysis: None,
             },
             &faces,
         )?;

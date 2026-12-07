@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 use pf_core::types::{EventId, PhotoId};
-use pf_core::{AnalyzerSlot, InferenceGate, Result};
+use pf_core::{AnalyzerSlot, GraderSlot, InferenceGate, Result};
 use pf_search::{EventIndex, SearchRegistry};
 use pf_store::{IndexErrorRow, PhotoFile, Store};
 
@@ -42,6 +42,18 @@ pub struct IndexerDeps {
     pub gate: Arc<InferenceGate>,
     pub cache_dir: PathBuf,
     pub threads: usize,
+    /// `<data>/uploads`: approved guest uploads are indexed from below it
+    /// (`pf_core::sources::resolve`).
+    pub uploads_dir: PathBuf,
+    /// The extra models, when they are switched on and loaded.
+    pub grader: GraderSlot,
+}
+
+/// Recomputes the event's bursts, photo scores, best frames and hidden flags from the stored
+/// signals. Blocking. A no-op for now; the analysis stage fills it.
+pub fn recompute_cleanup(store: &Store, event: EventId) -> Result<()> {
+    let _ = (store, event);
+    Ok(())
 }
 
 /// One image file found on disk, relative to the event's photo folder.
@@ -148,6 +160,7 @@ mod tests {
                     height: 100,
                     indexed_at: 1,
                     converted: false,
+                    analysis: None,
                 },
                 &[NewFace {
                     bbox: BBox {
@@ -158,6 +171,7 @@ mod tests {
                     },
                     det_score: 0.99,
                     embedding,
+                    signals: None,
                 }],
             )
             .unwrap();

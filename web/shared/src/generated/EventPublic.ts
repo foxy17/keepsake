@@ -8,4 +8,20 @@ export type EventPublic = { slug: string, name: string, has_cover: boolean, them
 /**
  * Goes up when the event's thumbnails and previews are rebuilt. The server always sends it.
  */
-derivative_rev?: number, };
+derivative_rev?: number, 
+/**
+ * When the guest link stops working (Unix seconds), if the owner set a time.
+ */
+expires_at?: number, 
+/**
+ * The link has expired.
+ */
+expired?: boolean, 
+/**
+ * Downloads have closed (the link may still be open).
+ */
+downloads_closed?: boolean, 
+/**
+ * Guests may add photos right now.
+ */
+uploads_open?: boolean, };

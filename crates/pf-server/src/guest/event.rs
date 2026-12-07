@@ -47,6 +47,10 @@ pub(super) async fn event_info(
         download_mode: ev.download_mode,
         session,
         derivative_rev: Some(ev.derivative_rev),
+        expires_at: None,
+        expired: None,
+        downloads_closed: None,
+        uploads_open: None,
     }))
 }
 

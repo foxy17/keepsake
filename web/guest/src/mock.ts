@@ -1,10 +1,13 @@
-import type { EventPublic, GuestSessionInfo, PhotoItem, SelfieStatus } from '@photofinder/shared';
+import type { EventPublic, GuestSessionInfo, GuestUploads, PhotoItem, SelfieStatus } from '@photofinder/shared';
 import { ApiError, type GuestApi } from './api';
 
-// An in-memory GuestApi for tests and `npm run dev:mock`. The password is `demo`.
+// An in-memory GuestApi for tests and `npm run dev:mock`. The password is `demo`. Uploads are
+// open: 50 photos per guest of at most 40 MB, JPEG or PNG (decided by the blob's type here).
 
 const PHOTO_COUNT = 150;
 const MOCK_PASSWORD = 'demo';
+const UPLOAD_LIMIT = 50;
+const UPLOAD_MAX_BYTES = 40 * 1024 * 1024;
 
 const PALETTES: [string, string, string][] = [
   ['#f6dcc4', '#c4785e', '#8e4b3a'],
@@ -94,6 +97,8 @@ const delay = (ms: number) =>
 export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
   let session: GuestSessionInfo | null = null;
   let polls = 0;
+  let uploadsUsed = 0;
+  let nextUploadId = 1;
 
   const event: EventPublic = {
     slug: 'demo',
@@ -105,7 +110,14 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
     allow_all_photos: true,
     download_mode: 'originals',
     session: null,
+    uploads_open: true,
   };
+  const uploadsInfo = (): GuestUploads => ({
+    open: event.uploads_open === true,
+    used: uploadsUsed,
+    limit: UPLOAD_LIMIT,
+    max_bytes: UPLOAD_MAX_BYTES,
+  });
 
   const base: GuestApi = {
     async event() {
@@ -155,6 +167,28 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}): GuestApi {
     downloadUrl: (id) => photoSvg(id, 1),
     zipUrl: () => 'about:blank#mock-zip',
     coverUrl: () => coverSvg(),
+    async uploads() {
+      await delay(150);
+      return uploadsInfo();
+    },
+    async uploadPhoto(file, _name, opts = {}) {
+      const { signal, onProgress } = opts;
+      if (!event.uploads_open) throw new ApiError(403, 'uploads_off', 'Adding photos is turned off for this album.');
+      if (uploadsUsed >= UPLOAD_LIMIT) throw new ApiError(409, 'upload_limit', 'You have added as many photos as this album allows.');
+      if (file.size > UPLOAD_MAX_BYTES) throw new ApiError(413, 'too_large', 'This photo is too large.');
+      if (file.type !== 'image/jpeg' && file.type !== 'image/png') {
+        throw new ApiError(415, 'unsupported_type', 'Only JPEG and PNG photos can be added.');
+      }
+      // Four progress steps, a quarter of the file each.
+      for (let step = 1; step <= 4; step++) {
+        if (signal?.aborted) throw new ApiError(0, 'aborted', '');
+        await delay(200);
+        onProgress?.(Math.round((file.size * step) / 4), file.size);
+      }
+      if (signal?.aborted) throw new ApiError(0, 'aborted', '');
+      uploadsUsed++;
+      return { id: nextUploadId++, used: uploadsUsed, limit: UPLOAD_LIMIT };
+    },
   };
 
   return { ...base, ...overrides };

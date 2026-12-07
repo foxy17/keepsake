@@ -4,4 +4,12 @@ export type AdminPhoto = { id: number, rel_path: string, face_count: number,
 /**
  * Not shared with guests.
  */
-excluded: boolean, };
+excluded: boolean, 
+/**
+ * The smallest photo id of this photo's burst; absent when it is in none.
+ */
+burst_id?: number, 
+/**
+ * Hidden from guests' "All photos" as a weak frame of its burst.
+ */
+hidden?: boolean, };

@@ -5,6 +5,7 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * `detail` by kind: `enter` `{}` · `enter_failed` `{"name": "..."}` · `search` `{"matches": n}` ·
  * `view` `{"photo_id": n}` · `download` `{"photo_id": n, "mode": "originals"}` ·
- * `zip` `{"count": n, "mode": "originals"}`.
+ * `zip` `{"count": n, "mode": "originals"}` ·
+ * `upload` `{"upload_id": n, "name": "IMG_1.jpg", "bytes": n}`.
  */
 export type LogEntry = { id: number, ts: number, event_id: number, event_name: string, guest_id: number | null, guest_name: string | null, contact: string | null, kind: LogKind, detail: JsonValue, ip: string | null, country: string | null, device: string, };

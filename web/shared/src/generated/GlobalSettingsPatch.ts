@@ -4,4 +4,4 @@ import type { DetectorModel } from "./DetectorModel";
 /**
  * Every field is optional; only present fields change.
  */
-export type GlobalSettingsPatch = { port?: number, detector_model?: DetectorModel, index_threads?: number, use_directml?: boolean, expose_admin?: boolean, };
+export type GlobalSettingsPatch = { port?: number, detector_model?: DetectorModel, index_threads?: number, use_directml?: boolean, expose_admin?: boolean, extra_models?: boolean, };

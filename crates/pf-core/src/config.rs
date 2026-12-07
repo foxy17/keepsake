@@ -68,3 +68,51 @@ pub const FAIL_WINDOW_SECS: u64 = 600;
 pub const SELFIE_PER_SESSION_PER_MIN: u32 = 6;
 pub const SELFIE_PER_IP_PER_MIN: u32 = 120;
 pub const ADMIN_SESSION_DAYS: i64 = 30;
+
+/// Raised when the analysis stage changes what it stores; photos below it are "not analysed".
+pub const ANALYSIS_VERSION: u32 = 1;
+/// A face is a main subject when its box area is at least this share of the photo's largest face.
+pub const BG_FACE_RATIO_DEFAULT: f32 = 0.33;
+pub const BG_FACE_RATIO_MIN: f32 = 0.10;
+pub const BG_FACE_RATIO_MAX: f32 = 0.60;
+/// The extra models run only on main subjects whose box short side is at least this.
+pub const GRADE_MIN_FACE_PX: u32 = 64;
+/// Consecutive photos further apart than this are never one burst.
+pub const BURST_GAP_SECS: i64 = 5;
+/// Largest dHash Hamming distance inside a burst: [Strict, Normal, Loose].
+pub const BURST_DHASH_MAX: [u32; 3] = [6, 10, 14];
+/// "Same people in about the same places": cosine and box overlap (boxes as fractions of the photo).
+pub const BURST_FACE_COS_MIN: f32 = 0.50;
+pub const BURST_FACE_IOU_MIN: f32 = 0.30;
+/// Eyes are "can't tell" beyond this yaw, or outside this pitch range.
+pub const EYES_YAW_MAX: f32 = 0.35;
+pub const EYES_PITCH_MIN: f32 = 0.30;
+pub const EYES_PITCH_MAX: f32 = 0.70;
+/// Eye opening (height / width of the eye contour): closed below, open above, "can't tell" between.
+pub const EYE_CLOSED_BELOW: f32 = 0.14;
+pub const EYE_OPEN_ABOVE: f32 = 0.22;
+/// Laplacian variance of the aligned face at which a face counts as fully sharp.
+pub const BLUR_SHARP_AT: f32 = 120.0;
+/// Laplacian variance below which a face is severely blurred: [Strict, Normal, Loose].
+pub const BLUR_SEVERE_BELOW: [f32; 3] = [15.0, 25.0, 40.0];
+/// Weights of a face's score: quality, eyes, smile, sharpness.
+pub const SCORE_WEIGHTS: [f32; 4] = [0.40, 0.25, 0.15, 0.20];
+/// Taken off a photo's score when any main subject's eyes are closed.
+pub const SCORE_BLINK_PENALTY: f32 = 0.35;
+/// A burst frame is hidden when it has a fault and scores this far below the best: [Strict, Normal, Loose].
+pub const HIDE_MARGIN: [f32; 3] = [0.35, 0.25, 0.15];
+/// The backfill gives a new detection's signals to the stored face it overlaps at least this much.
+pub const BACKFILL_IOU_MIN: f32 = 0.5;
+
+/// First part of the stored path of an approved guest upload. The scanner skips names that
+/// start with a dot, so no file in a photo folder can have a path that starts like this.
+pub const UPLOAD_PREFIX: &str = ".keepsake-uploads/";
+pub const UPLOAD_MAX_COUNT_DEFAULT: u32 = 50;
+pub const UPLOAD_MAX_COUNT_LIMIT: u32 = 500;
+pub const UPLOAD_MAX_MB_DEFAULT: u32 = 40;
+pub const UPLOAD_MAX_MB_LIMIT: u32 = 90;
+/// Body limit of the upload route: 96 MB (decimal). Cloudflare's free plan refuses bodies over
+/// 100 MB (decimal); this leaves about 1.6 MB above the 90 MiB photo cap for multipart overhead.
+pub const UPLOAD_BODY_HARD_MAX: usize = 96_000_000;
+/// Uploads being received at once, server-wide. Each holds one tunnel slot for its whole transfer.
+pub const UPLOADS_IN_FLIGHT_MAX: usize = 4;

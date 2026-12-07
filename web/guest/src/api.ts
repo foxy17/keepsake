@@ -4,11 +4,13 @@ import type {
   EventPublic,
   GuestPage,
   GuestSessionInfo,
+  GuestUploads,
   PhotoIds,
   PhotoPage,
   Scope,
   SelfieStatus,
   SelfieTicket,
+  UploadReceipt,
 } from '@photofinder/shared';
 import { httpThumbBatch } from './lib/thumbFetch';
 
@@ -20,6 +22,12 @@ export interface ThumbBatchOptions {
   noStore?: boolean;
 }
 export type ThumbBatchFetch = (ids: number[], onThumb: ThumbSink, opts?: ThumbBatchOptions) => Promise<void>;
+
+export interface UploadOptions {
+  signal?: AbortSignal;
+  /** Bytes of the request body sent so far, and its total. */
+  onProgress?: (sent: number, total: number) => void;
+}
 
 export interface GuestApi {
   event(): Promise<EventPublic>;
@@ -38,6 +46,10 @@ export interface GuestApi {
   thumbs?: ThumbBatchFetch;
   /** The cover; `'phone'` asks for the 720 px wide copy. */
   coverUrl(size?: 'phone'): string;
+  /** Whether this guest may add photos, and how many are left. */
+  uploads(): Promise<GuestUploads>;
+  /** One photo. Rejects with ApiError (`aborted` when `signal` fires); `onProgress` gets bytes sent and total. */
+  uploadPhoto(file: Blob, name: string, opts?: UploadOptions): Promise<UploadReceipt>;
 }
 
 export class ApiError extends Error {
@@ -136,6 +148,50 @@ export async function withRetry<T>(op: () => Promise<T>, retryable: (e: unknown)
   }
 }
 
+/**
+ * `POST` of a multipart form with upload progress, which `fetch` cannot report. Resolves with the
+ * JSON body of a 2xx answer; rejects like {@link call} (`network` when the connection drops,
+ * `aborted` when `signal` fires).
+ */
+export function postFormWithProgress<T>(url: string, form: FormData, opts: UploadOptions = {}): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const { signal, onProgress } = opts;
+    if (signal?.aborted) {
+      reject(new ApiError(0, 'aborted', ''));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.withCredentials = true;
+    xhr.responseType = 'text';
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const done = () => signal?.removeEventListener('abort', onAbort);
+    if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : e.loaded);
+    xhr.onabort = () => {
+      done();
+      reject(new ApiError(0, 'aborted', ''));
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new ApiError(0, 'network', 'network error'));
+    };
+    xhr.onload = () => {
+      done();
+      const headers = new Headers();
+      const retryAfter = xhr.getResponseHeader('Retry-After');
+      if (retryAfter !== null) headers.set('Retry-After', retryAfter);
+      const res = new Response(xhr.status === 204 ? null : xhr.responseText, { status: xhr.status, headers });
+      if (xhr.status >= 200 && xhr.status < 300) {
+        res.json().then((v) => resolve(v as T), () => reject(new ApiError(xhr.status, `http_${xhr.status}`, '')));
+      } else {
+        toError(res).then(reject, reject);
+      }
+    };
+    xhr.send(form);
+  });
+}
+
 function post(body: unknown): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
@@ -178,6 +234,13 @@ export function httpGuestApi(slug: string): GuestApi {
     zipUrl: () => `${base}/zip`,
     thumbs: httpThumbBatch(base, () => rev),
     coverUrl: (size) => `${base}/cover${size === 'phone' ? '?size=phone' : ''}`,
+    uploads: () => get(`${base}/uploads`),
+    // Never retried here: the upload queue decides, since a retry sends the whole file again.
+    uploadPhoto: (file, name, opts) => {
+      const form = new FormData();
+      form.append('photo', file, name);
+      return postFormWithProgress(`${base}/uploads`, form, opts);
+    },
   };
 }
 

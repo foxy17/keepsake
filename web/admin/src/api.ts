@@ -17,12 +17,17 @@ import type {
   LiveStatus,
   LogPage,
   ModelsStatus,
+  PhotoAnalysis,
   PhotoFilter,
   PhotoFolder,
   RebuildAction,
   RebuildStatus,
   TunnelAction,
   TunnelStatus,
+  UploadDecision,
+  UploadExport,
+  UploadPage,
+  UploadStatus,
 } from '@photofinder/shared';
 import { APP_NAME } from '@photofinder/shared';
 import { createContext } from 'preact';
@@ -43,6 +48,13 @@ export interface PhotoQuery {
 }
 
 export interface LogQuery extends LogFilter {
+  offset?: number;
+  limit?: number;
+}
+
+/** Which page of an event's guest uploads to list (`GET /events/{id}/uploads`; default `pending`, oldest first). */
+export interface UploadQuery {
+  status?: UploadStatus;
   offset?: number;
   limit?: number;
 }
@@ -79,6 +91,14 @@ export interface AdminApi {
   patchSettings(patch: GlobalSettingsPatch): Promise<GlobalSettings>;
   changePassword(body: ChangePassword): Promise<void>;
   models(): Promise<ModelsStatus>;
+  analysisStatus(id: number): Promise<RebuildStatus>;
+  analysisCommand(id: number, action: RebuildAction): Promise<RebuildStatus>;
+  photoAnalysis(id: number, photoId: number): Promise<PhotoAnalysis>;
+  photoPreviewUrl(id: number, photoId: number): string;
+  uploads(id: number, q?: UploadQuery): Promise<UploadPage>;
+  uploadThumbUrl(id: number, uploadId: number): string;
+  decideUploads(id: number, ids: number[], approve: boolean): Promise<UploadDecision>;
+  exportUploads(id: number, dest: string): Promise<UploadExport>;
 }
 
 /** A failed request. `code` is the server's machine code (`wrong_password`, …), `network` or `http_<status>`. */
@@ -170,6 +190,14 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     patchSettings: (patch) => call('PATCH', '/settings', patch),
     changePassword: (body) => post('/settings/password', body),
     models: () => get('/models'),
+    analysisStatus: (id) => get(`/events/${id}/analysis`),
+    analysisCommand: (id, action) => post(`/events/${id}/analysis`, { action }),
+    photoAnalysis: (id, photoId) => get(`/events/${id}/photos/${photoId}/analysis`),
+    photoPreviewUrl: (id, photoId) => `${base}/events/${id}/photos/${photoId}/preview`,
+    uploads: (id, q = {}) => get(`/events/${id}/uploads${query({ status: q.status, offset: q.offset, limit: q.limit })}`),
+    uploadThumbUrl: (id, uploadId) => `${base}/events/${id}/uploads/${uploadId}/thumb`,
+    decideUploads: (id, ids, approve) => post(`/events/${id}/uploads/decide`, { ids, approve }),
+    exportUploads: (id, dest) => post(`/events/${id}/uploads/export`, { dest }),
   };
 }
 

@@ -15,11 +15,12 @@ use std::path::{Component, Path};
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use pf_core::api::LogKind;
-use pf_core::config::{GUEST_ADJUST_MAX, GUEST_ADJUST_STEP};
+use pf_core::config::{GUEST_ADJUST_MAX, GUEST_ADJUST_STEP, UPLOAD_BODY_HARD_MAX};
 use pf_core::types::{GuestId, PhotoId};
 use pf_search::PhotoMatch;
 use pf_store::{EventRow, NewLogEntry, PhotoRow};
@@ -39,6 +40,7 @@ mod original;
 mod photos;
 mod selfie;
 mod thumbs;
+mod uploads;
 mod zip;
 
 #[cfg(test)]
@@ -69,6 +71,12 @@ pub fn router() -> Router<AppState> {
         .route("/photos/{id}/download", get(images::download))
         .route("/zip", post(zip::zip))
         .route("/heartbeat", post(heartbeat::heartbeat))
+        .route(
+            "/uploads",
+            get(uploads::info)
+                .post(uploads::receive)
+                .layer(DefaultBodyLimit::max(UPLOAD_BODY_HARD_MAX)),
+        )
 }
 
 /// The `{slug}` path parameter (other parameters are ignored).

@@ -1,19 +1,90 @@
 //! Events.
 
-use pf_core::api::Theme;
-use pf_core::config::DEFAULT_MATCH_THRESHOLD;
+use pf_core::api::{EventFeatures, EventFeaturesPatch, Theme};
+use pf_core::config::{ANALYSIS_VERSION, DEFAULT_MATCH_THRESHOLD};
 use pf_core::types::EventId;
 use pf_core::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
-    DbResultExt, EventCounts, EventRow, EventUpdate, NewEvent, Store, bad_column,
-    download_mode_str, parse_download_mode, parse_status, status_str,
+    DbResultExt, EventCounts, EventRow, EventUpdate, NewEvent, Store, bad_column, cleanup_str,
+    download_mode_str, parse_cleanup, parse_download_mode, parse_status, parse_strictness,
+    status_str, strictness_str,
 };
 
 const EVENT_COLS: &str = "id, slug, name, photo_dir, password_hash, password_version, cover_photo_id, \
      status, match_threshold, allow_all_photos, download_mode, require_contact, created_at, theme, \
-     derivative_rev";
+     derivative_rev, expires_at, downloads_until, people_enabled, people_strictness, \
+     bg_face_ratio, guest_family, person_links, cleanup, cleanup_strictness, uploads_enabled, \
+     upload_max_count, upload_max_mb, uploads_until";
+
+/// The settings columns of [`EVENT_COLS`], from index 15 on.
+fn features_from_row(r: &Row<'_>) -> rusqlite::Result<EventFeatures> {
+    let strictness = |col: usize| -> rusqlite::Result<_> {
+        let s: String = r.get(col)?;
+        parse_strictness(&s).ok_or_else(|| bad_column(col, format!("unknown strictness {s:?}")))
+    };
+    let cleanup: String = r.get(22)?;
+    Ok(EventFeatures {
+        expires_at: r.get(15)?,
+        downloads_until: r.get(16)?,
+        people_enabled: r.get(17)?,
+        people_strictness: strictness(18)?,
+        bg_face_ratio: r.get::<_, f64>(19)? as f32,
+        guest_family: r.get(20)?,
+        person_links: r.get(21)?,
+        cleanup: parse_cleanup(&cleanup)
+            .ok_or_else(|| bad_column(22, format!("unknown cleanup mode {cleanup:?}")))?,
+        cleanup_strictness: strictness(23)?,
+        uploads_enabled: r.get(24)?,
+        upload_max_count: r.get(25)?,
+        upload_max_mb: r.get(26)?,
+        uploads_until: r.get(27)?,
+    })
+}
+
+/// Applies the `Some` fields of `p` to `f`.
+fn apply_features(f: &mut EventFeatures, p: EventFeaturesPatch) {
+    if let Some(v) = p.expires_at {
+        f.expires_at = v;
+    }
+    if let Some(v) = p.downloads_until {
+        f.downloads_until = v;
+    }
+    if let Some(v) = p.people_enabled {
+        f.people_enabled = v;
+    }
+    if let Some(v) = p.people_strictness {
+        f.people_strictness = v;
+    }
+    if let Some(v) = p.bg_face_ratio {
+        f.bg_face_ratio = v;
+    }
+    if let Some(v) = p.guest_family {
+        f.guest_family = v;
+    }
+    if let Some(v) = p.person_links {
+        f.person_links = v;
+    }
+    if let Some(v) = p.cleanup {
+        f.cleanup = v;
+    }
+    if let Some(v) = p.cleanup_strictness {
+        f.cleanup_strictness = v;
+    }
+    if let Some(v) = p.uploads_enabled {
+        f.uploads_enabled = v;
+    }
+    if let Some(v) = p.upload_max_count {
+        f.upload_max_count = v;
+    }
+    if let Some(v) = p.upload_max_mb {
+        f.upload_max_mb = v;
+    }
+    if let Some(v) = p.uploads_until {
+        f.uploads_until = v;
+    }
+}
 
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
     let status: String = r.get(7)?;
@@ -42,6 +113,7 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
             other => return Err(bad_column(13, format!("unknown event theme {other:?}"))),
         },
         derivative_rev: r.get(14)?,
+        features: features_from_row(r)?,
     })
 }
 
@@ -162,6 +234,9 @@ impl Store {
         if let Some(theme) = u.theme {
             ev.theme = theme;
         }
+        if let Some(p) = u.features {
+            apply_features(&mut ev.features, p);
+        }
         tx.execute(
             "UPDATE events SET name = ?2, photo_dir = ?3, password_hash = ?4, password_version = ?5,
                  cover_photo_id = ?6, status = ?7, match_threshold = ?8, allow_all_photos = ?9,
@@ -188,6 +263,31 @@ impl Store {
             ],
         )
         .db()?;
+        let f = &ev.features;
+        tx.execute(
+            "UPDATE events SET expires_at = ?2, downloads_until = ?3, people_enabled = ?4,
+                 people_strictness = ?5, bg_face_ratio = ?6, guest_family = ?7, person_links = ?8,
+                 cleanup = ?9, cleanup_strictness = ?10, uploads_enabled = ?11,
+                 upload_max_count = ?12, upload_max_mb = ?13, uploads_until = ?14
+             WHERE id = ?1",
+            params![
+                id,
+                f.expires_at,
+                f.downloads_until,
+                f.people_enabled,
+                strictness_str(f.people_strictness),
+                f64::from(f.bg_face_ratio),
+                f.guest_family,
+                f.person_links,
+                cleanup_str(f.cleanup),
+                strictness_str(f.cleanup_strictness),
+                f.uploads_enabled,
+                f.upload_max_count,
+                f.upload_max_mb,
+                f.uploads_until
+            ],
+        )
+        .db()?;
         tx.commit().db()?;
         Ok(ev)
     }
@@ -211,14 +311,18 @@ impl Store {
                         (SELECT COUNT(*) FROM guests WHERE event_id = ?1),
                         (SELECT COUNT(*) FROM photos p JOIN photo_exclusions x
                              ON x.event_id = p.event_id AND x.rel_path = p.rel_path
-                         WHERE p.event_id = ?1)",
-                [id],
+                         WHERE p.event_id = ?1),
+                        (SELECT COUNT(*) FROM uploads WHERE event_id = ?1 AND status = 'pending'),
+                        (SELECT COUNT(*) FROM photos WHERE event_id = ?1 AND analysis_ver < ?2)",
+                params![id, ANALYSIS_VERSION],
                 |r| {
                     Ok(EventCounts {
                         photos: r.get(0)?,
                         faces: r.get(1)?,
                         guests: r.get(2)?,
                         excluded: r.get(3)?,
+                        pending_uploads: r.get(4)?,
+                        unanalysed: r.get(5)?,
                     })
                 },
             )

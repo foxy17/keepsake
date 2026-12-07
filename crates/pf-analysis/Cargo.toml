@@ -1,0 +1,9 @@
+[package]
+name = "pf-analysis"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pf-core.workspace = true
+image.workspace = true

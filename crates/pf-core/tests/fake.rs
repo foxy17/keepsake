@@ -128,3 +128,47 @@ fn write_color_png_round_trips_through_the_fake() {
 fn assets_dir_is_absolute() {
     assert!(pf_core::testing::assets_dir().is_absolute());
 }
+
+#[test]
+fn fake_faces_carry_landmarks_and_defaults() {
+    for f in analyze(RED, GREEN) {
+        let b = f.bbox;
+        for [x, y] in f.landmarks {
+            assert!(x > b.x && x < b.x + b.w, "{x} outside {b:?}");
+            assert!(y > b.y && y < b.y + b.h, "{y} outside {b:?}");
+        }
+        assert!(f.landmarks[0][0] < f.landmarks[1][0], "{:?}", f.landmarks);
+        assert_eq!(f.norm, 20.0);
+        assert_eq!(f.blur, 100.0);
+    }
+}
+
+#[test]
+fn markers_set_the_signals() {
+    use pf_core::fake::FakeGrader;
+    use pf_core::traits::FaceGrader;
+
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("sig.png");
+    pf_core::testing::write_signal_png(&p, 300, 200, RED, GREEN, Some([30, 0, 255]), None);
+    let img = image::open(&p).unwrap().to_rgb8();
+    let faces = analyze_img(&img, &AnalyzeOpts::INDEX);
+    assert_eq!(faces.len(), 2, "the marker does not change the faces");
+    assert_eq!(faces[0].blur, 30.0);
+    assert_eq!(faces[1].blur, 100.0);
+    assert_eq!(
+        dot(&faces[0].embedding, &analyze(RED, GREEN)[0].embedding),
+        1.0
+    );
+
+    let boxes: Vec<_> = faces.iter().map(|f| (f.bbox, f.landmarks)).collect();
+    let extras = FakeGrader.grade(&img, &boxes).unwrap();
+    assert_eq!(extras.len(), 2);
+    assert_eq!(extras[0].eye_ratio, Some(0.0));
+    assert_eq!(extras[0].smile, Some(1.0));
+    let q = extras[0].quality.unwrap();
+    assert!((q - 0.118).abs() < 0.001, "{q}");
+    assert_eq!(extras[1].eye_ratio, Some(0.30));
+    assert_eq!(extras[1].smile, Some(0.5));
+    assert_eq!(extras[1].quality, Some(0.8));
+}
