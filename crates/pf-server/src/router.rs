@@ -13,6 +13,7 @@ use axum::{Extension, serve};
 use axum_extra::extract::cookie::Key;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use pf_core::config::THUMB_BATCH_CONTENT_TYPE;
 use pf_core::{Error, Result};
 use pf_store::Store;
 use pf_tunnel::TunnelManager;
@@ -25,7 +26,7 @@ use crate::config::{ServerConfig, StoredSettings, Surface, keys};
 use crate::error::{ApiError, db};
 use crate::models_task::{ModelsJob, load_models};
 use crate::state::AppState;
-use crate::{admin, assets, counting, guest};
+use crate::{admin, assets, counting, guest, inflight};
 
 /// Largest request body accepted (selfie uploads are capped lower by their handler).
 pub const MAX_REQUEST_BYTES: usize = 12 * 1024 * 1024;
@@ -57,21 +58,32 @@ pub fn build_router(state: AppState, surface: Surface) -> Router {
     apply_layers(routes, state, surface)
 }
 
-/// Body limit, compression, guest byte counting, the public admin gate, the `Surface`
-/// extension and request tracing (outermost).
+/// Body limit, compression, guest byte counting, on the public listener the in-flight count
+/// (see [`inflight`]) and the admin gate, the `Surface` extension and request tracing
+/// (outermost).
 fn apply_layers(routes: Router, state: AppState, surface: Surface) -> Router {
     let mut app = routes
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
-        .layer(CompressionLayer::new().compress_when(
-            // Stored zips of JPEGs do not shrink; images are already skipped by default.
-            DefaultPredicate::new().and(NotForContentType::const_new("application/zip")),
-        ))
+        .layer(
+            CompressionLayer::new().compress_when(
+                // Stored zips and thumbnail batches of JPEGs do not shrink; images are already
+                // skipped by default.
+                DefaultPredicate::new()
+                    .and(NotForContentType::const_new("application/zip"))
+                    .and(NotForContentType::const_new(THUMB_BATCH_CONTENT_TYPE)),
+            ),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             counting::count_guest_bytes,
         ));
     if surface == Surface::Public {
-        app = app.layer(middleware::from_fn_with_state(state, public_admin_gate));
+        app = app
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                inflight::admit,
+            ))
+            .layer(middleware::from_fn_with_state(state, public_admin_gate));
     }
     app.layer(Extension(surface))
         .layer(middleware::map_response(security_headers))
@@ -512,6 +524,18 @@ mod tests {
                     )
                 }),
             )
+            .route(
+                "/e/{slug}/api/thumbs",
+                axum::routing::get(|| async {
+                    (
+                        [(
+                            header::CONTENT_TYPE,
+                            pf_core::config::THUMB_BATCH_CONTENT_TYPE,
+                        )],
+                        "x".repeat(4096),
+                    )
+                }),
+            )
             .with_state(app.state.clone());
         let r = apply_layers(r, app.state.clone(), Surface::Public);
         let gz = |uri: &str| {
@@ -523,6 +547,10 @@ mod tests {
         let resp = call(&r, gz("/e/x/api/text")).await;
         assert_eq!(resp.headers()[header::CONTENT_ENCODING], "gzip");
         let resp = call(&r, gz("/e/x/api/zip")).await;
+        assert!(resp.headers().get(header::CONTENT_ENCODING).is_none());
+        // Thumbnail batches are JPEGs in a frame: not worth compressing.
+        let resp = call(&r, gz("/e/x/api/thumbs")).await;
+        assert_eq!(resp.status(), StatusCode::OK);
         assert!(resp.headers().get(header::CONTENT_ENCODING).is_none());
     }
 

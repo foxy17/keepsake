@@ -50,6 +50,11 @@ impl ApiError {
         &self.message
     }
 
+    /// The retry delay in seconds, if any (sent as `Retry-After`).
+    pub fn retry_after_secs(&self) -> Option<u32> {
+        self.retry_after
+    }
+
     /// 401 `unauthorized`.
     pub fn unauthorized() -> Self {
         Self::new(
@@ -62,6 +67,12 @@ impl ApiError {
     /// 404 `not_found`.
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "Not found.")
+    }
+
+    /// 429 `busy`: turned away to keep the tunnel under its request cap; `retry_after_secs` says
+    /// when to try again.
+    pub fn busy(message: impl Into<String>, retry_after_secs: u32) -> Self {
+        Self::new(StatusCode::TOO_MANY_REQUESTS, "busy", message).retry_after(retry_after_secs)
     }
 
     /// 500 `internal`; the cause is logged, not sent to the client.

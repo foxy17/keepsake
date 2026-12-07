@@ -21,6 +21,11 @@
 //!
 //! The guest page submits this route as a plain HTML form, so refusals are shown to browsers
 //! (`Accept: text/html`) as a short HTML page instead of JSON.
+//!
+//! In tunnel budget mode, for requests that came through the quick tunnel ([`TunnelBudget`]), a
+//! guest may stream one zip at a time: a second one is refused 429 `busy` until the first ends
+//! or its client goes away. There is no limit across guests, and none for LAN guests or outside
+//! that mode.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -49,6 +54,7 @@ use super::{SlugPath, invalid, is_inside, log, log_entry, may_open, page_or_json
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db};
+use crate::inflight::TunnelBudget;
 use crate::state::AppState;
 
 /// Pipe and read buffer size.
@@ -85,20 +91,23 @@ enum Source {
 pub(super) async fn zip(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
+    TunnelBudget(one_per_guest): TunnelBudget,
     headers: HeaderMap,
     session: Result<GuestSession, ApiError>,
     client: ClientInfo,
     form: Result<Form<ZipForm>, FormRejection>,
 ) -> Response {
     let result = match session {
-        Ok(session) => start(state, session, client, form).await,
+        Ok(session) => start(state, one_per_guest, session, client, form).await,
         Err(e) => Err(e),
     };
     page_or_json(result, &headers, &slug)
 }
 
+/// `one_per_guest`: tunnel budget mode, where a guest may stream one zip at a time.
 async fn start(
     state: AppState,
+    one_per_guest: bool,
     session: GuestSession,
     client: ClientInfo,
     form: Result<Form<ZipForm>, FormRejection>,
@@ -107,6 +116,18 @@ async fn start(
     if mode == DownloadMode::None {
         return Err(downloads_disabled());
     }
+    // Held by the producer task, so it is released when the stream ends or the client leaves.
+    let permit = if one_per_guest {
+        let permit = state.inflight.try_zip(session.guest.id).ok_or_else(|| {
+            ApiError::busy(
+                "Your download is already running. Wait for it to finish, then try again.",
+                30,
+            )
+        })?;
+        Some(permit)
+    } else {
+        None
+    };
     let Form(form) = form.map_err(|_| invalid("Choose the photos to download."))?;
     let requested = parse_ids(&form.ids);
 
@@ -192,6 +213,7 @@ async fn start(
         }
     };
     tokio::spawn(async move {
+        let _permit = permit;
         #[cfg(test)]
         let _active = Active::new();
         let result = produce(writer, items, &done_tx, still_shared).await;
@@ -889,5 +911,147 @@ mod unit {
         let (tx, rx) = oneshot::channel::<std::io::Result<()>>();
         drop((w, tx));
         assert!(collect(zip_body(r, rx)).await.is_err());
+    }
+}
+
+/// One zip per guest in tunnel budget mode.
+#[cfg(test)]
+mod limit_tests {
+    use std::net::SocketAddr;
+    use std::time::{Duration, Instant};
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::extract::connect_info::MockConnectInfo;
+    use axum::http::{Request, StatusCode, header};
+    use axum::response::Response;
+
+    use crate::testing::{SeedPhoto, TestApp, body_bytes, call, test_app};
+
+    /// An event "Zips" with one 300 KB original: far more than the 64 KB pipe, so an unread
+    /// download keeps its producer waiting. Returns the app and the photo ids as a form value.
+    async fn zips() -> (TestApp, String) {
+        let app = test_app().await;
+        let rel_path = "big.png";
+        let seed = SeedPhoto {
+            rel_path,
+            left: [255, 0, 0],
+            right: [255, 0, 0],
+        };
+        let ev = app.seed_event("Zips", "zips", &[seed]).await;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(app.photo_dir("zips").join(rel_path))
+            .unwrap()
+            .set_len(300 * 1024)
+            .unwrap();
+        let ids = app.state.store.list_shared_photo_ids(ev.id).unwrap();
+        let ids = ids
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join("%2C");
+        (app, ids)
+    }
+
+    async fn start_tunnel(app: &TestApp) {
+        app.state
+            .tunnel
+            .start(app.state.cfg.public_port)
+            .await
+            .unwrap();
+    }
+
+    async fn post_zip(router: &Router, cookie: &str, ids: &str, html: bool) -> Response {
+        let mut req = Request::post("/e/zips/api/zip")
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if html {
+            req = req.header(header::ACCEPT, "text/html");
+        }
+        call(router, req.body(Body::from(format!("ids={ids}"))).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn second_zip_by_the_same_guest_is_refused() {
+        let (app, ids) = zips().await;
+        start_tunnel(&app).await;
+        let cookie = app.guest_cookie("zips", "Asha").await;
+
+        let first = post_zip(&app.public, &cookie, &ids, true).await;
+        assert_eq!(first.status(), StatusCode::OK);
+
+        let second = post_zip(&app.public, &cookie, &ids, true).await;
+        assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+        let ct = second.headers()[header::CONTENT_TYPE].to_str().unwrap();
+        assert!(ct.starts_with("text/html"), "{ct}");
+        assert_eq!(
+            second.headers()[header::RETRY_AFTER],
+            "30",
+            "on the page too"
+        );
+        let page = String::from_utf8(body_bytes(second).await.to_vec()).unwrap();
+        assert!(page.contains("Your download is already running"), "{page}");
+
+        // JSON callers get the code and a 30 s retry.
+        let json = post_zip(&app.public, &cookie, &ids, false).await;
+        assert_eq!(json.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(json.headers()[header::RETRY_AFTER], "30");
+        assert_eq!(crate::testing::body_json(json).await["error"], "busy");
+
+        // Once the first download goes away, the guest may start another.
+        drop(first);
+        let start = Instant::now();
+        loop {
+            let next = post_zip(&app.public, &cookie, &ids, true).await;
+            if next.status() == StatusCode::OK {
+                break;
+            }
+            assert_eq!(next.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert!(
+                start.elapsed() < Duration::from_secs(2),
+                "the first zip still blocks"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn many_guests_can_download_at_once() {
+        let (app, ids) = zips().await;
+        start_tunnel(&app).await;
+        let mut open = Vec::new();
+        for i in 0..20 {
+            let cookie = app.guest_cookie("zips", &format!("Guest {i}")).await;
+            let resp = post_zip(&app.public, &cookie, &ids, true).await;
+            assert_eq!(resp.status(), StatusCode::OK, "guest {i}");
+            open.push(resp);
+        }
+    }
+
+    #[tokio::test]
+    async fn zip_limit_is_off_without_the_tunnel() {
+        let (app, ids) = zips().await;
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        let first = post_zip(&app.public, &cookie, &ids, true).await;
+        let second = post_zip(&app.public, &cookie, &ids, true).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(second.status(), StatusCode::OK);
+    }
+
+    /// A LAN guest on the public port (`--bind 0.0.0.0`) does not use the tunnel.
+    #[tokio::test]
+    async fn zip_limit_is_off_for_lan_guests() {
+        let (app, ids) = zips().await;
+        start_tunnel(&app).await;
+        let lan =
+            crate::router::build_router(app.state.clone(), crate::config::Surface::Public).layer(
+                MockConnectInfo(SocketAddr::from(([192, 168, 1, 20], 50_000))),
+            );
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        let first = post_zip(&lan, &cookie, &ids, true).await;
+        let second = post_zip(&lan, &cookie, &ids, true).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(second.status(), StatusCode::OK);
     }
 }
