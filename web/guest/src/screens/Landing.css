@@ -1,47 +1,190 @@
-/* Landing: cover framing and the Keepsake mark in the ornament. */
+/* The invitation opens like a print album, with the entry form on the facing page. */
+.landing {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: max(32px, var(--safe-top)) 5vw max(32px, var(--safe-bottom));
+  background: var(--paper-dots) 0 0 / 5px 5px, var(--bg);
+}
+
+.album-spread {
+  width: min(100%, 1030px);
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  border: 1.5px solid var(--wine);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 6px 6px 0 var(--wine);
+}
+
+.album-cover {
+  min-width: 0;
+  padding: clamp(26px, 4vw, 54px);
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 25px;
+  border-radius: var(--radius-card) 0 0 var(--radius-card);
+  border-right: 1.5px solid var(--wine);
+  background: var(--blush);
+  color: var(--wine);
+  text-align: center;
+}
+
+.ornament {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 790 1.35rem / 1.2 var(--serif);
+  letter-spacing: -.04em;
+}
+
+.album-illustration,
+.cover-frame {
+  border: 7px solid var(--surface);
+  outline: 1px solid var(--wine);
+  box-shadow: var(--print-shadow);
+  transform: rotate(-3deg);
+}
+
+.album-illustration {
+  width: min(80%, 245px);
+  aspect-ratio: 1;
+  background: var(--album-print) center / cover;
+}
+
+.cover {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
 
 .cover-frame {
-  height: 100%;
-}
-
-/* A cover narrower than the screen: centred on paper at up to its natural width, never enlarged. */
-.cover.is-inset {
-  height: auto;
-  display: flex;
-  justify-content: center;
-  padding: calc(var(--safe-top) + var(--space-6)) var(--space-4) 0;
-  background: transparent;
-  overflow: visible;
-}
-
-.cover.is-inset::after {
-  content: none;
-}
-
-.cover.is-inset .cover-frame {
   width: 100%;
-  height: auto;
-  display: flex;
-  justify-content: center;
+  max-width: 330px;
+  line-height: 0;
+  background: var(--surface);
+}
+
+.cover img {
+  width: 100%;
+  height: clamp(120px, 24vw, 265px);
+  object-fit: cover;
 }
 
 .cover.is-inset img {
-  width: auto;
   height: auto;
-  max-width: 100%;
-  max-height: min(50vh, 480px);
+  max-height: 265px;
   object-fit: contain;
-  border-radius: var(--radius-card);
 }
 
-.landing.cover-inset .landing-body {
-  margin-top: 0;
-  padding-top: var(--space-6);
+.event-name {
+  font: 650 var(--text-event) / 1.06 var(--serif);
+  letter-spacing: -.045em;
+  overflow-wrap: anywhere;
 }
 
-.ornament-mark {
-  display: block;
-  width: 28px;
-  height: 28px;
-  flex: none;
+.landing-body {
+  min-width: 0;
+  padding: clamp(24px, 4.3vw, 66px);
+  align-self: center;
+}
+
+.album-welcome {
+  margin: 0;
+  color: var(--wine);
+  font: 650 clamp(1.6rem, 3vw, 2.4rem) / 1.13 var(--serif);
+  letter-spacing: -.04em;
+}
+
+.tagline {
+  margin-top: 10px;
+  color: var(--muted);
+}
+
+.landing-body > .alert,
+.enter-form {
+  margin-top: 24px;
+}
+
+.enter-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+@media (max-width: 700px) {
+  .landing {
+    padding: calc(var(--safe-top) + 14px) 14px calc(var(--safe-bottom) + 20px);
+    align-content: start;
+  }
+
+  .album-spread {
+    max-width: 480px;
+    grid-template-columns: minmax(0, 1fr);
+    box-shadow: var(--print-shadow);
+  }
+
+  .album-cover {
+    grid-template-columns: minmax(0, 1fr) min(24vw, 104px);
+    text-align: left;
+    justify-items: start;
+    gap: 12px 14px;
+    padding: 22px 18px;
+    border-right: 0;
+    border-bottom: 1.5px solid var(--wine);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+  }
+
+  .ornament {
+    grid-column: 1 / -1;
+    font-size: 1.1rem;
+  }
+
+  .ornament img {
+    width: 24px;
+    height: 24px;
+  }
+
+  .cover, .album-illustration {
+    grid-area: 2 / 2;
+    align-self: center;
+    width: 100%;
+  }
+
+  .cover img, .cover.is-inset img {
+    max-height: 112px;
+  }
+
+  .cover-frame, .album-illustration {
+    border-width: 4px;
+    transform: rotate(3deg);
+  }
+
+  .event-name {
+    grid-area: 2 / 1;
+    align-self: center;
+    font-size: clamp(1.65rem, 7.6vw, 2.4rem);
+  }
+
+  .landing-body {
+    padding: 24px 18px;
+  }
+}
+
+@media (max-width: 360px) {
+  .ornament {
+    grid-area: 1 / 1;
+    align-self: center;
+  }
+  .cover, .album-illustration {
+    grid-area: 1 / 2;
+    max-width: 62px;
+    justify-self: end;
+  }
+  .cover img, .cover.is-inset img {
+    max-height: 62px;
+  }
+  .event-name {
+    grid-column: 1 / -1;
+  }
 }

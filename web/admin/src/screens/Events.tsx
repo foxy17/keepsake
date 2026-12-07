@@ -13,11 +13,13 @@ export function Events() {
 
   return (
     <div class="events-layout">
-      <section>
-        <div class="page-head">
+      <header class="events-intro">
+        <div>
           <h1>Events</h1>
           <p class="muted">One event per celebration. Each has its own photo folder, guest password and link.</p>
         </div>
+      </header>
+      <section aria-label="Event list">
         {list.error && !list.data ? (
           <p class="error" role="alert">
             {errorText(list.error)}
@@ -27,7 +29,7 @@ export function Events() {
         ) : list.data.length === 0 ? (
           <div class="card empty">
             <h2>No events yet</h2>
-            <p class="muted">Create your first event with the form on the right. Your photos stay where they are.</p>
+            <p class="muted">Use the form to create your first event. Your photos stay where they are.</p>
           </div>
         ) : (
           <div class="event-grid">
