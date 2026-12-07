@@ -1,0 +1,57 @@
+/* "Add your photos": the allowance, the picker, one row per file with its progress, then Done. */
+.upload-sheet {
+  display: grid;
+  gap: 14px;
+}
+.upload-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small, .9375rem);
+}
+.upload-error {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 600;
+}
+.upload-list {
+  display: grid;
+  gap: 10px;
+  max-height: min(45dvh, 22rem);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.upload-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.upload-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 580;
+}
+.upload-state {
+  color: var(--muted);
+  font-size: .875rem;
+  text-align: right;
+}
+.upload-item.done .upload-state { color: var(--accent); font-weight: 600; }
+.upload-item.failed .upload-state {
+  grid-column: 1 / -1;
+  color: var(--danger);
+  text-align: left;
+}
+.upload-item progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.upload-item.failed progress { display: none; }
+.upload-sheet .dialog-actions { margin: 0; }

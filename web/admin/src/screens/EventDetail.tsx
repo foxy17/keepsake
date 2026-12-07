@@ -7,14 +7,16 @@ import { GuestsTable } from '../components/GuestsTable';
 import { IndexPanel } from '../components/IndexPanel';
 import { PhotosPanel } from '../components/PhotosPanel';
 import { SharePanel } from '../components/SharePanel';
+import { UploadsPanel } from '../components/UploadsPanel';
 import { plural } from '../lib/format';
 import { STATUS_LABEL } from './Events';
 import './EventDetail.css';
 
-type Tab = 'indexing' | 'photos' | 'sharing' | 'settings' | 'guests';
+type Tab = 'indexing' | 'photos' | 'uploads' | 'sharing' | 'settings' | 'guests';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'indexing', label: 'Indexing' },
   { id: 'photos', label: 'Photos' },
+  { id: 'uploads', label: 'Uploads' },
   { id: 'sharing', label: 'Sharing' },
   { id: 'settings', label: 'Event settings' },
   { id: 'guests', label: 'Guests' },
@@ -26,7 +28,7 @@ export function folderName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
-/** `#/events/:id`: one event, with tabs Indexing · Photos · Sharing · Event settings · Guests. */
+/** `#/events/:id`: one event, with tabs Indexing · Photos · Uploads · Sharing · Event settings · Guests. */
 export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean; onTitle: (title: string) => void }) {
   const api = useApi();
   const ev = usePoll(() => api.event(id), () => null, [api, id]);
@@ -76,6 +78,7 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
   if (!ev.data) return <p class="muted">Loading…</p>;
   const event: EventAdmin = ev.data;
   const status = event.status !== 'open' && <span class={`badge ${event.status}`}>{STATUS_LABEL[event.status]}</span>;
+  const pending = event.pending_uploads ?? 0;
 
   return (
     <div>
@@ -108,15 +111,20 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
               type="button"
               aria-selected={tab === t.id}
               aria-current={tab === t.id ? 'page' : undefined}
-              aria-label={t.label}
+              aria-label={t.id === 'uploads' && pending > 0 ? `${t.label}, ${pending.toLocaleString('en')} waiting` : t.label}
               aria-controls="event-tabpanel"
               class={phone ? 'dock-item' : tab === t.id ? 'tab active' : 'tab'}
               data-testid={`tab-${t.id}`}
               onClick={() => { setTab(t.id); if (phone) document.documentElement.scrollTop = 0; }}
               onFocus={(e) => { if (!phone) e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }}
             >
-              {phone && <Icon name={t.id} />}
+              {phone && <Icon name={t.id === 'uploads' ? 'photos' : t.id} />}
               {phone && t.id === 'settings' ? 'Settings' : t.label}
+              {t.id === 'uploads' && pending > 0 && (
+                <span class="uploads-badge" data-testid="uploads-badge" aria-hidden="true">
+                  {pending > 99 ? '99+' : pending.toLocaleString('en')}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -124,6 +132,7 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
       <div class="tab-panel" role="tabpanel" id="event-tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === 'indexing' && <IndexPanel event={event} onFinished={() => ev.reload()} />}
         {tab === 'photos' && <PhotosPanel event={event} onChange={() => ev.reload()} />}
+        {tab === 'uploads' && <UploadsPanel event={event} onChange={(e) => ev.set(e)} />}
         {tab === 'sharing' && <SharePanel event={event} />}
         {tab === 'settings' && <EventSettings event={event} onChange={(e) => ev.set(e)} />}
         {tab === 'guests' && <GuestsTable eventId={event.id} />}
