@@ -54,7 +54,7 @@ let urls = 0;
 let stores: ThumbStore[] = [];
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   vi.spyOn(Math, 'random').mockReturnValue(1);
   urls = 0;
   URL.createObjectURL = vi.fn(() => `blob:${++urls}`);
@@ -411,6 +411,38 @@ describe('createThumbStore', () => {
     store.want(1, () => {});
     await advance(20);
     expect(calls).toHaveLength(5);
+  });
+
+  it('subscribes a tile that asks during the last retry', async () => {
+    const { store, calls } = setup();
+    store.want(1, () => {});
+    await advance(20);
+    for (const wait of [1000, 3000]) {
+      calls.at(-1)!.deliver([1], true);
+      calls.at(-1)!.resolve();
+      await advance(wait + 20);
+    }
+    calls[2].deliver([1], true);
+    calls[2].resolve();
+    await advance(8000);
+    // The last retry has fired and is queued, not yet sent.
+    expect(calls).toHaveLength(3);
+    const queuedCb = vi.fn();
+    const queuedGiveUp = vi.fn();
+    store.want(1, queuedCb, queuedGiveUp);
+    await advance(20);
+    expect(calls).toHaveLength(4);
+
+    // And while it is in flight.
+    const flightCb = vi.fn();
+    const flightGiveUp = vi.fn();
+    store.want(1, flightCb, flightGiveUp);
+    expect(queuedGiveUp).not.toHaveBeenCalled();
+    expect(flightGiveUp).not.toHaveBeenCalled();
+
+    calls[3].deliver([1]);
+    expect(queuedCb).toHaveBeenCalledWith('blob:1');
+    expect(flightCb).toHaveBeenCalledWith('blob:1');
   });
 
   it('keeps going when a subscriber throws', async () => {

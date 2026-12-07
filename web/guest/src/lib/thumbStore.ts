@@ -90,7 +90,7 @@ export function createThumbStore(deps: {
 
   let flushTimer: Timer | null = null;
   let backoffTimer: Timer | null = null;
-  /** When the running backoff ends (`Date.now()` time). */
+  /** When the running backoff ends (`performance.now()` time). */
   let backoffUntil = 0;
   let failures = 0;
   /** Set by a fatal error; the next `want` clears it. */
@@ -106,7 +106,8 @@ export function createThumbStore(deps: {
   const epochOf = (id: number) => epochs.get(id) ?? 0;
 
   const tracked = (id: number) => looking.has(id) || queued.has(id) || inBatch.has(id) || absentTimers.has(id);
-  const gaveUp = (id: number) => (absentTries.get(id) ?? 0) >= ABSENT_RETRY_MS.length && !absentTimers.has(id);
+  /** Retries used up and none left on its way: the last retry may still be queued or in flight. */
+  const gaveUp = (id: number) => (absentTries.get(id) ?? 0) >= ABSENT_RETRY_MS.length && !tracked(id);
 
   function lookup(id: number) {
     looking.add(id);
@@ -226,7 +227,7 @@ export function createThumbStore(deps: {
       retryAfter != null
         ? Math.min(retryAfter * 1000, RETRY_AFTER_MAX_MS) * (1 + 0.25 * Math.random())
         : Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1)) * (0.5 + 0.5 * Math.random());
-    const until = Date.now() + delay;
+    const until = performance.now() + delay;
     if (running && until <= backoffUntil) return;
     if (backoffTimer !== null) clearTimeout(backoffTimer);
     backoffUntil = until;
