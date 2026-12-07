@@ -92,6 +92,25 @@ describe('Viewer prefetch', () => {
     expect(made[0].sets).toEqual(['/p/2']);
   });
 
+  it('waits for a revisited preview to load again before prefetching', async () => {
+    render(<Harness start={1} />);
+    loadPreview();
+    await waitFor(() => expect(made).toHaveLength(1));
+    expect(made[0].sets).toEqual(['/p/3']);
+
+    // On to photo 3, then straight back to 2 before 3 has loaded.
+    fireEvent.click(screen.getByTestId('viewer-next'));
+    await waitFor(() => expect(screen.getByText('3 of 4')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('viewer-prev'));
+    await waitFor(() => expect(made[0].sets).toEqual(['/p/3', '']));
+    // Photo 2's preview is loading again in a new element: nothing else starts beside it.
+    expect(made).toHaveLength(1);
+
+    loadPreview();
+    await waitFor(() => expect(made).toHaveLength(2));
+    expect(made[1].sets).toEqual(['/p/3']);
+  });
+
   it('cancels the prefetch on close', async () => {
     render(<Harness start={0} />);
     loadPreview();

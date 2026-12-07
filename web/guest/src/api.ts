@@ -96,7 +96,10 @@ export function isTransient(e: unknown): boolean {
   return e instanceof ApiError && (e.code === 'network' || isOverloaded(e) || (e.status >= 500 && e.code.startsWith('http_')));
 }
 
-/** Waits between tries of a request that failed transiently (a Retry-After header wins, up to 10 s). */
+/**
+ * Waits between tries of a request that failed transiently. A Retry-After wins, capped at 10 s;
+ * {@link retryWait} then adds up to a quarter (so up to 12.5 s), or spreads our own wait over its lower half.
+ */
 export const RETRY_DELAYS_MS = [500, 1500, 4000];
 const MAX_RETRY_AFTER_MS = 10_000;
 
