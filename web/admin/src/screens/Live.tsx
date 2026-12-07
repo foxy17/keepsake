@@ -11,7 +11,10 @@ export const PAGE_LABEL: Record<GuestPage, string> = {
   viewer: 'Looking at a photo',
 };
 
-/** `#/live`: guests active in the last minute, upload speed and the selfie queue. Refreshes every 5 s. */
+/**
+ * `#/live`: guests active in the last minute, upload speed, the selfie queue and, while the free
+ * link runs, its load. Refreshes every 5 s.
+ */
 export function Live() {
   const api = useApi();
   const live = usePoll(() => api.live(), () => 5000, [api]);
@@ -49,6 +52,19 @@ export function Live() {
               <span class="stat-label">Selfies waiting</span>
               <span class="stat-value">{d.selfie_queue}</span>
             </div>
+            {d.tunnel_load && (
+              <div class="card stat">
+                <span class="stat-label">Free link load</span>
+                <span class="stat-value" data-testid="tunnel-load">
+                  {d.tunnel_load.in_flight} of {d.tunnel_load.cap} requests
+                </span>
+                <span class="muted small">
+                  {d.tunnel_load.in_flight >= d.tunnel_load.soft_limit
+                    ? 'Busy: photos are waiting a moment before they load.'
+                    : `Highest in the last minute: ${d.tunnel_load.peak}.`}
+                </span>
+              </div>
+            )}
           </div>
           <div class="card">
             {d.guests.length === 0 ? (

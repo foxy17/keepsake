@@ -435,6 +435,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         })),
         bandwidth_bps: 600_000 + ((n * 7919) % 1_900_000),
         selfie_queue: n % 4 === 0 ? 2 : 0,
+        tunnel_load: { in_flight: 20 + ((n * 37) % 41), peak: 80 + (n % 40), soft_limit: 150, cap: 200 },
       };
     },
     async guests(eventId) {
