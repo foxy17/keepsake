@@ -2482,6 +2482,51 @@ async fn log_csv_has_header_and_rows() {
     );
 }
 
+/// Photo names in view/download detail survive CSV export, commas and quotes included.
+#[tokio::test]
+async fn log_csv_keeps_photo_names_with_commas_and_quotes() {
+    let app = test_app().await;
+    let cookie = app.admin_cookie().await;
+    let a = app.seed_event("Alpha", "pw", &[]).await;
+    let s = &app.state.store;
+    let ann = add_guest(s, a.id, "Ann", None);
+    let view = json!({"photo_id": 7, "name": "Smith, \"Jr\" =1.HEIC"});
+    let download = json!({"photo_id": 7, "mode": "originals", "name": "Smith, \"Jr\" =1.jpg"});
+    log(s, 1_000, a.id, Some(ann), LogKind::View, view.clone());
+    log(
+        s,
+        1_001,
+        a.id,
+        Some(ann),
+        LogKind::Download,
+        download.clone(),
+    );
+    let resp = api(
+        &app,
+        "GET",
+        &format!("/log.csv?event_id={}", a.id),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = String::from_utf8(body_bytes(resp).await.to_vec()).unwrap();
+    let text = text.strip_prefix('\u{feff}').expect("BOM").to_string();
+    let rows: Vec<csv::StringRecord> = csv::Reader::from_reader(text.as_bytes())
+        .records()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].len(), 9, "the comma stays inside the detail cell");
+    assert_eq!(&rows[0][4], "download");
+    assert_eq!(
+        serde_json::from_str::<Value>(&rows[0][5]).unwrap(),
+        download
+    );
+    assert_eq!(&rows[1][4], "view");
+    assert_eq!(serde_json::from_str::<Value>(&rows[1][5]).unwrap(), view);
+}
+
 // ---------------------------------------------------------------------------------------------
 // settings, password, models
 // ---------------------------------------------------------------------------------------------

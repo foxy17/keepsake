@@ -64,7 +64,8 @@ pub(super) async fn preview(
     let resp = serve_file(&preview, "image/jpeg", IMMUTABLE, None)
         .await
         .map_err(|_| ApiError::not_found())?;
-    let detail = json!({ "photo_id": photo.id });
+    // The source basename lets the owner find the photo; the id is kept for older readers.
+    let detail = json!({ "photo_id": photo.id, "name": basename(&photo.rel_path) });
     let entry = log_entry(
         photo.event_id,
         Some(session.guest.id),
@@ -122,11 +123,14 @@ async fn send_download(
     }
     let photo = accessible_photo(state, session, parse_id(id)?).await?;
     let name = basename(&photo.rel_path);
+    // The filename the guest receives, also recorded in the log.
+    let delivered: String;
     let resp = match mode {
         DownloadMode::Previews => {
             let (_, preview) =
                 pf_indexer::cache_paths(&state.cache_dir(), photo.event_id, photo.id);
-            let disposition = attachment(&with_jpg_ext(name));
+            delivered = with_jpg_ext(name);
+            let disposition = attachment(&delivered);
             serve_file(&preview, "image/jpeg", DOWNLOAD_CACHE, Some(disposition))
                 .await
                 .map_err(|_| ApiError::not_found())?
@@ -150,16 +154,18 @@ async fn send_download(
                     "This photo's file has been moved or deleted.",
                 ),
             })?;
-            serve_open(
+            let resp = serve_open(
                 opened.file,
                 opened.len,
                 &mime,
                 DOWNLOAD_CACHE,
                 Some(attachment(&filename)),
-            )
+            );
+            delivered = filename;
+            resp
         }
     };
-    let detail = json!({ "photo_id": photo.id, "mode": mode });
+    let detail = json!({ "photo_id": photo.id, "mode": mode, "name": delivered });
     let entry = log_entry(
         photo.event_id,
         Some(session.guest.id),
