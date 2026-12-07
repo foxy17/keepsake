@@ -229,13 +229,11 @@ describe('analysis panel', () => {
 describe('capture time', () => {
   // Pinned to a zone away from UTC (and off the hour), so reading a camera time in local time,
   // or a file time in UTC, shows up as a different clock time.
-  const savedTz = process.env.TZ;
   beforeEach(() => {
-    process.env.TZ = 'Asia/Kolkata';
+    vi.stubEnv('TZ', 'Asia/Kolkata');
   });
   afterEach(() => {
-    if (savedTz === undefined) delete process.env.TZ;
-    else process.env.TZ = savedTz;
+    vi.unstubAllEnvs();
   });
 
   it('reads a camera time in UTC and a file time in local time', () => {
