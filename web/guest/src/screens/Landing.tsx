@@ -1,3 +1,4 @@
+import { APP_NAME } from '@photofinder/shared';
 import type { EventPublic, GuestSessionInfo } from '@photofinder/shared';
 // The Keepsake mark (stacked photos), shared with the admin app.
 import markUrl from '@photofinder/shared/keepsake-mark.svg';
@@ -106,92 +107,96 @@ export function Landing({ api, event, initialName, notice, onEntered }: Props) {
   }
 
   return (
-    <main class={`landing${showCover ? ' has-cover' : ''}${inset ? ' cover-inset' : ''}`}>
-      {showCover && (
-        <div class={`cover${inset ? ' is-inset' : ''}`} data-testid="cover">
-          <div class="cover-frame" style={inset ? { maxWidth: `${insetWidth}px` } : undefined}>
-            <RetryImg src={api.coverUrl()} alt="" onLoad={coverLoaded} onGiveUp={() => setCoverFailed(true)} />
+    <main class="landing">
+      <div class="album-spread">
+        <header class="album-cover">
+          <div class="ornament">
+            <img class="ornament-mark" src={markUrl} alt="" width={30} height={30} />
+            {APP_NAME}
           </div>
-        </div>
-      )}
-      <div class="landing-body">
-        <div class="ornament" aria-hidden="true">
-          <span />
-          <img class="ornament-mark" src={markUrl} alt="" width={28} height={28} />
-          <span />
-        </div>
-        <h1 class="event-name">{event.name}</h1>
-        <p class="tagline">See the photos from the celebration. Yours are picked out for you.</p>
+          {showCover ? (
+            <div class={`cover${inset ? ' is-inset' : ''}`} data-testid="cover">
+              <div class="cover-frame" style={inset ? { maxWidth: `${insetWidth}px` } : undefined}>
+                <RetryImg src={api.coverUrl()} alt="" onLoad={coverLoaded} onGiveUp={() => setCoverFailed(true)} />
+              </div>
+            </div>
+          ) : <div class="album-illustration" aria-hidden="true" />}
+          <h1 class="event-name">{event.name}</h1>
+        </header>
+        <section class="landing-body">
+          <h2 class="album-welcome">{blocked ? 'Guest access' : 'Open the album'}</h2>
+          <p class="tagline">See the photos from the celebration. Yours are picked out for you.</p>
 
-        {blocked ? (
-          <>
-            {notice && (
-              <p class="alert" role="status" data-testid="signed-out">
-                {notice}
+          {blocked ? (
+            <>
+              {notice && (
+                <p class="alert" role="status" data-testid="signed-out">
+                  {notice}
+                </p>
+              )}
+              <p class="alert" role="alert">
+                {blocked}
               </p>
-            )}
-            <p class="alert" role="alert">
-              {blocked}
-            </p>
-          </>
-        ) : (
-          <form class="enter-form" onSubmit={submit} noValidate>
-            {notice && (
-              <p class="alert" role="status" data-testid="signed-out">
-                {notice}
-              </p>
-            )}
-            <div class="field">
-              <label for="f-name">Your name</label>
-              <input
-                {...fieldProps('name')}
-                type="text"
-                autoComplete="name"
-                maxLength={NAME_MAX}
-                autoCapitalize="words"
-                enterKeyHint="next"
-                value={name}
-                onInput={input('name', setName)}
-              />
-              {fieldError('name')}
-            </div>
-            <div class="field">
-              <label for="f-contact">{event.require_contact ? 'Phone or email' : 'Phone or email (optional)'}</label>
-              <input
-                {...fieldProps('contact')}
-                type="text"
-                autoComplete="email"
-                maxLength={CONTACT_MAX}
-                autoCapitalize="off"
-                enterKeyHint="next"
-                value={contact}
-                onInput={input('contact', setContact)}
-              />
-              {fieldError('contact')}
-            </div>
-            <div class="field">
-              <label for="f-password">Event password</label>
-              <input
-                {...fieldProps('password')}
-                type="password"
-                autoComplete="current-password"
-                enterKeyHint="go"
-                value={password}
-                onInput={input('password', setPassword)}
-              />
-              {fieldError('password')}
-            </div>
-            {error && (
-              <p class="alert" role="alert" data-testid="enter-error">
-                {error}
-              </p>
-            )}
-            <button type="submit" class="btn btn-primary btn-block" data-testid="enter-submit" aria-busy={busy}>
-              {busy && <span class="spinner spinner-sm" aria-hidden="true" />}
-              View photos
-            </button>
-          </form>
-        )}
+            </>
+          ) : (
+            <form class="enter-form" onSubmit={submit} noValidate>
+              {notice && (
+                <p class="alert" role="status" data-testid="signed-out">
+                  {notice}
+                </p>
+              )}
+              <div class="field">
+                <label for="f-name">Your name</label>
+                <input
+                  {...fieldProps('name')}
+                  type="text"
+                  autoComplete="name"
+                  maxLength={NAME_MAX}
+                  autoCapitalize="words"
+                  enterKeyHint="next"
+                  value={name}
+                  onInput={input('name', setName)}
+                />
+                {fieldError('name')}
+              </div>
+              <div class="field">
+                <label for="f-contact">{event.require_contact ? 'Phone or email' : 'Phone or email (optional)'}</label>
+                <input
+                  {...fieldProps('contact')}
+                  type="text"
+                  autoComplete="email"
+                  maxLength={CONTACT_MAX}
+                  autoCapitalize="off"
+                  enterKeyHint="next"
+                  value={contact}
+                  onInput={input('contact', setContact)}
+                />
+                {fieldError('contact')}
+              </div>
+              <div class="field">
+                <label for="f-password">Event password</label>
+                <input
+                  {...fieldProps('password')}
+                  type="password"
+                  autoComplete="current-password"
+                  enterKeyHint="go"
+                  value={password}
+                  onInput={input('password', setPassword)}
+                />
+                {fieldError('password')}
+              </div>
+              {error && (
+                <p class="alert" role="alert" data-testid="enter-error">
+                  {error}
+                </p>
+              )}
+              <button type="submit" class="btn btn-primary btn-block" data-testid="enter-submit" aria-busy={busy}>
+                {busy && <span class="spinner spinner-sm" aria-hidden="true" />}
+                View photos
+              </button>
+            </form>
+          )}
+        </section>
       </div>
     </main>
   );

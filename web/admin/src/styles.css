@@ -3,7 +3,7 @@
 
 /* Colours, type, spacing and radii come from the shared tokens. App-only additions: */
 :root {
-  --shadow: 0 1px 2px rgba(43, 38, 35, 0.06), 0 2px 8px rgba(43, 38, 35, 0.04);
+  --shadow: 2px 3px 0 #d9cbb7;
   font-family: var(--sans);
   font-size: 100%;
   line-height: 1.5;
@@ -25,6 +25,7 @@ body {
   margin: 0;
   min-height: 100vh;
   overflow-wrap: break-word;
+  background: var(--paper-dots) 0 0 / 5px 5px, var(--bg);
 }
 
 img {
@@ -38,8 +39,10 @@ h2 {
 }
 h1 {
   font-size: var(--text-page);
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-family: var(--serif);
+  font-weight: 680;
+  letter-spacing: -.045em;
+  color: var(--wine);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -48,7 +51,8 @@ h1 {
 }
 h2 {
   font-size: var(--text-section);
-  font-weight: 620;
+  font-weight: 700;
+  letter-spacing: -.025em;
 }
 p {
   margin: var(--space-1) 0 var(--space-3);
@@ -101,8 +105,8 @@ a {
 /* ---------- layout ---------- */
 
 .topbar {
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  background: var(--wine);
+  border-bottom: 3px solid var(--blush);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -122,9 +126,9 @@ a {
   align-items: center;
   gap: 10px;
   min-height: var(--target);
-  font-weight: 680;
-  font-size: 1.125rem;
-  color: var(--ink);
+  font: 790 1.65rem / 1.2 var(--serif);
+  letter-spacing: -.05em;
+  color: var(--surface);
   text-decoration: none;
 }
 .brand.big {
@@ -156,9 +160,9 @@ a {
   min-height: var(--target);
   padding: 0 14px;
   border-radius: var(--radius-control);
-  color: var(--muted);
+  color: var(--surface);
   text-decoration: none;
-  font-weight: 550;
+  font-weight: 600;
   white-space: nowrap;
 }
 .nav a:hover {
@@ -166,8 +170,19 @@ a {
   color: var(--ink);
 }
 .nav a.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--butter);
+  color: var(--wine);
+}
+
+.topbar .btn.ghost {
+  color: var(--surface);
+  border-color: var(--blush);
+}
+.topbar .btn.ghost:hover {
+  background: var(--accent-hover);
+}
+.topbar :focus-visible {
+  outline-color: var(--butter);
 }
 
 .page {
@@ -232,14 +247,14 @@ form.card > h2 + .field {
 }
 .card.narrow {
   width: 100%;
-  max-width: 420px;
+  max-width: 460px;
 }
 .card.empty {
   text-align: center;
   padding: 44px var(--space-6);
 }
 .auth h1 {
-  font-size: 1.375rem;
+  font-size: clamp(1.65rem, 3vw, 2.25rem);
 }
 
 /* ---------- forms ---------- */
@@ -339,7 +354,8 @@ small.error {
 }
 .btn.primary {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--wine);
+  box-shadow: 2px 2px 0 var(--wine);
   color: #fff;
 }
 .btn.primary:hover:not(:disabled) {
@@ -478,9 +494,40 @@ small.error {
 
 /* ---------- events ---------- */
 
+.events-intro {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  overflow: hidden;
+  background: var(--butter);
+  border: 1px solid var(--wine);
+  border-radius: var(--radius-card);
+  box-shadow: var(--print-shadow);
+}
+.events-intro > div {
+  align-self: center;
+  max-width: 40rem;
+  padding: clamp(20px, 3vw, 38px);
+}
+.events-intro h1 {
+  font-size: clamp(2.4rem, 5.2vw, 4.25rem);
+  line-height: 1.04;
+}
+.events-intro p {
+  margin: 10px 0 0;
+  color: var(--wine);
+}
+.events-intro::after {
+  content: '';
+  flex: 0 0 28%;
+  min-height: 145px;
+  background: var(--album-print) center 47% / cover;
+  border-left: 1px solid var(--wine);
+}
 .events-layout {
   display: grid;
-  grid-template-columns: 1fr 360px;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
   gap: 28px;
   align-items: start;
 }
@@ -510,7 +557,8 @@ small.error {
   overflow: hidden;
   flex-shrink: 0;
   height: 140px;
-  background: linear-gradient(135deg, var(--accent-soft), var(--sunken));
+  background: repeating-linear-gradient(105deg, var(--accent-soft) 0 12px, var(--blush) 12px 24px);
+  border-bottom: 1px solid var(--line);
   display: grid;
   place-items: center;
 }
@@ -522,9 +570,16 @@ small.error {
   object-fit: cover;
 }
 .event-initial {
-  font-size: 46px;
-  font-weight: 700;
-  color: color-mix(in srgb, var(--accent) 55%, white);
+  display: grid;
+  place-items: center;
+  width: 84px;
+  aspect-ratio: 1;
+  border: 1px solid var(--wine);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--print-shadow);
+  color: var(--wine);
+  font: 650 3rem / 1 var(--serif);
 }
 .event-body {
   padding: 14px 18px var(--space-4);
@@ -595,8 +650,10 @@ small.error {
   color: var(--ink);
 }
 .tab.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  background: var(--blush);
+  color: var(--wine);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  border-bottom-color: var(--wine);
 }
 
 /* ---------- indexing ---------- */
@@ -996,7 +1053,8 @@ small.error {
   font-weight: 620;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--muted);
+  color: var(--wine);
+  background: var(--sunken);
   padding: var(--space-2) 10px;
   border-bottom: 1px solid var(--line);
 }
@@ -1081,10 +1139,72 @@ small.error {
   color: var(--muted);
 }
 .stat-value {
-  font-size: 1.75rem;
-  font-weight: 650;
+  font: 650 2.3rem / 1.15 var(--serif);
+  color: var(--wine);
   font-variant-numeric: tabular-nums;
 }
+
+.auth-spread {
+  display: grid;
+  grid-template-columns: .85fr 1fr;
+  width: min(100%, 800px);
+  background: var(--surface);
+  border: 1px solid var(--wine);
+  border-radius: var(--radius-card);
+  box-shadow: var(--print-shadow);
+}
+.auth-cover {
+  padding: clamp(20px, 4vw, 44px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  border-radius: var(--radius-card) 0 0 var(--radius-card);
+  border-right: 1px solid var(--wine);
+  background: var(--blush);
+}
+.auth-cover::before {
+  content: '';
+  width: min(100%, 220px);
+  aspect-ratio: 1;
+  align-self: center;
+  margin-bottom: 32px;
+  border: 5px solid var(--surface);
+  outline: 1px solid var(--wine);
+  background: var(--album-print) center / cover;
+  box-shadow: var(--print-shadow);
+  transform: rotate(-3deg);
+}
+.auth-cover .brand.big {
+  margin: 0;
+  color: var(--wine);
+  font-size: 2.1rem;
+}
+.auth-cover .brand.big + .tagline {
+  margin: 6px 0 0;
+  color: var(--wine);
+}
+.auth-spread .card {
+  min-width: 0;
+  margin: 0;
+  padding: clamp(22px, 3vw, 42px);
+  align-self: center;
+  border: 0;
+  box-shadow: none;
+}
+.auth h1 + p {
+  margin: 10px 0 22px;
+}
+.events-layout > aside .card {
+  border-top: 5px solid var(--accent);
+}
+.event-title h2 {
+  font: 650 1.4rem / 1.15 var(--serif);
+  color: var(--wine);
+  letter-spacing: -.035em;
+}
+.stat:nth-child(1) { background: var(--butter); }
+.stat:nth-child(2) { background: var(--accent-soft); }
 
 /* ---------- narrow screens ---------- */
 
@@ -1115,6 +1235,41 @@ small.error {
 /* Phones (and desktop at 200% zoom): brand and Log out on the first row, the four nav links on
    the second; filters on full-width rows with the pager beneath. */
 @media (max-width: 640px) {
+  .auth-spread {
+    max-width: 440px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .auth-cover {
+    display: block;
+    border-right: 0;
+    border-bottom: 1px solid var(--wine);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+  }
+  .auth-cover::before {
+    float: right;
+    width: 56px;
+    margin: 4px 0 6px 12px;
+  }
+  .events-intro::after {
+    flex: 0 0 clamp(64px, 20vw, 100px);
+    min-height: 0;
+    aspect-ratio: 1;
+    align-self: center;
+    margin-right: 16px;
+    border: 3px solid var(--surface);
+    outline: 1px solid var(--wine);
+    transform: rotate(3deg);
+  }
+  .event-grid .event-card {
+    padding: 0;
+  }
+  .events-layout,
+  .two-col,
+  .three-col,
+  .share-grid,
+  .stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .topbar-inner {
     row-gap: 0;
     padding-bottom: var(--space-1);
@@ -1133,7 +1288,8 @@ small.error {
     margin-inline: -10px;
   }
   .nav a {
-    padding: 0 10px;
+    padding: 0 7px;
+    font-size: .9375rem;
   }
   .card {
     padding: var(--space-4);
@@ -1183,8 +1339,8 @@ small.error {
 /* Keep the four nav links on one row on the narrowest phones; they still wrap with larger text. */
 @media (max-width: 360px) {
   .nav a {
-    padding: 0 7px;
-    font-size: 0.9375rem;
+    padding: 0 5px;
+    font-size: .875rem;
   }
 }
 

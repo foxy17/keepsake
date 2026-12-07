@@ -36,7 +36,24 @@
 }
 .selfie.is-no-camera .selfie-body {
   margin-block: auto;
-  padding-bottom: 6vh;
+  padding: clamp(20px, 4vw, 42px);
+  background: var(--surface);
+  border: 1px solid var(--wine);
+  border-radius: var(--radius-card);
+  box-shadow: var(--print-shadow);
+}
+
+.selfie.is-no-camera .selfie-body::before {
+  content: '';
+  display: block;
+  width: clamp(80px, 14vh, 128px);
+  aspect-ratio: 1;
+  margin: 0 auto 24px;
+  background: var(--album-print) center / cover;
+  border: 4px solid var(--surface);
+  outline: 1px solid var(--wine);
+  box-shadow: 2px 2px 0 var(--wine);
+  transform: rotate(-4deg);
 }
 .selfie.is-no-camera .selfie-sub {
   max-width: 380px;

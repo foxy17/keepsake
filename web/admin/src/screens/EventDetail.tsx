@@ -80,7 +80,7 @@ export function EventDetail({ id }: { id: number }) {
       <a class="back" href="#/events">
         ← All events
       </a>
-      <div class="page-head row">
+      <div class="page-head event-masthead">
         <div class="event-head">
           <h1>
             {event.name}
