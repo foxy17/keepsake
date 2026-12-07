@@ -48,9 +48,13 @@ pub struct CleanupRow {
 /// hidden. One row per input photo, in input order.
 ///
 /// Photos are taken in `(taken_at, rel_path)` order; a photo without `taken_at` is in no burst.
-/// Neighbours are linked when both have a time of the same kind (EXIF or file), at most
-/// `BURST_GAP_SECS` apart, and either their dHashes are within `BURST_DHASH_MAX` or they show
-/// the same people in about the same places. A run of two or more linked photos is a burst.
+/// Neighbours are linked when both have a time of the same kind (EXIF or file) and are at most
+/// `BURST_GAP_SECS` apart. Two photos with EXIF times are then linked when their dHashes are
+/// within the strictness's `BURST_DHASH_MAX`, or when they show the same people in about the
+/// same places. Two photos with file times are linked only when their dHashes are within the
+/// Strict limit, whatever the strictness. File times say little about when a photo was taken
+/// (downloads and copies get them too), so only near copies count. A run of two or more linked
+/// photos is a burst.
 pub fn plan_cleanup(photos: &[BurstPhoto], strictness: Strictness) -> Vec<CleanupRow> {
     let idx = strictness.idx();
     let mut rows: Vec<CleanupRow> = photos
@@ -143,11 +147,17 @@ fn linked(a: &BurstPhoto, b: &BurstPhoto, idx: usize) -> bool {
     if a.taken_exif != b.taken_exif || ta.abs_diff(tb) > BURST_GAP_SECS.unsigned_abs() {
         return false;
     }
+    // File times: near copies only, at the Strict limit; never by the people in them.
+    let limit = if a.taken_exif {
+        BURST_DHASH_MAX[idx]
+    } else {
+        BURST_DHASH_MAX[Strictness::Strict.idx()]
+    };
     let alike = match (a.dhash, b.dhash) {
-        (Some(ha), Some(hb)) => hamming(ha, hb) <= BURST_DHASH_MAX[idx],
+        (Some(ha), Some(hb)) => hamming(ha, hb) <= limit,
         _ => false,
     };
-    alike || same_people(&a.faces, &b.faces)
+    alike || (a.taken_exif && same_people(&a.faces, &b.faces))
 }
 
 /// Both photos have the same number of faces (at least one), and a greedy one-to-one matching,

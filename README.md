@@ -208,7 +208,9 @@ Things to know:
 
 While indexing, Keepsake also notes when each photo was taken, how sharp each face is, which
 way it is turned, and which photos are near copies of each other taken seconds apart (a
-"burst"). In the **Photos** tab, **Show** has two more choices, **In a burst** and
+"burst"). Photos without a capture time from the camera (EXIF), such as downloads and
+messaging-app images, use the file's time instead, and count as a burst only when they are
+near-exact copies. In the **Photos** tab, **Show** has two more choices, **In a burst** and
 **Hidden**, and each thumbnail has an **Analysis** button. It shows the photo with a box on
 every face (solid for the people the photo is of, dashed for faces in the background), a row
 of measurements per face, and the photo's burst, with its best frame marked "Best". For now

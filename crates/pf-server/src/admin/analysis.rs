@@ -608,8 +608,10 @@ mod tests {
 
     /// A 300x200 JPEG with a pattern away from the corners (bright to dark from left to
     /// right, or the other way), and solid blocks in the two top corners for `FakeAnalyzer`:
-    /// face A red on the left; face B on the right only when `right` is not red.
-    fn patterned(path: &Path, falling: bool, right: [u8; 3], ms: u64) {
+    /// face A red on the left; face B on the right only when `right` is not red. `taken` is its
+    /// EXIF DateTimeOriginal (`YYYY:MM:DD HH:MM:SS`): only photos with EXIF times are linked by
+    /// the people in them.
+    fn patterned(path: &Path, falling: bool, right: [u8; 3], taken: &str) {
         const BLOCK: u32 = 32;
         let (w, h) = (300u32, 200u32);
         let img = pf_imaging::RgbImage::from_fn(w, h, |x, y| {
@@ -623,8 +625,41 @@ mod tests {
             let v = if falling { 255 - v } else { v };
             [v, v, v].into()
         });
-        std::fs::write(path, pf_imaging::encode_jpeg(&img, 95).unwrap()).unwrap();
-        set_mtime(path, ms);
+        let jpeg = pf_imaging::encode_jpeg(&img, 95).unwrap();
+        std::fs::write(path, with_exif_time(&jpeg, taken)).unwrap();
+    }
+
+    /// `jpeg` with an EXIF APP1 segment after SOI: a little-endian TIFF whose IFD0 holds only
+    /// the Exif IFD pointer, and whose Exif IFD holds DateTimeOriginal (0x9003).
+    fn with_exif_time(jpeg: &[u8], taken: &str) -> Vec<u8> {
+        assert_eq!(taken.len(), 19);
+        let mut tiff: Vec<u8> = b"II\x2a\0".to_vec();
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        // IFD0 at 8: ExifIFDPointer (0x8769, LONG, 1) -> 26; no IFD1.
+        for v in [1u16, 0x8769, 4] {
+            tiff.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [1u32, 26, 0] {
+            tiff.extend_from_slice(&v.to_le_bytes());
+        }
+        // Exif IFD at 26: DateTimeOriginal (ASCII, 20 bytes with the NUL) at 44.
+        for v in [1u16, 0x9003, 2] {
+            tiff.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [20u32, 44, 0] {
+            tiff.extend_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(tiff.len(), 44);
+        tiff.extend_from_slice(taken.as_bytes());
+        tiff.push(0);
+        let len = u16::try_from(2 + 6 + tiff.len()).unwrap();
+        let mut out = jpeg[..2].to_vec();
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(b"Exif\0\0");
+        out.extend_from_slice(&tiff);
+        out.extend_from_slice(&jpeg[2..]);
+        out
     }
 
     #[tokio::test]
@@ -634,8 +669,8 @@ mod tests {
         let id = app.seed_event("Alpha", "pw", &[]).await.id;
         let dir = app.photo_dir("alpha");
         // A red face and a green face half its size; a second later, the red face alone.
-        patterned(&dir.join("both.jpg"), true, GREEN, FILE_TIME_MS);
-        patterned(&dir.join("alone.jpg"), false, RED, FILE_TIME_MS + 1000);
+        patterned(&dir.join("both.jpg"), true, GREEN, "2026:06:14 15:30:00");
+        patterned(&dir.join("alone.jpg"), false, RED, "2026:06:14 15:30:01");
         index(&app, &cookie, id).await;
         let pids = ["both.jpg", "alone.jpg"].map(|rel| photo_id(&app, id, rel));
         let burst_of = |pid| {
