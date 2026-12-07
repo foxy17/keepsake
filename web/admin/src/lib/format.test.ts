@@ -70,6 +70,21 @@ describe('toLocalInput and fromLocalInput', () => {
   });
 });
 
+describe('fromLocalInput and years', () => {
+  it('refuses years before 1970 instead of mapping 0 to 99 into the 1900s', () => {
+    expect(fromLocalInput('0099-06-01T12:00')).toBeNull();
+    expect(fromLocalInput('1969-12-31T23:59')).toBeNull();
+    expect(fromLocalInput('1970-01-02T00:00')).toBe(new Date(1970, 0, 2).getTime() / 1000);
+  });
+  it('refuses a year that is still being typed', () => {
+    // Some browsers fire `change` per keystroke while the year goes 0002, 0020, 0202, 2027.
+    for (const partial of ['0002', '0020', '0202']) {
+      expect(fromLocalInput(`${partial}-06-01T12:00`)).toBeNull();
+    }
+    expect(fromLocalInput('2027-06-01T12:00')).toBe(new Date(2027, 5, 1, 12).getTime() / 1000);
+  });
+});
+
 describe('closesIn', () => {
   const now = 1_800_000_000;
   it('counts down in days, hours, then under an hour', () => {

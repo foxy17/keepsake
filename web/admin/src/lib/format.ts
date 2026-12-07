@@ -61,10 +61,16 @@ export function fromLocalInput(value: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(value.trim());
   if (!m) return null;
   const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0));
+  // Also refuses a year still being typed (0002, 0202) in browsers that fire `change` per key.
+  if (y < 1970) return null;
   const daysInMonth = new Date(y, mo, 0).getDate();
   if (mo < 1 || mo > 12 || d < 1 || d > daysInMonth || h > 23 || mi > 59 || s > 59) return null;
-  // A time inside a daylight-saving gap moves forward, as the browser's own picker does.
-  return Math.floor(new Date(y, mo - 1, d, h, mi, s).getTime() / 1000);
+  // `setFullYear`, because the `Date` constructor reads years 0 to 99 as 1900 to 1999. A time
+  // inside a daylight-saving gap moves forward, as the browser's own picker does.
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(y, mo - 1, d);
+  date.setHours(h, mi, s, 0);
+  return Math.floor(date.getTime() / 1000);
 }
 
 /** "Closes in 3 days", "Closes in 5 hours", "Closes in under an hour", "Closed"; null when there is no expiry. */

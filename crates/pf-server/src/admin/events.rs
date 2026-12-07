@@ -208,13 +208,16 @@ pub(crate) async fn get_one(
     Ok(Json(to_admin(&state, ev).await?))
 }
 
-/// `PATCH /events/{id}`: everything is validated before anything is written.
+/// `PATCH /events/{id}`: everything is validated before anything is written. Holds the event's
+/// operation lock from the read to the write (and the cleanup recompute), so two patches can't
+/// each pass the time-order check against a row the other is about to change.
 pub(crate) async fn patch(
     _: AdminSession,
     State(state): State<AppState>,
     ApiPath(id): ApiPath<EventId>,
     ApiJson(p): ApiJson<EventPatch>,
 ) -> ApiResult<Json<EventAdmin>> {
+    let op = event_op_lock(&state, id).await;
     let current = load_event(&state, id).await?.features;
     let regroup = match &p.features {
         Some(f) => {
@@ -276,6 +279,7 @@ pub(crate) async fn patch(
             tracing::warn!("event {id}: could not recompute cleanup: {e}");
         }
     }
+    drop(op);
     if password_changed {
         // The version bump already ends old guest sessions; drop them from Live too, and
         // forget their selfie embeddings (as delete and revoke do).
@@ -556,6 +560,29 @@ mod tests {
         // Moving the link's end before a stored time is refused.
         assert_accepted(&app, &cookie, id, json!({"downloads_until": null})).await;
         assert_refused(&app, &cookie, id, json!({"expires_at": 100}), UPLOADS).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_time_patches_never_store_downloads_after_the_link() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let id = app.seed_event("Alpha", "pw", &[]).await.id;
+        for round in 0..30 {
+            let clear = json!({"expires_at": null, "downloads_until": null});
+            assert_accepted(&app, &cookie, id, clear).await;
+            // Each is fine on its own; together they would put downloads after the link.
+            let (a, b) = tokio::join!(
+                patch_features(&app, &cookie, id, json!({"expires_at": 100})),
+                patch_features(&app, &cookie, id, json!({"downloads_until": 150})),
+            );
+            let ok = [a.0, b.0].iter().filter(|s| **s == StatusCode::OK).count();
+            assert_eq!(ok, 1, "round {round}: {a:?} {b:?}");
+            let f = stored(&app, id);
+            assert!(
+                !(f.expires_at.is_some() && f.downloads_until.is_some()),
+                "round {round}: stored {f:?}"
+            );
+        }
     }
 
     #[tokio::test]

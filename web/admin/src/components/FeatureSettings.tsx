@@ -258,6 +258,20 @@ function TimeField(props: {
   );
 }
 
+/** Largest value the server can read into its `u32` fields. */
+const U32_MAX = 4_294_967_295;
+
+/**
+ * The typed value as a whole number the server can read. Empty, negative, fractional below 1,
+ * too large for the server or not a number becomes 0, which the server refuses with its own
+ * range message (rather than a message about the request's format).
+ */
+function wholeOrZero(raw: string): number {
+  const v = raw.trim() === '' ? NaN : Number(raw);
+  const n = Math.round(v);
+  return Number.isFinite(v) && n >= 1 && n <= U32_MAX ? n : 0;
+}
+
 /** A whole number that saves on change; goes back to the stored value if refused. */
 function NumberField(props: { id: string; label: string; value: number; fb: SaveFeedback | null; onSave: (n: number) => Promise<boolean> }) {
   const { id, label, value, fb, onSave } = props;
@@ -277,9 +291,7 @@ function NumberField(props: { id: string; label: string; value: number; fb: Save
           value={text}
           onInput={(e) => setText(e.currentTarget.value)}
           onChange={async (e) => {
-            const raw = e.currentTarget.value.trim();
-            // Empty or not a number goes to the server as 0, which it refuses with the range.
-            const n = raw === '' || !Number.isFinite(Number(raw)) ? 0 : Math.round(Number(raw));
+            const n = wholeOrZero(e.currentTarget.value);
             if (n === value) return setText(String(value));
             if (!(await onSave(n))) setText(String(value));
           }}

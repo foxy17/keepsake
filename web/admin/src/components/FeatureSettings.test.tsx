@@ -105,4 +105,22 @@ describe('FeatureSettings', () => {
     fireEvent.change(count, { target: { value: '120' } });
     await waitFor(() => expect(patch).toHaveBeenCalledWith(1, { features: { upload_max_count: 120 } }));
   });
+
+  it('sends a number the server can read, so its own range message shows', async () => {
+    const api = mockAdminApi();
+    await show(api, { uploads_enabled: true });
+    const message = 'Uploads per guest must be between 1 and 500.';
+    const patch = vi.spyOn(api, 'patchEvent').mockRejectedValue(new ApiError(422, 'invalid', message));
+    const count = screen.getByLabelText('Uploads per guest') as HTMLInputElement;
+    for (const raw of ['-5', '1e10', '0', '0.2', '']) {
+      patch.mockClear();
+      fireEvent.change(count, { target: { value: raw } });
+      await waitFor(() => expect(patch).toHaveBeenCalledWith(1, { features: { upload_max_count: 0 } }));
+      expect(await screen.findByText(`Not saved. ${message}`)).toBeTruthy();
+      await waitFor(() => expect(count.value).toBe('50'));
+    }
+    patch.mockClear();
+    fireEvent.change(count, { target: { value: '600' } });
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(1, { features: { upload_max_count: 600 } }));
+  });
 });
