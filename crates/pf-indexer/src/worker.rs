@@ -185,6 +185,14 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
         let rel_sizes = pf_analysis::rel_sizes(&boxes);
         let (signals, graded) =
             face_signals(&img, &faces, &rel_sizes, grader.as_deref(), bg_face_ratio);
+        // The zip below pairs them up: a short list would silently drop faces.
+        if signals.len() != faces.len() {
+            return Err(Error::Inference(format!(
+                "{} face signals for {} faces",
+                signals.len(),
+                faces.len()
+            )));
+        }
         let analysis = photo_signals(&img, taken_at, mtime_ms, graded);
         Ok((faces, signals, analysis))
     })

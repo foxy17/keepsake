@@ -1,14 +1,22 @@
 //! Regrouping an event's bursts from the stored signals.
 
+use parking_lot::Mutex;
 use pf_analysis::{BurstFace, BurstPhoto, is_main, plan_cleanup};
 use pf_core::types::{BBox, EventId};
 use pf_core::{Error, Result};
 use pf_store::{CleanupInput, CleanupUpdate, Store};
 
+/// Held for a whole recompute (read, plan, write). Indexing's post-run regroup and a settings
+/// save can recompute the same event at once; without it, the one that read the older settings
+/// or photos could write its plan last. Process-wide is enough: a recompute is short.
+static RECOMPUTE: Mutex<()> = Mutex::new(());
+
 /// Recomputes the event's bursts, photo scores, best frames and hidden flags from the stored
 /// signals, with the event's background-face ratio and cleanup strictness. Blocking. Photo and
-/// face ids never change; only the four cleanup columns are written.
+/// face ids never change; only the four cleanup columns are written. Recomputes run one at a
+/// time.
 pub fn recompute_cleanup(store: &Store, event: EventId) -> Result<()> {
+    let _one_at_a_time = RECOMPUTE.lock();
     let features = store.get_event(event)?.ok_or(Error::NotFound)?.features;
     let photos: Vec<BurstPhoto> = store
         .cleanup_inputs(event)?
