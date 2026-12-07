@@ -29,8 +29,13 @@ const EMPTY: Record<UploadStatus, string> = {
 
 export const APPROVED_NOTE = 'Approved. They appear in the album once indexed.';
 
-/** Bytes as decimal megabytes with one decimal, e.g. `2.1 MB`. */
+/**
+ * A file size in decimal units, like the server's size cap: whole kilobytes below 1 MB (`12 KB`, at
+ * least `1 KB` for any bytes), megabytes with one decimal from there (`2.1 MB`).
+ */
 export function sizeText(bytes: number): string {
+  const kb = Math.round(bytes / 1_000);
+  if (kb < 1_000) return `${bytes > 0 ? Math.max(1, kb) : 0} KB`;
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
@@ -160,7 +165,6 @@ export function UploadsPanel({ event, onChange }: UploadsPanelProps) {
           >
             Select all
           </button>
-          {n > 0 && <span class="selection-count">{n.toLocaleString('en')} selected</span>}
           <button
             type="button"
             class="btn small primary"
@@ -179,6 +183,10 @@ export function UploadsPanel({ event, onChange }: UploadsPanelProps) {
           >
             Reject
           </button>
+          {/* After the buttons and always there, so selecting a photo never moves them. */}
+          <span class="selection-count" data-testid="uploads-selected">
+            {n > 0 ? `${n.toLocaleString('en')} selected` : ''}
+          </span>
         </div>
       )}
       {confirmReject && (

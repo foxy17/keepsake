@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiContext, ApiError, type AdminApi } from '../api';
 import { mockAdminApi } from '../mock';
 import { EventDetail } from '../screens/EventDetail';
-import { UploadsPanel } from './UploadsPanel';
+import { sizeText, UploadsPanel } from './UploadsPanel';
 
 async function show(api: AdminApi = mockAdminApi()) {
   const event = await api.event(1);
@@ -50,6 +50,27 @@ describe('UploadsPanel', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ pending_uploads: 2 })));
     expect(screen.getByTestId('uploads-status').textContent).toBe('Approved. They appear in the album once indexed.');
     await waitFor(() => expect(tiles()).toHaveLength(2));
+  });
+
+  it('keeps Approve and Reject in place when the first photo is selected', async () => {
+    await show();
+    await waitFor(() => expect(tiles()).toHaveLength(4));
+    const approve = screen.getByTestId('uploads-approve');
+    const reject = screen.getByTestId('uploads-reject');
+    const bar = approve.parentElement!;
+    const order = () => Array.from(bar.children);
+    const before = order();
+    const approveAt = before.indexOf(approve);
+    const prev = approve.previousElementSibling;
+    expect(screen.getByTestId('uploads-selected').textContent).toBe('');
+
+    tick(tiles()[0]);
+    expect(screen.getByTestId('uploads-selected').textContent).toBe('1 selected');
+    expect(screen.getByTestId('uploads-approve')).toBe(approve);
+    expect(order()).toEqual(before);
+    expect(order().indexOf(approve)).toBe(approveAt);
+    expect(approve.previousElementSibling).toBe(prev);
+    expect(reject.previousElementSibling).toBe(approve);
   });
 
   it('select all picks every photo shown', async () => {
@@ -147,5 +168,27 @@ describe('EventDetail uploads tab', () => {
     expect(tab.textContent).toBe('Uploads');
     const photosIcon = screen.getByTestId('tab-photos').querySelector('svg')?.innerHTML;
     expect(tab.querySelector('svg')?.innerHTML).toBe(photosIcon);
+  });
+});
+
+describe('sizeText', () => {
+  it('shows kilobytes below 1 MB', () => {
+    expect(sizeText(12_000)).toBe('12 KB');
+    expect(sizeText(12_345)).toBe('12 KB');
+    expect(sizeText(850_400)).toBe('850 KB');
+    expect(sizeText(999_499)).toBe('999 KB');
+  });
+
+  it('never says 0 KB for a file that has bytes', () => {
+    expect(sizeText(1)).toBe('1 KB');
+    expect(sizeText(499)).toBe('1 KB');
+    expect(sizeText(0)).toBe('0 KB');
+  });
+
+  it('shows megabytes with one decimal from 1 MB', () => {
+    expect(sizeText(999_500)).toBe('1.0 MB');
+    expect(sizeText(1_000_000)).toBe('1.0 MB');
+    expect(sizeText(2_100_000)).toBe('2.1 MB');
+    expect(sizeText(48_760_000)).toBe('48.8 MB');
   });
 });
