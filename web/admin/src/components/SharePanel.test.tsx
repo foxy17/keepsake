@@ -1,0 +1,106 @@
+import type { TunnelStatus } from '@photofinder/shared';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiContext, type AdminApi } from '../api';
+import { mockAdminApi } from '../mock';
+import { SharePanel } from './SharePanel';
+
+const base: TunnelStatus = { state: 'stopped', url: null, url_changed: false, error: null };
+const RUNNING: TunnelStatus = { state: 'running', url: 'https://a-b.trycloudflare.com', url_changed: true, error: null };
+
+async function show(api: AdminApi) {
+  const event = await api.event(1);
+  return render(
+    <ApiContext.Provider value={api}>
+      <SharePanel event={event} />
+    </ApiContext.Provider>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('SharePanel link states', () => {
+  const cases: [TunnelStatus, string, string, string][] = [
+    [base, 'Start a public link so guests can open their invitations.', 'tunnel-start', 'Start public link'],
+    [{ ...base, state: 'downloading' }, 'Downloading the connector for the first time.', 'tunnel-stop', 'Cancel'],
+    [{ ...base, state: 'starting' }, 'Starting the public link. This can take up to 30 seconds.', 'tunnel-stop', 'Cancel'],
+    [
+      RUNNING,
+      'Keep this computer awake and Keepsake open. Stopping the public link disconnects all events from this link.',
+      'tunnel-stop',
+      'Stop public link',
+    ],
+    [
+      { ...base, state: 'error', error: 'cloudflared: exit status 1' },
+      'The public link is unavailable. Check your internet connection and try again.',
+      'tunnel-start',
+      'Try again',
+    ],
+  ];
+
+  it.each(cases)('%o shows one message and one action', async (t, message, testId, label) => {
+    await show(mockAdminApi({ tunnel: async () => t }));
+    const status = await screen.findByTestId('tunnel-status');
+    await waitFor(() => expect(status.textContent).toBe(message));
+    expect(status.getAttribute('role')).toBe('status');
+    expect(status.getAttribute('aria-live')).toBe('polite');
+    expect(screen.getByTestId(testId).textContent).toBe(label);
+    expect(screen.queryAllByRole('button', { name: /start public link|stop public link|cancel|try again/i })).toHaveLength(1);
+  });
+
+  it('keeps the raw failure in collapsed technical details, outside the live region', async () => {
+    await show(mockAdminApi({ tunnel: async () => ({ ...base, state: 'error', error: 'cloudflared: exit status 1' }) }));
+    const details = await screen.findByTestId('tunnel-error-details');
+    expect(details.hasAttribute('open')).toBe(false);
+    expect(details.querySelector('summary')?.textContent).toBe('Technical details');
+    expect(details.textContent).toContain('cloudflared: exit status 1');
+    expect(screen.getByTestId('tunnel-status').textContent).not.toContain('cloudflared');
+  });
+
+  it('cancels a start with the stop action and returns to stopped', async () => {
+    let t: TunnelStatus = { ...base, state: 'starting' };
+    const api = mockAdminApi({
+      tunnel: async () => t,
+      tunnelCommand: async (action) => {
+        if (action === 'stop') t = base;
+        return t;
+      },
+    });
+    const command = vi.spyOn(api, 'tunnelCommand');
+    await show(api);
+    fireEvent.click(await screen.findByText('Cancel'));
+    await waitFor(() => expect(command).toHaveBeenCalledWith('stop'));
+    expect(await screen.findByTestId('tunnel-start')).toBeTruthy();
+    expect(screen.getByTestId('tunnel-status').textContent).toBe('Start a public link so guests can open their invitations.');
+  });
+});
+
+describe('SharePanel invite', () => {
+  it('explains what each output includes', async () => {
+    await show(mockAdminApi({ tunnel: async () => RUNNING }));
+    const input = await screen.findByLabelText('Optional guest password');
+    expect((input as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('The QR code fills in this password. The invite message includes it as text. Copy link shares only the link.')).toBeTruthy();
+    expect(screen.getByTestId('share-invite-text').textContent).not.toContain('password');
+  });
+
+  it('keeps the changed-link notice when the copy fails', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn(async () => Promise.reject(new Error('denied'))) },
+      configurable: true,
+    });
+    const execCommand = vi.fn(() => false);
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true });
+    const api = mockAdminApi({ tunnel: async () => RUNNING });
+    const ack = vi.spyOn(api, 'tunnelAck');
+    await show(api);
+    await screen.findByTestId('link-changed-notice');
+    fireEvent.click(screen.getByTestId('share-copy-link'));
+    await screen.findByText("Couldn't copy automatically. Select the text and copy it by hand.");
+    expect(ack).not.toHaveBeenCalled();
+    expect(screen.getByTestId('link-changed-notice')).toBeTruthy();
+  });
+});
