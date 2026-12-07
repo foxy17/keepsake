@@ -52,6 +52,11 @@ pub(crate) async fn command(
                     "models_not_ready",
                     "Face models are still loading. Try again in a moment.",
                 ),
+                pf_core::Error::Invalid(code) if code == "rebuild_running" => ApiError::new(
+                    StatusCode::CONFLICT,
+                    "rebuild_running",
+                    "Thumbnails are being rebuilt. Wait for that to finish, or cancel it.",
+                ),
                 other => ApiError::from(other),
             })?;
         }

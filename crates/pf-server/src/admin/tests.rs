@@ -653,6 +653,12 @@ async fn every_route_requires_admin_session() {
             Some(json!({"action": "start"})),
         ),
         ("GET", format!("/events/{id}/index/errors"), None),
+        ("GET", format!("/events/{id}/rebuild"), None),
+        (
+            "POST",
+            format!("/events/{id}/rebuild"),
+            Some(json!({"action": "start"})),
+        ),
         ("GET", format!("/events/{id}/photos"), None),
         ("GET", format!("/events/{id}/photos/{pid}/thumb"), None),
         ("GET", format!("/events/{id}/photo-folders"), None),
@@ -748,6 +754,10 @@ async fn every_route_requires_admin_session() {
     assert_eq!(ev2.name, "Alpha");
     assert_eq!(app.state.store.list_events().unwrap().len(), 1);
     assert_eq!(app.state.store.event_counts(id).unwrap().excluded, 0);
+    assert_eq!(
+        app.state.indexer.rebuild_status(id).state,
+        pf_core::api::RebuildState::Idle
+    );
     assert!(
         app.state
             .store

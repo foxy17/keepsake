@@ -15,6 +15,7 @@ mod indexing;
 mod live;
 mod log;
 mod models;
+mod rebuild;
 mod settings;
 mod tunnel;
 
@@ -56,6 +57,10 @@ pub fn router() -> Router<AppState> {
             get(indexing::status).post(indexing::command),
         )
         .route("/events/{id}/index/errors", get(indexing::errors))
+        .route(
+            "/events/{id}/rebuild",
+            get(rebuild::status).post(rebuild::command),
+        )
         .route("/events/{id}/photos", get(events::photos))
         .route("/events/{id}/photos/{pid}/thumb", get(events::thumb))
         .route("/events/{id}/photos/exclusion", post(exclusion::set))
@@ -128,13 +133,14 @@ pub(crate) async fn load_event(state: &AppState, id: EventId) -> ApiResult<Event
 
 type OpLocks = Mutex<HashMap<(usize, EventId), Arc<tokio::sync::Mutex<()>>>>;
 
-/// Per-event locks that serialize "start indexing" against "delete event".
+/// Per-event locks that serialize "start indexing" and "start rebuild" against "delete event".
 static EVENT_OPS: LazyLock<OpLocks> = LazyLock::new(Default::default);
 
-/// Holds the event's operation lock: `POST /index {start}` and `DELETE /events/{id}` take it,
-/// so a start can never slip in between the indexer's `forget` and the row being deleted (and
-/// recreate a job that would then write into a deleted event). Keyed by the indexer instance
-/// as well, so separate apps in one process (tests) never share a lock.
+/// Holds the event's operation lock: `POST /index {start}`, `POST /rebuild {start}` and
+/// `DELETE /events/{id}` take it, so a start can never slip in between the indexer's `forget`
+/// and the row being deleted (and recreate a job that would then write into a deleted event).
+/// Keyed by the indexer instance as well, so separate apps in one process (tests) never share
+/// a lock.
 pub(crate) async fn event_op_lock(
     state: &AppState,
     id: EventId,

@@ -12,9 +12,14 @@
 //! the source changes, deleted with the thumbnail and preview, and a converted photo whose copy
 //! is missing is indexed again on the next scan. Files a build without HEIC support recorded as
 //! errors ([`pf_imaging::HEIC_UNAVAILABLE`]) are retried once HEIC can be read.
+//!
+//! [`IndexManager::rebuild`] makes an indexed event's thumbnails and previews again from its
+//! photo folder (no face detection, same photo ids), replacing each file atomically, then
+//! raises the event's derivative revision so guests' phones fetch the new files.
 
 mod manager;
 mod progress;
+mod rebuild;
 mod scan;
 mod worker;
 
