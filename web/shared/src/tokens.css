@@ -2,7 +2,7 @@
   font-family: 'Fraunces';
   src: url('./fonts/fraunces-latin-standard-normal.woff2') format('woff2');
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 600 800;
   font-display: swap;
 }
 
@@ -10,7 +10,7 @@
   font-family: 'DM Sans';
   src: url('./fonts/dm-sans-latin-wght-normal.woff2') format('woff2');
   font-style: normal;
-  font-weight: 100 1000;
+  font-weight: 400 800;
   font-display: swap;
 }
 
