@@ -64,6 +64,7 @@ pub async fn test_app() -> TestApp {
         public_port: DEFAULT_PORT + 1,
         open_browser: false,
         fake_analyzer: true,
+        trust_private_proxy: false,
     };
     let store = Store::open_in_memory().expect("store");
     let tunnel = TunnelManager::fake("https://fake-demo.trycloudflare.com");

@@ -54,6 +54,14 @@ struct Cli {
           num_args = 0, default_missing_value = "true")]
     fake_analyzer: bool,
 
+    /// On the guest port, also take the visitor's address from forwarded headers sent by a
+    /// private-network address (a reverse proxy on the Docker host or the LAN), not only from
+    /// this machine.
+    #[arg(long, env = "PHOTOFINDER_TRUST_PRIVATE_PROXY",
+          value_parser = BoolishValueParser::new(), default_value_t = false,
+          num_args = 0, default_missing_value = "true")]
+    trust_private_proxy: bool,
+
     /// Without a subcommand the server starts.
     #[command(subcommand)]
     command: Option<Command>,
@@ -118,6 +126,7 @@ impl Cli {
             public_port: 0,
             open_browser: !self.no_open,
             fake_analyzer: self.fake_analyzer,
+            trust_private_proxy: self.trust_private_proxy,
         }
     }
 }
@@ -197,6 +206,7 @@ mod tests {
         assert_eq!((c.port, c.public_port), (0, 0));
         assert!(c.open_browser);
         assert!(!c.fake_analyzer);
+        assert!(!c.trust_private_proxy);
     }
 
     #[test]
@@ -210,6 +220,7 @@ mod tests {
             "0.0.0.0",
             "--no-open",
             "--fake-analyzer",
+            "--trust-private-proxy",
         ]);
         assert_eq!(c.data_dir, PathBuf::from("D:/ev"));
         assert_eq!(c.models_dir, PathBuf::from("D:/ev").join("models"));
@@ -217,6 +228,7 @@ mod tests {
         assert_eq!(c.bind, IpAddr::from([0, 0, 0, 0]));
         assert!(!c.open_browser);
         assert!(c.fake_analyzer);
+        assert!(c.trust_private_proxy);
 
         let c = parse(&["--models-dir", "M:/models"]);
         assert_eq!(c.models_dir, PathBuf::from("M:/models"));

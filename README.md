@@ -223,10 +223,19 @@ Keep `cloudflared tunnel run` running alongside Keepsake, or install it as a ser
 ### Option 2: a reverse proxy on a server
 
 On a server with a domain pointed at it, run a web server such as Caddy or nginx in front of
-port 8471. **Important:** port 8471 takes the visitor's IP address from the
-`Cf-Connecting-Ip` and `X-Forwarded-For` headers, because that is how Cloudflare passes it
-on. Your proxy must overwrite those headers. Otherwise a visitor can fake their IP address in
-your access log and get around the limits on password guesses.
+port 8471. **Important:** when a request comes from the same machine (`127.0.0.1`), port 8471
+takes the visitor's IP address from the `Cf-Connecting-Ip` and `X-Forwarded-For` headers,
+because that is how Cloudflare passes it on. Your proxy must overwrite those headers.
+Otherwise a visitor can fake their IP address in your access log and get around the limits on
+password guesses.
+
+Requests from any other address have those headers ignored, so a proxy on another machine
+makes every guest look like the proxy. If your proxy runs on another machine on a private
+network (or reaches Keepsake through Docker), start Keepsake with `--trust-private-proxy`
+(or set `PHOTOFINDER_TRUST_PRIVATE_PROXY=1`): the headers are then also taken from private
+addresses (10.x, 172.16-31.x, 192.168.x, and IPv6 `fc00::/7`), never from public ones. The
+Docker image turns this on. Anyone else on that private network who can reach port 8471
+directly can then fake their address too.
 
 Caddy (gets an HTTPS certificate automatically):
 
@@ -308,9 +317,12 @@ What the Docker setup does:
 - Photos are mounted read-only. Keepsake can't change them even by mistake.
 - Both ports are published on `127.0.0.1` only, so nothing is open to the internet. The
   public link connects out from inside the container, so it needs no open ports.
-  Only remove the `127.0.0.1:` from the guest port in `docker-compose.yml` if a proxy on
-  another machine must reach it, and read the header warning in
-  [Option 2](#option-2-a-reverse-proxy-on-a-server) first: anyone who can reach port 8471
+- A reverse proxy on the server reaches the container from Docker's own network, not from
+  `127.0.0.1`, so the image sets `PHOTOFINDER_TRUST_PRIVATE_PROXY=1`: the visitor's address
+  is taken from the proxy's headers when they come from a private address (see
+  [Option 2](#option-2-a-reverse-proxy-on-a-server)). Only remove the `127.0.0.1:` from the
+  guest port in `docker-compose.yml` if a proxy on another machine must reach it, and read
+  the header warning in Option 2 first: anyone on a private network who can reach port 8471
   directly can fake their IP address.
 - Everything Keepsake creates (database, face models, thumbnails, the JPEG copies of HEIC
   photos, the downloaded Cloudflare connector) is kept in `data/` on the server. `docker compose down` stops and removes the

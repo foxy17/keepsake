@@ -220,7 +220,7 @@ impl FromRequestParts<AppState> for TunnelBudget {
 /// listener are. Read from the connection (`ConnectInfo`), never from a header. A request without
 /// connection info (only test routers that set none) counts as loopback, as in
 /// [`crate::ClientInfo`].
-fn loopback_peer(extensions: &Extensions) -> bool {
+pub(crate) fn loopback_peer(extensions: &Extensions) -> bool {
     let peer = extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0)

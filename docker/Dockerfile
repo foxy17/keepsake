@@ -102,9 +102,13 @@ COPY THIRD-PARTY-NOTICES.md /usr/share/doc/keepsake/THIRD-PARTY-NOTICES.md
 # there (or a database copied from another machine) would move the listeners away from the
 # published ports after a restart. To use other ports, change the host side of the port
 # mapping (`-p 127.0.0.1:9000:8470`), not this.
+# PHOTOFINDER_TRUST_PRIVATE_PROXY: a reverse proxy on the Docker host reaches the guest port
+# from the bridge gateway (a private address), not from loopback, so its Cf-Connecting-Ip and
+# X-Forwarded-For headers are trusted from private addresses too. Public addresses never are.
 ENV PHOTOFINDER_DATA_DIR=/data \
     PHOTOFINDER_BIND=0.0.0.0 \
-    PHOTOFINDER_PORT=8470
+    PHOTOFINDER_PORT=8470 \
+    PHOTOFINDER_TRUST_PRIVATE_PROXY=1
 USER photofinder
 WORKDIR /data
 VOLUME ["/data", "/photos"]

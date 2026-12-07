@@ -109,6 +109,7 @@ async fn app_without_password() -> TestApp {
         public_port: 8471,
         open_browser: false,
         fake_analyzer: true,
+        trust_private_proxy: false,
     };
     let state = AppState::new(
         cfg,

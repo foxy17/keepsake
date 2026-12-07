@@ -5,18 +5,20 @@ use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::connect_info::MockConnectInfo;
 use axum::extract::{ConnectInfo, FromRequestParts};
-use axum::http::HeaderMap;
 use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap};
 
 use crate::config::Surface;
+use crate::inflight::loopback_peer;
 
 /// Longest user agent kept (the rest is cut off).
 const MAX_USER_AGENT: usize = 512;
 
-/// On [`Surface::Public`] (behind cloudflared) the address comes from `Cf-Connecting-Ip`, else
-/// the first `X-Forwarded-For` entry, else the socket; `country` from `Cf-Ipcountry` (`XX` and
-/// `T1` ignored); `https` from `X-Forwarded-Proto: https`. On [`Surface::Local`] forwarded
-/// headers are ignored: socket address, no country, `https` false.
+/// On [`Surface::Public`], when the TCP peer is a trusted proxy (see [`TrustPrivateProxy`]), the
+/// address comes from `Cf-Connecting-Ip`, else the first `X-Forwarded-For` entry, else the
+/// socket; `country` from `Cf-Ipcountry` (`XX` and `T1` ignored); `https` from
+/// `X-Forwarded-Proto: https`. On [`Surface::Local`], and from any other peer, forwarded headers
+/// are ignored: socket address, no country, `https` false.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientInfo {
     pub ip: String,
@@ -25,6 +27,45 @@ pub struct ClientInfo {
     /// Short label such as "iPhone · Safari" (`pf_services::device_label`).
     pub device: String,
     pub https: bool,
+}
+
+/// Whether forwarded headers from a private-network peer are trusted on the public listener
+/// (`--trust-private-proxy`, `PHOTOFINDER_TRUST_PRIVATE_PROXY`). Set as a request extension;
+/// absent means off.
+///
+/// A loopback peer (cloudflared, or a proxy on the same machine) is always trusted. With this
+/// on, so is a peer on a private network (10/8, 172.16/12, 192.168/16, fc00::/7, and their
+/// IPv4-mapped forms): a reverse proxy on the Docker host reaches the container from the bridge
+/// gateway. Any other peer's forwarded headers are ignored, so a guest reaching the port
+/// directly (`--bind 0.0.0.0`) can't pose as a new address to the password limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrustPrivateProxy(pub bool);
+
+/// A private-network address: RFC 1918 IPv4, IPv6 unique-local, or either IPv4-mapped.
+fn is_private(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_private(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+/// The request's TCP peer: the real connection, else a test mock.
+fn peer(extensions: &Extensions) -> Option<SocketAddr> {
+    extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0)
+        .or_else(|| extensions.get::<MockConnectInfo<SocketAddr>>().map(|c| c.0))
+}
+
+/// Whether the peer may set forwarded headers: loopback always (a request without connection
+/// info, only in test routers, counts as loopback), a private address when
+/// [`TrustPrivateProxy`] is on.
+fn trusted_proxy(extensions: &Extensions) -> bool {
+    if loopback_peer(extensions) {
+        return true;
+    }
+    let trust_private = extensions.get::<TrustPrivateProxy>().is_some_and(|t| t.0);
+    trust_private && peer(extensions).is_some_and(|a| is_private(a.ip()))
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -63,17 +104,8 @@ impl ClientInfo {
             .get::<Surface>()
             .copied()
             .unwrap_or(Surface::Local);
-        let socket_ip = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|c| c.0)
-            .or_else(|| {
-                parts
-                    .extensions
-                    .get::<MockConnectInfo<SocketAddr>>()
-                    .map(|c| c.0)
-            })
-            .map_or_else(|| "127.0.0.1".to_string(), |a| a.ip().to_string());
+        let socket_ip =
+            peer(&parts.extensions).map_or_else(|| "127.0.0.1".to_string(), |a| a.ip().to_string());
         let headers = &parts.headers;
         let mut user_agent = header(headers, "user-agent").unwrap_or("").to_string();
         if user_agent.len() > MAX_USER_AGENT {
@@ -85,7 +117,7 @@ impl ClientInfo {
         }
         let device = pf_services::device_label(&user_agent);
 
-        if surface == Surface::Local {
+        if surface == Surface::Local || !trusted_proxy(&parts.extensions) {
             return ClientInfo {
                 ip: socket_ip,
                 country: None,
@@ -163,7 +195,8 @@ mod tests {
         assert_eq!(with_ip("not an ip").limit_key(), "not an ip");
     }
 
-    fn probe(surface: Surface) -> Router {
+    /// A router echoing the `ClientInfo` of requests from `peer` on `surface`.
+    fn probe_from(surface: Surface, peer: &str, trust_private: bool) -> Router {
         Router::new()
             .route(
                 "/info",
@@ -175,7 +208,13 @@ mod tests {
                 }),
             )
             .layer(Extension(surface))
-            .layer(MockConnectInfo(SocketAddr::from(([10, 0, 0, 5], 5555))))
+            .layer(Extension(TrustPrivateProxy(trust_private)))
+            .layer(MockConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+    }
+
+    /// Requests from a LAN peer, 10.0.0.5, without `--trust-private-proxy`.
+    fn probe(surface: Surface) -> Router {
+        probe_from(surface, "10.0.0.5:5555", false)
     }
 
     fn forwarded() -> axum::http::request::Builder {
@@ -190,9 +229,10 @@ mod tests {
             )
     }
 
+    /// The tunnel: cloudflared connects from loopback.
     #[tokio::test]
     async fn client_info_public_uses_cf_headers() {
-        let r = probe(Surface::Public);
+        let r = probe_from(Surface::Public, "127.0.0.1:5555", false);
         let v = body_json(call(&r, forwarded().body(Body::empty()).unwrap()).await).await;
         assert_eq!(v["ip"], "203.0.113.9");
         assert_eq!(v["country"], "IN");
@@ -219,18 +259,74 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let v = body_json(call(&r, req).await).await;
-        assert_eq!(v["ip"], "10.0.0.5", "falls back to the socket address");
+        assert_eq!(v["ip"], "127.0.0.1", "falls back to the socket address");
         assert_eq!(v["country"], serde_json::Value::Null);
         assert_eq!(v["user_agent"], "");
+
+        let r = probe_from(Surface::Public, "[::1]:5555", false);
+        let v = body_json(call(&r, forwarded().body(Body::empty()).unwrap()).await).await;
+        assert_eq!(v["ip"], "203.0.113.9", "IPv6 loopback");
     }
 
     #[tokio::test]
     async fn client_info_local_ignores_forwarded_headers() {
-        let r = probe(Surface::Local);
+        let r = probe_from(Surface::Local, "127.0.0.1:5555", true);
         let v = body_json(call(&r, forwarded().body(Body::empty()).unwrap()).await).await;
-        assert_eq!(v["ip"], "10.0.0.5");
+        assert_eq!(v["ip"], "127.0.0.1");
         assert_eq!(v["country"], serde_json::Value::Null);
         assert_eq!(v["https"], false);
         assert!(v["user_agent"].as_str().unwrap().contains("iPhone"));
+    }
+
+    /// `--bind 0.0.0.0`: a guest reaching the public port directly can't pick its own address.
+    #[tokio::test]
+    async fn client_info_ignores_headers_from_other_peers() {
+        let v = body_json(
+            call(
+                &probe(Surface::Public),
+                forwarded().body(Body::empty()).unwrap(),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(v["ip"], "10.0.0.5");
+
+        for (peer, trust_private) in [
+            ("10.0.0.5:5555", false),
+            ("192.168.1.20:5555", false),
+            ("[fd00::5]:5555", false),
+            ("203.0.113.80:5555", false),
+            // Public and link-local addresses are never trusted.
+            ("203.0.113.80:5555", true),
+            ("[2001:db8::5]:5555", true),
+            ("[fe80::1]:5555", true),
+            ("169.254.1.1:5555", true),
+        ] {
+            let r = probe_from(Surface::Public, peer, trust_private);
+            let v = body_json(call(&r, forwarded().body(Body::empty()).unwrap()).await).await;
+            let want = peer.parse::<SocketAddr>().unwrap().ip().to_string();
+            assert_eq!(v["ip"], want.as_str(), "{peer} {trust_private}");
+            assert_eq!(v["country"], serde_json::Value::Null, "{peer}");
+            assert_eq!(v["https"], false, "{peer}");
+            assert!(v["user_agent"].as_str().unwrap().contains("iPhone"));
+        }
+    }
+
+    /// `--trust-private-proxy`: a reverse proxy on the Docker host, seen from the bridge gateway.
+    #[tokio::test]
+    async fn client_info_trusts_a_private_proxy_when_asked() {
+        for peer in [
+            "172.17.0.1:5555",
+            "10.0.0.5:5555",
+            "192.168.1.20:5555",
+            "[fd00::5]:5555",
+            "[::ffff:172.17.0.1]:5555",
+        ] {
+            let r = probe_from(Surface::Public, peer, true);
+            let v = body_json(call(&r, forwarded().body(Body::empty()).unwrap()).await).await;
+            assert_eq!(v["ip"], "203.0.113.9", "{peer}");
+            assert_eq!(v["country"], "IN", "{peer}");
+            assert_eq!(v["https"], true, "{peer}");
+        }
     }
 }

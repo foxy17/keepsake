@@ -27,11 +27,15 @@ services:
       # the container and does not need this port published at all, and a reverse proxy on
       # this machine (Caddy, nginx) reaches it on 127.0.0.1.
       #
+      # Port 8471 takes the visitor's IP address from the Cf-Connecting-Ip and X-Forwarded-For
+      # headers when the connection comes from this container or a private address (the image
+      # sets PHOTOFINDER_TRUST_PRIVATE_PROXY=1, because a proxy on this machine arrives from
+      # the Docker bridge gateway). Your proxy must overwrite those headers.
+      #
       # Only remove the "127.0.0.1:" if something on ANOTHER machine must connect directly,
-      # and then put a reverse proxy in front that overwrites the Cf-Connecting-Ip and
-      # X-Forwarded-For headers. Port 8471 trusts those headers for the visitor's IP address
-      # (they are set by Cloudflare), so anyone who can reach it directly can fake their IP in
-      # the access log and slip past the per-IP rate limits.
+      # and then put a reverse proxy in front that overwrites those headers. Anyone on a
+      # private network who can reach the port directly can otherwise fake their IP in the
+      # access log and slip past the per-IP rate limits.
       - "127.0.0.1:${KEEPSAKE_GUEST_PORT:-8471}:8471"
     volumes:
       # Read-only: Keepsake never changes your photos. In the dashboard the event's photo
