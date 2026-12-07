@@ -1,0 +1,25 @@
+//! Whether a face's eyes are open, closed or can't be told.
+
+use pf_core::api::EyeState;
+use pf_core::config::{
+    EYE_CLOSED_BELOW, EYE_OPEN_ABOVE, EYES_PITCH_MAX, EYES_PITCH_MIN, EYES_YAW_MAX,
+};
+
+/// `Unknown` without a measured eye opening, for a face turned sideways or looking up or down,
+/// and between the two thresholds. A turned or lowered face is never `Closed`: its eye contour
+/// looks narrow whether or not the eyes are shut.
+pub fn eye_state(eye_ratio: Option<f32>, yaw: f32, pitch: f32) -> EyeState {
+    let Some(ratio) = eye_ratio else {
+        return EyeState::Unknown;
+    };
+    if yaw.abs() > EYES_YAW_MAX || !(EYES_PITCH_MIN..=EYES_PITCH_MAX).contains(&pitch) {
+        return EyeState::Unknown;
+    }
+    if ratio < EYE_CLOSED_BELOW {
+        EyeState::Closed
+    } else if ratio >= EYE_OPEN_ABOVE {
+        EyeState::Open
+    } else {
+        EyeState::Unknown
+    }
+}

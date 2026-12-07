@@ -1,0 +1,191 @@
+//! Bursts of near-identical photos, their best frames, and which frames to hide.
+
+use pf_core::api::{EyeState, Strictness};
+use pf_core::config::{
+    BLUR_SEVERE_BELOW, BURST_DHASH_MAX, BURST_FACE_COS_MIN, BURST_FACE_IOU_MIN, BURST_GAP_SECS,
+    HIDE_MARGIN,
+};
+use pf_core::types::{BBox, FaceSignals, PhotoId};
+
+use crate::dhash::hamming;
+use crate::eyes::eye_state;
+use crate::score::photo_score;
+use crate::size::iou;
+
+/// One main subject of a photo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BurstFace {
+    /// Fractions of the photo's width and height.
+    pub bbox: BBox,
+    pub embedding: Vec<f32>,
+    pub signals: FaceSignals,
+}
+
+/// What burst grouping needs to know about one photo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BurstPhoto {
+    pub id: PhotoId,
+    pub rel_path: String,
+    pub taken_at: Option<i64>,
+    pub taken_exif: bool,
+    pub dhash: Option<u64>,
+    /// Main subjects only.
+    pub faces: Vec<BurstFace>,
+}
+
+/// The cleanup columns of one photo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CleanupRow {
+    pub id: PhotoId,
+    /// Smallest photo id of the burst; `None` outside any burst.
+    pub burst_id: Option<PhotoId>,
+    pub burst_best: bool,
+    pub score: Option<f32>,
+    pub auto_hidden: bool,
+}
+
+/// Groups `photos` into bursts, picks each burst's best frame and decides which frames are
+/// hidden. One row per input photo, in input order.
+///
+/// Photos are taken in `(taken_at, rel_path)` order; a photo without `taken_at` is in no burst.
+/// Neighbours are linked when both have a time of the same kind (EXIF or file), at most
+/// `BURST_GAP_SECS` apart, and either their dHashes are within `BURST_DHASH_MAX` or they show
+/// the same people in about the same places. A run of two or more linked photos is a burst.
+pub fn plan_cleanup(photos: &[BurstPhoto], strictness: Strictness) -> Vec<CleanupRow> {
+    let idx = strictness.idx();
+    let mut rows: Vec<CleanupRow> = photos
+        .iter()
+        .map(|p| CleanupRow {
+            id: p.id,
+            burst_id: None,
+            burst_best: false,
+            score: photo_score(&p.faces.iter().map(|f| f.signals).collect::<Vec<_>>()),
+            auto_hidden: false,
+        })
+        .collect();
+
+    let mut order: Vec<usize> = (0..photos.len())
+        .filter(|&i| photos[i].taken_at.is_some())
+        .collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&photos[a], &photos[b]);
+        (a.taken_at, &a.rel_path, a.id).cmp(&(b.taken_at, &b.rel_path, b.id))
+    });
+
+    let mut start = 0;
+    for end in 1..=order.len() {
+        if end < order.len() && linked(&photos[order[end - 1]], &photos[order[end]], idx) {
+            continue;
+        }
+        let run = &order[start..end];
+        if run.len() >= 2 {
+            mark_burst(photos, &mut rows, run, idx);
+        }
+        start = end;
+    }
+
+    for (row, p) in rows.iter_mut().zip(photos) {
+        if row.burst_id.is_none() {
+            // A lone photo is hidden only when every main subject is severely blurred.
+            row.auto_hidden = !p.faces.is_empty()
+                && p.faces
+                    .iter()
+                    .all(|f| f.signals.blur < BLUR_SEVERE_BELOW[idx]);
+        }
+    }
+    rows
+}
+
+/// Sets the burst id, the best frame and the hidden flags of one burst (`run`, in burst order).
+fn mark_burst(photos: &[BurstPhoto], rows: &mut [CleanupRow], run: &[usize], idx: usize) {
+    let burst_id = run.iter().map(|&i| photos[i].id).min();
+    // `None` ranks lowest; a later frame must beat the best so far to replace it.
+    let rank = |i: usize| {
+        rows[i]
+            .score
+            .filter(|s| !s.is_nan())
+            .unwrap_or(f32::NEG_INFINITY)
+    };
+    let mut best = run[0];
+    for &i in &run[1..] {
+        if rank(i) > rank(best) {
+            best = i;
+        }
+    }
+    let best_score = rows[best].score;
+    for &i in run {
+        let row = &mut rows[i];
+        row.burst_id = burst_id;
+        row.burst_best = i == best;
+        row.auto_hidden = match (row.score, best_score) {
+            (Some(s), Some(b)) if i != best => {
+                has_fault(&photos[i], idx) && b - s >= HIDE_MARGIN[idx]
+            }
+            _ => false,
+        };
+    }
+}
+
+/// A main subject has closed eyes or is severely blurred.
+fn has_fault(p: &BurstPhoto, idx: usize) -> bool {
+    p.faces.iter().any(|f| {
+        let s = &f.signals;
+        eye_state(s.extras.eye_ratio, s.yaw, s.pitch) == EyeState::Closed
+            || s.blur < BLUR_SEVERE_BELOW[idx]
+    })
+}
+
+/// Whether two photos next to each other in capture order belong to one burst.
+fn linked(a: &BurstPhoto, b: &BurstPhoto, idx: usize) -> bool {
+    let (Some(ta), Some(tb)) = (a.taken_at, b.taken_at) else {
+        return false;
+    };
+    if a.taken_exif != b.taken_exif || ta.abs_diff(tb) > BURST_GAP_SECS.unsigned_abs() {
+        return false;
+    }
+    let alike = match (a.dhash, b.dhash) {
+        (Some(ha), Some(hb)) => hamming(ha, hb) <= BURST_DHASH_MAX[idx],
+        _ => false,
+    };
+    alike || same_people(&a.faces, &b.faces)
+}
+
+/// Both photos have the same number of faces (at least one), and a greedy one-to-one matching,
+/// best cosine first, over the pairs that are alike enough (cosine at least
+/// `BURST_FACE_COS_MIN`, box overlap at least `BURST_FACE_IOU_MIN`) pairs every face.
+fn same_people(a: &[BurstFace], b: &[BurstFace]) -> bool {
+    if a.is_empty() || a.len() != b.len() {
+        return false;
+    }
+    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for (i, fa) in a.iter().enumerate() {
+        for (j, fb) in b.iter().enumerate() {
+            let cos = cosine(&fa.embedding, &fb.embedding);
+            if cos >= BURST_FACE_COS_MIN && iou(&fa.bbox, &fb.bbox) >= BURST_FACE_IOU_MIN {
+                pairs.push((cos, i, j));
+            }
+        }
+    }
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let (mut used_a, mut used_b) = (vec![false; a.len()], vec![false; b.len()]);
+    let mut matched = 0;
+    for (_, i, j) in pairs {
+        if !used_a[i] && !used_b[j] {
+            used_a[i] = true;
+            used_b[j] = true;
+            matched += 1;
+        }
+    }
+    matched == a.len()
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let na = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let nb = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if na == 0.0 || nb == 0.0 {
+        0.0
+    } else {
+        dot / (na * nb)
+    }
+}
