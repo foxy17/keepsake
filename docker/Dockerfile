@@ -10,7 +10,7 @@
 #     -v "$PWD/photos:/photos:ro" -v "$PWD/data:/data" photofinder:dev
 #
 # The app runs as user 1000:1000, so a host folder mounted at /data must be writable by that
-# user (`sudo chown -R 1000:1000 data`). See README.md, "Running on a VPS with Docker".
+# user (`sudo chown -R 1000:1000 data`). See docs/guide/docker-and-vps.md.
 #
 # Multi-platform: `docker buildx build --platform linux/amd64,linux/arm64 ...` builds the web
 # bundles once on the build machine and the Rust binary once per target platform (natively or

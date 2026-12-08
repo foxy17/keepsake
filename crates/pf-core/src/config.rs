@@ -39,9 +39,9 @@ pub const HEIC_DECODE_THREADS: u32 = 2;
 /// and a 357-face sample event (no wrong photos from 0.24 up). A real event searches each
 /// selfie against tens of thousands of faces, often of relatives, so expect some wrong photos
 /// at the end of a guest's list, more on bigger events and at the 0.24 "show more" floor. The
-/// owner should run `photofinder eval folder` on their own photos before the event (README,
-/// "Check the matching on your own photos"). The looser end is kept because a guest missing
-/// their own photos is worse than a stray extra one.
+/// owner should run `photofinder eval folder` on their own photos before the event
+/// (docs/guide/tuning-matching.md, "Check the matching on your own photos"). The looser end is
+/// kept because a guest missing their own photos is worse than a stray extra one.
 pub const DEFAULT_MATCH_THRESHOLD: f32 = 0.30;
 pub const THRESHOLD_MIN: f32 = 0.25;
 pub const THRESHOLD_MAX: f32 = 0.60;
