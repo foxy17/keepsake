@@ -1364,7 +1364,7 @@ mod tests {
         // within the grace period plus one trickle step.
         let limit =
             std::time::Duration::from_secs(UPLOAD_SPEED_GRACE_SECS + UPLOAD_CHUNK_IDLE_SECS);
-        assert!(64 * 1024 / UPLOAD_MIN_BYTES_PER_SEC < UPLOAD_SPEED_GRACE_SECS);
+        const { assert!(64 * 1024 / UPLOAD_MIN_BYTES_PER_SEC < UPLOAD_SPEED_GRACE_SECS) };
         let resp = tokio::time::timeout(limit, task)
             .await
             .expect("a trickle is cut off")
