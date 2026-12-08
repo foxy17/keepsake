@@ -393,3 +393,9 @@
 .link-meta > :first-child {
   margin-right: auto;
 }
+
+/* Headings take focus after a merge, a move or a revoke; the focus itself needs no ring. */
+.people-panel h2[tabindex='-1']:focus,
+.person-page h2[tabindex='-1']:focus {
+  outline: none;
+}

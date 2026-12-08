@@ -3,7 +3,7 @@ import { Dialog } from '@photofinder/shared/navigation';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
-import { LinkList } from './LinkList';
+import { LinkList, useShareData } from './LinkList';
 import './People.css';
 
 export interface PersonPageProps {
@@ -44,6 +44,7 @@ const GROUPS: { value: PersonGroupFilter; label: string }[] = [
 /** One person: name, hide, couple, their photos with filters, and their faces. */
 export function PersonPage({ event, person, people, onBack, onChange }: PersonPageProps) {
   const api = useApi();
+  const share = useShareData(event);
   const [name, setName] = useState(person.name ?? '');
   const editing = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -161,7 +162,7 @@ export function PersonPage({ event, person, people, onBack, onChange }: PersonPa
       <PersonFaces event={event} person={person} people={people} onChange={onChange} />
 
       <div class="card">
-        <LinkList event={event} kind="person" targetId={person.id} />
+        <LinkList event={event} kind="person" targetId={person.id} share={share} />
       </div>
     </div>
   );
@@ -309,7 +310,19 @@ function PersonFaces({
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const page = usePoll(() => api.personFaces(event.id, person.id, { offset, limit: PAGE }), () => null, [api, event.id, person.id, offset]);
+  const page = usePoll(
+    () => api.personFaces(event.id, person.id, { offset, limit: PAGE }),
+    () => null,
+    [api, event.id, person.id, person.face_count, offset],
+  );
+  // Ticks belong to the page they were made on.
+  useEffect(() => setPicked(new Set()), [offset]);
+  // After a move the ticked faces are gone: focus goes to the section heading.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  useEffect(() => {
+    if (focusTick > 0) headingRef.current?.focus();
+  }, [focusTick]);
   const items = page.data?.items ?? [];
   const total = page.data?.total ?? 0;
   const chosen = items.filter((f) => picked.has(f.face_id)).map((f) => f.face_id);
@@ -342,6 +355,7 @@ function PersonFaces({
       setPicked(new Set());
       page.reload();
       onChange();
+      setFocusTick((n) => n + 1);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -355,7 +369,9 @@ function PersonFaces({
   return (
     <div class="card">
       <div class="row space">
-        <h2>Faces</h2>
+        <h2 ref={headingRef} tabIndex={-1}>
+          Faces
+        </h2>
         <button
           type="button"
           class="btn small"
@@ -385,13 +401,13 @@ function PersonFaces({
       ) : (
         <>
           <ul class="face-grid">
-            {items.map((f) => {
+            {items.map((f, i) => {
               const on = picked.has(f.face_id);
               return (
                 <li key={f.face_id} class={'face-tile' + (on ? ' selected' : '')} data-testid="person-face" data-face-id={f.face_id}>
                   <label>
                     <FaceCrop eventId={event.id} faceId={f.face_id} />
-                    <input type="checkbox" checked={on} aria-label={`Face in photo ${f.photo_id}`} onChange={() => toggle(f.face_id)} />
+                    <input type="checkbox" checked={on} aria-label={`Face ${(offset + i + 1).toLocaleString('en')} of ${total.toLocaleString('en')}`} onChange={() => toggle(f.face_id)} />
                   </label>
                 </li>
               );

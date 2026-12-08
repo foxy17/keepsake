@@ -86,6 +86,26 @@ describe('PeoplePanel', () => {
     await waitFor(() => expect(merge).toHaveBeenCalledWith(1, 4, [3, 7]));
     await waitFor(() => expect(cards()).toHaveLength(7));
     expect(screen.queryByTestId('people-merge')).toBeNull();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('People'));
+  });
+
+  it('a refused merge says why and reads the list again', async () => {
+    const api = mockAdminApi({
+      mergePeople: async () => {
+        throw new ApiError(422, 'invalid', 'Those people cannot be merged.');
+      },
+    });
+    const people = vi.spyOn(api, 'people');
+    await show(api);
+    await waitFor(() => expect(cards()).toHaveLength(9));
+    const before = people.mock.calls.length;
+    fireEvent.click(screen.getByTestId('people-select'));
+    fireEvent.click(card(4));
+    fireEvent.click(card(3));
+    fireEvent.click(screen.getByTestId('people-merge'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByTestId('dialog-confirm'));
+    expect((await screen.findByRole('alert')).textContent).toBe('Those people cannot be merged.');
+    await waitFor(() => expect(people.mock.calls.length).toBeGreaterThan(before));
   });
 
   it('a suggestion can be accepted or dismissed', async () => {

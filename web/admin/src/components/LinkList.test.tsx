@@ -1,19 +1,25 @@
 import type { EventAdmin, LinkKind } from '@photofinder/shared';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiContext, type AdminApi } from '../api';
 import { mockAdminApi } from '../mock';
-import { LinkList } from './LinkList';
+import { LinkList, useShareData } from './LinkList';
 
 const TUNNEL = 'https://quiet-river.trycloudflare.com/';
 const running = () => mockAdminApi({ tunnel: async () => ({ state: 'running', url: TUNNEL, url_changed: false, error: null }) });
+
+/** The list with its tunnel and links read by the hook a page holds. */
+function Harness({ event, kind, targetId }: { event: EventAdmin; kind: LinkKind; targetId: number }) {
+  const share = useShareData(event);
+  return <LinkList event={event} kind={kind} targetId={targetId} share={share} />;
+}
 
 async function show(api: AdminApi, kind: LinkKind, targetId: number, edit?: (e: EventAdmin) => EventAdmin) {
   let event = await api.event(1);
   if (edit) event = edit(event);
   render(
     <ApiContext.Provider value={api}>
-      <LinkList event={event} kind={kind} targetId={targetId} />
+      <Harness event={event} kind={kind} targetId={targetId} />
     </ApiContext.Provider>,
   );
   return { api, event };
@@ -23,6 +29,7 @@ const rows = () => screen.getAllByTestId('link-row');
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -80,14 +87,33 @@ describe('LinkList', () => {
     await waitFor(() => expect(revoke).toHaveBeenCalledWith(1, 1));
     await waitFor(() => expect(rows()[0].textContent).toContain('No longer works'));
     expect(within(rows()[0]).queryByTestId('link-revoke')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('link-create')));
     expect(within(rows()[0]).queryByTestId('link-copy')).toBeNull();
   });
 
   it('says when links are turned off', async () => {
     const api = mockAdminApi();
+    const tunnel = vi.spyOn(api, 'tunnel');
+    const links = vi.spyOn(api, 'links');
     await show(api, 'person', 3, (e) => ({ ...e, features: { ...e.features, person_links: false } }));
     expect((await screen.findByTestId('links-off')).textContent).toBe('Person links are turned off in Event settings.');
     expect(screen.queryByTestId('link-create')).toBeNull();
     expect(screen.queryAllByTestId('link-row')).toHaveLength(0);
+    expect(tunnel).not.toHaveBeenCalled();
+    expect(links).not.toHaveBeenCalled();
+  });
+
+  it('visit counts update on the next tunnel check', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const base = mockAdminApi();
+    let visits = 2;
+    const api = mockAdminApi({ links: async (id) => (await base.links(id)).map((l) => ({ ...l, visits })) });
+    await show(api, 'person', 3);
+    await waitFor(() => expect(within(rows()[0]).getByTestId('link-visits').textContent).toBe('2 visits'));
+    visits = 5;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await waitFor(() => expect(within(rows()[0]).getByTestId('link-visits').textContent).toBe('5 visits'));
   });
 });

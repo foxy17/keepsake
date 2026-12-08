@@ -94,4 +94,17 @@ describe('FamilyList', () => {
     // A suggested family has no name field yet.
     expect(within(family(1)).queryByTestId('family-name')).toBeNull();
   });
+
+  it('every family link reads the tunnel and the links once', async () => {
+    const api = mockAdminApi();
+    await api.patchFamily(1, 1, { status: 'accepted' });
+    await api.patchFamily(1, 3, { status: 'accepted' });
+    const tunnel = vi.spyOn(api, 'tunnel');
+    const links = vi.spyOn(api, 'links');
+    await show(api);
+    await waitFor(() => expect(screen.getAllByTestId('link-create')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByTestId('link-create').every((b) => !(b as HTMLButtonElement).disabled)).toBe(true));
+    expect(tunnel).toHaveBeenCalledTimes(1);
+    expect(links).toHaveBeenCalledTimes(1);
+  });
 });

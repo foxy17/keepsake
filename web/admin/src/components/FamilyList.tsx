@@ -1,7 +1,7 @@
 import type { EventAdmin, FamilyPatch, FamilySummary, PersonSummary } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi } from '../api';
-import { LinkList } from './LinkList';
+import { LinkList, type ShareData, useShareData } from './LinkList';
 import { FaceCrop, personName } from './PersonPage';
 import './People.css';
 
@@ -17,6 +17,7 @@ export interface FamilyListProps {
 /** Suggested families to accept or dismiss, and accepted ones to name. */
 export function FamilyList({ event, families, people, onChange }: FamilyListProps) {
   const api = useApi();
+  const share = useShareData(event);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const suggested = families.filter((f) => f.status === 'suggested');
@@ -36,7 +37,7 @@ export function FamilyList({ event, families, people, onChange }: FamilyListProp
     }
   }
 
-  const props = { event, people, busy, patch };
+  const props = { event, people, busy, patch, share };
 
   return (
     <div class="card families">
@@ -95,12 +96,14 @@ function FamilyCard({
   people,
   busy,
   patch,
+  share,
 }: {
   event: EventAdmin;
   family: FamilySummary;
   people: PersonSummary[];
   busy: boolean;
   patch: (id: number, p: FamilyPatch) => Promise<void>;
+  share: ShareData;
 }) {
   // Members merged away or regrouped since the list was read are left out.
   const members = family.person_ids.map((id) => people.find((p) => p.id === id)).filter((p): p is PersonSummary => !!p);
@@ -147,7 +150,7 @@ function FamilyCard({
               }}
             />
           </label>
-          <LinkList event={event} kind="family" targetId={family.id} />
+          <LinkList event={event} kind="family" targetId={family.id} share={share} />
         </>
       ) : (
         <div class="actions">

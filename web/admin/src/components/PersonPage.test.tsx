@@ -145,6 +145,26 @@ describe('PersonPage', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(split).toHaveBeenLastCalledWith(1, { face_ids: [d], to: 'person', person_id: 4 }));
     await waitFor(() => expect(faceIds()).not.toContain(d));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Faces'));
+  });
+
+  it('face ticks are labelled by place and belong to their page', async () => {
+    const api = mockAdminApi();
+    const total = (await api.personFaces(1, 1)).total;
+    expect(total).toBeGreaterThan(60);
+    await show(1, api);
+    await waitFor(() => expect(screen.getAllByTestId('person-face')).toHaveLength(60));
+    const boxes = () => screen.getAllByTestId('person-face').map((f) => within(f).getByRole('checkbox') as HTMLInputElement);
+    expect(boxes()[0].getAttribute('aria-label')).toBe(`Face 1 of ${total}`);
+    fireEvent.click(boxes()[0]);
+    expect((screen.getByTestId('person-not-this') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Next →' }).at(-1)!);
+    await waitFor(() => expect(boxes()[0].getAttribute('aria-label')).toBe(`Face 61 of ${total}`));
+    expect(boxes().some((b) => b.checked)).toBe(false);
+    fireEvent.click(screen.getAllByRole('button', { name: '← Previous' }).at(-1)!);
+    await waitFor(() => expect(boxes()[0].getAttribute('aria-label')).toBe(`Face 1 of ${total}`));
+    expect(boxes()[0].checked).toBe(false);
+    expect((screen.getByTestId('person-not-this') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('marks one of the couple', async () => {

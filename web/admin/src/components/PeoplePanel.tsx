@@ -1,6 +1,6 @@
 import type { EventAdmin, MergeSuggestion, PeopleList, PersonSummary } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import { FamilyList } from './FamilyList';
@@ -38,6 +38,12 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
   const [pending, setPending] = useState<PendingMerge | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // After a merge the picked cards are gone: focus goes to the section heading.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  useEffect(() => {
+    if (focusTick > 0) headingRef.current?.focus();
+  }, [focusTick]);
 
   const data: PeopleList | undefined = list.data;
   const people = data?.people ?? [];
@@ -60,10 +66,17 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
 
   const merge = (m: PendingMerge) =>
     run(async () => {
-      await api.mergePeople(event.id, m.into.id, m.from);
+      try {
+        await api.mergePeople(event.id, m.into.id, m.from);
+      } catch (e) {
+        // Refused (422) or gone: the list may be out of date, so read it again.
+        list.reload();
+        throw e;
+      }
       setSelecting(false);
       setPicked([]);
       list.reload();
+      setFocusTick((n) => n + 1);
     });
 
   const distinct = (s: MergeSuggestion) =>
@@ -141,7 +154,9 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
     <div class="people-panel">
       <div class="card">
         <div class="row space">
-          <h2>People</h2>
+          <h2 ref={headingRef} tabIndex={-1}>
+            People
+          </h2>
           <div class="actions">
             {people.length > 1 && (
               <button
