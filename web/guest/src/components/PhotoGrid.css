@@ -1,0 +1,12 @@
+/* A hidden shot the guest asked to see: a small label in the tile's top-left corner. */
+.tile-hidden {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(20, 18, 16, 0.72);
+  color: #fff;
+  font: 600 0.6875rem/1.2 var(--sans, inherit);
+  pointer-events: none;
+}

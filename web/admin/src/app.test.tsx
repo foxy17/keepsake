@@ -293,7 +293,7 @@ describe('photos', () => {
     await waitFor(() => expect(summary()).toBe('300 photos · 1 not shared'));
     expect(statusText()).toBe('1 photo is no longer shared.');
     // The corner toggle leaves the selection alone.
-    expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
+    expect((screen.getByTestId('photos-exclude-selected') as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(within(tiles()[0]).getByTestId('photo-toggle'));
     await waitFor(() => expect(set).toHaveBeenLastCalledWith(1, { excluded: false, photo_ids: [id], folder: null }));
@@ -313,12 +313,12 @@ describe('photos', () => {
     const button = screen.getByTestId('photos-exclude-selected');
     expect(button.textContent).toBe('Hide 4 photos');
     // None of the four is hidden yet, so there is nothing to share again.
-    expect(screen.queryByTestId('photos-include-selected')).toBeNull();
+    expect((screen.getByTestId('photos-include-selected') as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(button);
     const ids = all.slice(1, 5).map(idOf);
     await waitFor(() => expect(set).toHaveBeenCalledWith(1, { excluded: true, photo_ids: ids, folder: null }));
-    await waitFor(() => expect(screen.queryByTestId('photos-exclude-selected')).toBeNull());
+    await waitFor(() => expect((screen.getByTestId('photos-exclude-selected') as HTMLButtonElement).disabled).toBe(true));
     await waitFor(() => expect(summary()).toBe('300 photos · 4 not shared'));
     // The range holds the mock's cover (photo 3), so the cover is withdrawn too.
     expect(statusText()).toBe('4 photos are no longer shared. The cover photo was one of them, so this event has no cover now.');
@@ -371,7 +371,7 @@ describe('photos', () => {
     fireEvent.click(all[2]);
     expect(screen.getByTestId('photos-exclude-selected').textContent).toBe('Hide 1 photo');
     fireEvent.click(screen.getByTestId('photos-clear'));
-    expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
+    expect((screen.getByTestId('photos-exclude-selected') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('select all on page, then share again', async () => {
@@ -401,7 +401,7 @@ describe('photos', () => {
     fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-next'));
     await waitFor(() => expect(photos).toHaveBeenLastCalledWith(1, expect.objectContaining({ offset: 60, limit: 60 })));
     await waitFor(() => expect(idOf(tiles()[0])).toBe(61));
-    expect(screen.queryByTestId('photos-exclude-selected')).toBeNull();
+    expect((screen.getByTestId('photos-exclude-selected') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-prev'));
     await waitFor(() => expect(idOf(tiles()[0])).toBe(1));
   });

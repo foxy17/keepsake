@@ -1,0 +1,37 @@
+/* A collapsed burst's tile: the tile fills the cell and the "+N similar" control sits on its lower edge. */
+.tile-cell {
+  position: relative;
+  min-width: 0;
+}
+
+.similar-stack {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(20, 18, 16, 0.72);
+  color: #fff;
+  font: 600 0.75rem/1 var(--sans, inherit);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* A 44px tap target around the visible pill. */
+.similar-stack::before {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+
+.similar-stack[aria-expanded='true'] {
+  background: var(--accent, #333);
+  color: var(--on-accent, #fff);
+}
+
+.similar-stack:focus-visible {
+  outline: 3px solid var(--focus, currentColor);
+  outline-offset: 2px;
+}

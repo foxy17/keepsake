@@ -1,0 +1,49 @@
+/* Hide and Share keep one width whatever their count says, so the buttons after them stay put. */
+.photos-sel-action {
+  min-width: 9.5em;
+}
+
+/* Under the Hidden filter: "Show to guests", or "Shown again by you" with "Hide again", below the tick. */
+.photo-unhide {
+  position: absolute;
+  left: 5px;
+  top: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: calc(100% - 10px);
+}
+.photo-unhide-note {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.75rem;
+  font-weight: 620;
+  pointer-events: none;
+}
+.photo-unhide-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: rgba(43, 38, 35, 0.88);
+  color: #fff;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 620;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.photo-unhide-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.photo-unhide-btn:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.photo-unhide-btn:disabled {
+  cursor: progress;
+}
