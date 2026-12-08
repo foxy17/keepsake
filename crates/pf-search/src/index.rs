@@ -117,6 +117,33 @@ impl EventIndex {
         sorted(best)
     }
 
+    /// The `k` stored faces nearest to `query` by cosine, best first. Equal cosines go to the
+    /// lower face id; a NaN score never makes the list.
+    pub fn nearest_faces(&self, query: &[f32], k: usize) -> Vec<(FaceId, PhotoId, f32)> {
+        if k == 0 || self.is_empty() {
+            return Vec::new();
+        }
+        let scores = self.scores(query);
+        let mut top: Vec<(f32, usize)> = scores
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.is_nan())
+            .map(|(i, &s)| (s, i))
+            .collect();
+        let by_rank = |a: &(f32, usize), b: &(f32, usize)| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| self.face_ids[a.1].cmp(&self.face_ids[b.1]))
+        };
+        if top.len() > k {
+            top.select_nth_unstable_by(k - 1, by_rank);
+            top.truncate(k);
+        }
+        top.sort_unstable_by(by_rank);
+        top.into_iter()
+            .map(|(s, i)| (self.face_ids[i], self.photo_ids[i], s))
+            .collect()
+    }
+
     /// Cosine score of every face against `query`, in storage order.
     fn scores(&self, query: &[f32]) -> Vec<f32> {
         assert_eq!(query.len(), EMBED_DIM, "query length");

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use pf_core::config::{EMBED_DIM, MAX_DECODE_PIXELS};
 use pf_core::sources::is_upload;
-use pf_core::types::{AnalyzeOpts, EventId, PhotoId};
+use pf_core::types::{AnalyzeOpts, EventId, FaceId, PhotoId};
 use pf_core::{Error, FaceAnalyzer, FaceGrader, InferenceGate, Result};
 use pf_imaging::RgbImage;
 use pf_search::SearchRegistry;
@@ -25,9 +25,10 @@ use pf_store::{IndexErrorRow, NewFace, NewPhoto, Store};
 use tokio::sync::Notify;
 
 use crate::manager::JobCell;
+use crate::people::{self, KnownPeople};
 use crate::scan::{mtime_ms, source_path};
 use crate::signals::{face_signals, photo_signals};
-use crate::{FileEntry, cache_paths, full_copy_path};
+use crate::{FileEntry, cache_paths, ensure_index_loaded, full_copy_path};
 
 /// A one-way stop signal that async code can wait on.
 #[derive(Debug, Default)]
@@ -99,6 +100,8 @@ pub(crate) struct RunCtx {
     pub folder_lost: AtomicBool,
     /// A photo was added to or removed from the event: bursts need regrouping.
     pub changed: AtomicBool,
+    /// Who the grouped faces belong to, for live attaching; shared by the workers.
+    pub people: Mutex<KnownPeople>,
 }
 
 enum Step {
@@ -141,7 +144,7 @@ pub(crate) async fn run(ctx: Arc<RunCtx>) {
 }
 
 /// Gate → read → decode + derivatives → gate → analyze + signals → insert → cache files →
-/// registry.
+/// registry → people (live attach).
 async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Failure> {
     // Cheap early yield so a selfie burst does not compete with full-size decodes.
     if !wait_gate(&ctx.gate, &ctx.cancel).await {
@@ -257,11 +260,36 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
         if let Some(old) = work.replaces {
             remove_cache_files(&ctx.cache_dir, ctx.event, old);
         }
+        // The photo is indexed whatever happens here; the next regroup groups its faces.
+        if let Err(err) = attach(&ctx, photo, &face_ids, &faces) {
+            tracing::warn!(
+                "could not give the faces of photo {photo} of event {} a person: {err}",
+                ctx.event
+            );
+        }
         Ok(())
     })
     .await
     .map_err(Failure::Environment)?;
     Ok(Step::Indexed)
+}
+
+/// Gives the new faces of `photo` (already in the search index) a person where one is near.
+fn attach(ctx: &RunCtx, photo: PhotoId, ids: &[FaceId], faces: &[NewFace]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // Read now, not at the start of the run: the owner may switch people off or correct
+    // someone while it runs.
+    let event = ctx.store.get_event(ctx.event)?.ok_or(Error::NotFound)?;
+    if !event.features.people_enabled {
+        return Ok(());
+    }
+    let index = ensure_index_loaded(&ctx.store, &ctx.registry, ctx.event)?;
+    let pairs: Vec<(FaceId, &NewFace)> = ids.iter().copied().zip(faces).collect();
+    // `attach_new` read-locks the index only while it looks for neighbours.
+    let mut known = ctx.people.lock();
+    people::attach_new(&ctx.store, &index, &event, photo, &pairs, &mut known)
 }
 
 /// A decoded photo with what was made from it.

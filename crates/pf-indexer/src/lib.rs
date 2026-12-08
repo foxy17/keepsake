@@ -17,6 +17,12 @@
 //! face landmarks, pose, size, blur and, with the extra models, eyes, quality and smile), and
 //! after every pass that changed the event's photos it regroups bursts ([`recompute_cleanup`]).
 //!
+//! People: while indexing, each new face is given at once the person of its nearest grouped
+//! neighbour when one is close enough, and after every pass that changed the event's photos (and
+//! every backfill that analysed one) the event's people are regrouped in the background
+//! ([`IndexManager::regroup`]): clustered again from every face, with the owner's corrections
+//! kept. Neither runs while the event's people grouping is off.
+//!
 //! An event's photos come from two sources: its photo folder (read-only), and the guest uploads
 //! the owner approved, which live in the data folder under `.keepsake-uploads/`
 //! (`pf_core::sources`). Indexing, the rebuild and the backfill all read from both.
@@ -33,6 +39,7 @@
 mod analyse;
 mod cleanup;
 mod manager;
+mod people;
 mod progress;
 mod rebuild;
 mod scan;
