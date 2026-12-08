@@ -118,6 +118,11 @@ fn ids(faces: &[FaceId], idx: &[usize]) -> Vec<FaceId> {
     idx.iter().map(|&i| faces[i]).collect()
 }
 
+/// The largest face id a regroup reading now would see.
+fn cut(s: &Store, ev: EventId) -> FaceId {
+    s.people_inputs(ev).unwrap().max_face_id
+}
+
 fn rev(s: &Store, ev: EventId) -> i64 {
     s.get_event(ev).unwrap().unwrap().people_rev
 }
@@ -133,7 +138,7 @@ fn group_with(s: &Store, ev: EventId, faces: &[FaceId], families: &[Vec<usize>])
         faces: ids(faces, idx),
     });
     let out = s
-        .apply_grouping(ev, rev(s, ev), &groups, &[], families, 10)
+        .apply_grouping(ev, rev(s, ev), cut(s, ev), &groups, &[], families, 10)
         .unwrap()
         .expect("fresh revision");
     [out[0], out[1], out[2]]
@@ -271,6 +276,7 @@ fn apply_grouping_creates_people_and_assigns_faces() {
     let before = s.people_inputs(ev).unwrap();
     assert_eq!(before.rev, 0);
     assert_eq!(before.faces.len(), 7);
+    assert_eq!(before.max_face_id, *faces.iter().max().unwrap());
     assert!(before.people.is_empty());
     assert!(before.faces.iter().all(|f| f.person_id.is_none()));
     assert!(before.faces.iter().all(|f| f.signals.is_some()));
@@ -281,7 +287,15 @@ fn apply_grouping_creates_people_and_assigns_faces() {
         faces: ids(&faces, idx),
     });
     let out = s
-        .apply_grouping(ev, 0, &groups, &[(0, 2, 0.42)], &[vec![1, 0]], 10)
+        .apply_grouping(
+            ev,
+            0,
+            cut(&s, ev),
+            &groups,
+            &[(0, 2, 0.42)],
+            &[vec![1, 0]],
+            10,
+        )
         .unwrap()
         .expect("fresh revision");
     assert_eq!(out.len(), 3);
@@ -346,7 +360,7 @@ fn faces_in_no_group_lose_their_person() {
         },
     ];
     let out = s
-        .apply_grouping(ev, rev(&s, ev), &groups, &[], &[], 20)
+        .apply_grouping(ev, rev(&s, ev), cut(&s, ev), &groups, &[], &[], 20)
         .unwrap()
         .unwrap();
     assert_eq!(out, vec![a, b]);
@@ -368,7 +382,7 @@ fn unpinned_people_without_faces_are_deleted_and_pinned_ones_stay() {
         person: Some(a),
         faces: ids(&faces, &A),
     }];
-    s.apply_grouping(ev, rev(&s, ev), &groups, &[], &[], 30)
+    s.apply_grouping(ev, rev(&s, ev), cut(&s, ev), &groups, &[], &[], 30)
         .unwrap()
         .unwrap();
     let listed: Vec<i64> = s
@@ -403,7 +417,15 @@ fn a_stale_regroup_writes_nothing() {
         faces: faces.clone(),
     }];
     let out = s
-        .apply_grouping(ev, inputs.rev, &groups, &[(0, 0, 0.9)], &[vec![0]], 40)
+        .apply_grouping(
+            ev,
+            inputs.rev,
+            inputs.max_face_id,
+            &groups,
+            &[(0, 0, 0.9)],
+            &[vec![0]],
+            40,
+        )
         .unwrap();
     assert_eq!(out, None);
     assert_eq!(rev(&s, ev), inputs.rev + 1);
@@ -513,6 +535,7 @@ fn pins_hold_at_most_the_strongest_faces() {
         .apply_grouping(
             ev,
             0,
+            cut(&s, ev),
             &[GroupWrite {
                 person: None,
                 faces: faces.clone(),
@@ -707,7 +730,15 @@ fn distinct_pairs_are_stored_once_and_drop_their_suggestion() {
         faces: ids(&faces, idx),
     });
     let out = s
-        .apply_grouping(ev, 0, &groups, &[(1, 0, 0.5), (0, 2, 0.4)], &[], 1)
+        .apply_grouping(
+            ev,
+            0,
+            cut(&s, ev),
+            &groups,
+            &[(1, 0, 0.5), (0, 2, 0.4)],
+            &[],
+            1,
+        )
         .unwrap()
         .unwrap();
     let [a, b, c] = [out[0], out[1], out[2]];
@@ -733,9 +764,17 @@ fn distinct_pairs_are_stored_once_and_drop_their_suggestion() {
             faces: ids(&faces, idx),
         })
         .collect::<Vec<_>>();
-    s.apply_grouping(ev, rev(&s, ev), &groups, &[(0, 1, 0.6)], &[], 2)
-        .unwrap()
-        .unwrap();
+    s.apply_grouping(
+        ev,
+        rev(&s, ev),
+        cut(&s, ev),
+        &groups,
+        &[(0, 1, 0.6)],
+        &[],
+        2,
+    )
+    .unwrap()
+    .unwrap();
     assert!(s.list_merge_suggestions(ev).unwrap().is_empty());
 }
 
@@ -804,7 +843,7 @@ fn person_photo_filters() {
         });
     }
     let out = s
-        .apply_grouping(ev, 0, &groups, &[], &[], 1)
+        .apply_grouping(ev, 0, cut(&s, ev), &groups, &[], &[], 1)
         .unwrap()
         .unwrap();
     let (a, b, c) = (out[0], out[1], out[2]);
@@ -959,7 +998,7 @@ fn suggested_families_are_replaced_but_decisions_stay() {
                 faces: ids(&faces, idx),
             })
             .collect();
-        s.apply_grouping(ev, rev(&s, ev), &groups, &[], families, 2)
+        s.apply_grouping(ev, rev(&s, ev), cut(&s, ev), &groups, &[], families, 2)
             .unwrap()
             .unwrap();
     };
@@ -1168,7 +1207,7 @@ fn a_face_attached_after_the_read_keeps_its_person() {
             faces: ids(&faces, &B),
         },
     ];
-    s.apply_grouping(ev, inputs.rev, &groups, &[], &[], 2)
+    s.apply_grouping(ev, inputs.rev, inputs.max_face_id, &groups, &[], &[], 2)
         .unwrap()
         .unwrap();
     assert_eq!(

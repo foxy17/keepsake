@@ -65,6 +65,9 @@ pub struct PinRow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeopleInputs {
     pub rev: i64,
+    /// The largest face id read (0 when the event has no face). Pass it back to
+    /// [`Store::apply_grouping`]: faces above it were indexed after this read.
+    pub max_face_id: FaceId,
     /// In face id order.
     pub faces: Vec<FaceFeat>,
     /// In id order.
@@ -410,39 +413,6 @@ fn link_live(conn: &Connection, id: i64) -> Result<bool> {
     .db()
 }
 
-/// Connection-local memory of the last [`Store::people_inputs`] per event: its revision and the
-/// largest face id it read. A TEMP table, so nothing is written to the database file; the
-/// regroup job reads and applies one event at a time, so the last read is its own.
-fn reads_table(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "CREATE TEMP TABLE IF NOT EXISTS people_reads (
-             event_id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, max_face INTEGER NOT NULL)",
-    )
-    .db()
-}
-
-fn record_read(conn: &Connection, event: EventId, rev: i64, max_face: FaceId) -> Result<()> {
-    reads_table(conn)?;
-    conn.execute(
-        "INSERT OR REPLACE INTO temp.people_reads (event_id, rev, max_face) VALUES (?1, ?2, ?3)",
-        [event, rev, max_face],
-    )
-    .db()?;
-    Ok(())
-}
-
-/// The largest face id the last read of `event` at revision `rev` returned.
-fn read_cut(conn: &Connection, event: EventId, rev: i64) -> Result<Option<FaceId>> {
-    reads_table(conn)?;
-    conn.query_row(
-        "SELECT max_face FROM temp.people_reads WHERE event_id = ?1 AND rev = ?2",
-        [event, rev],
-        |r| r.get(0),
-    )
-    .optional()
-    .db()
-}
-
 /// One face of a photo: its person and whether it is a main subject.
 #[derive(Clone, Copy, Debug)]
 struct Spot {
@@ -601,14 +571,9 @@ impl Store {
                 .db()?;
             rows.collect::<rusqlite::Result<Vec<_>>>().db()?
         };
-        record_read(
-            &conn,
-            event,
-            rev,
-            faces.iter().map(|f| f.id).max().unwrap_or(0),
-        )?;
         Ok(PeopleInputs {
             rev,
+            max_face_id: faces.iter().map(|f| f.id).max().unwrap_or(0),
             faces,
             people,
             pins,
@@ -626,14 +591,15 @@ impl Store {
     /// range is `Invalid("invalid")`. A merge pair marked distinct is not stored; a family of
     /// fewer than two people is skipped. Does not change `people_rev`.
     ///
-    /// "Faces in no group" are the faces the matching [`Store::people_inputs`] read: up to the
-    /// largest face id it returned at revision `expect_rev`. A face indexed and attached live
-    /// after that read keeps its person until the next regroup reads it. Without such a read
-    /// on this connection (a direct call), every face of the event counts.
+    /// "Faces in no group" are the faces the regroup read: those with an id up to
+    /// `max_face_id` (the [`PeopleInputs::max_face_id`] of its read). A face indexed and
+    /// attached live after that read keeps its person until the next regroup reads it.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_grouping(
         &self,
         event: EventId,
         expect_rev: i64,
+        max_face_id: FaceId,
         groups: &[GroupWrite],
         merge_pairs: &[(usize, usize, f32)],
         families: &[Vec<usize>],
@@ -664,11 +630,10 @@ impl Store {
 
         // Only faces the regroup could have read lose their person: a face indexed (and
         // attached live) after `people_inputs` has a higher id than any face it read.
-        let cut = read_cut(&tx, event, expect_rev)?.unwrap_or(i64::MAX);
         tx.execute(
             "UPDATE faces SET person_id = NULL
              WHERE event_id = ?1 AND person_id IS NOT NULL AND id <= ?2",
-            [event, cut],
+            [event, max_face_id],
         )
         .db()?;
         {
@@ -1505,6 +1470,7 @@ mod tests {
             .apply_grouping(
                 ev,
                 0,
+                faces[0],
                 &[GroupWrite {
                     person: None,
                     faces: faces.clone(),
