@@ -1,4 +1,6 @@
-//! `POST /enter`: name, optional contact and the event password give a session cookie.
+//! `POST /enter`: name, optional contact and the event password give a session cookie. With
+//! `link` (the `?k=` token of a person or family link), the guest row remembers the link and
+//! its photos may be opened at once ([`super::link`]).
 
 use std::time::{Duration, Instant};
 
@@ -22,7 +24,8 @@ const NAME_MAX_CHARS: usize = 80;
 const CONTACT_MAX_CHARS: usize = 120;
 
 /// Checks, in order: event status, link expiry, the failed-password limit for (IP, event), name
-/// and contact, then the password. Only wrong passwords count toward the limit.
+/// and contact, the password, then the person or family link (410 `link_gone` when it is not
+/// live; no guest row is made). Only wrong passwords count toward the limit.
 pub(super) async fn enter(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
@@ -120,6 +123,19 @@ pub(super) async fn enter(
         ));
     }
 
+    // After the password, so a wrong password says nothing about the link.
+    let link = match req.link.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        None => None,
+        Some(token) => {
+            let (event, token) = (ev.clone(), token.to_string());
+            let link = db(&state, move |s| {
+                super::link::live_by_token(s, &event, &token)
+            })
+            .await?;
+            Some(link.ok_or_else(super::link::link_gone)?.id)
+        }
+    };
+
     let (token, token_hash) = new_token();
     let new_guest = NewGuest {
         event_id: ev.id,
@@ -131,11 +147,28 @@ pub(super) async fn enter(
         country: client.country.clone(),
         user_agent: (!client.user_agent.is_empty()).then(|| client.user_agent.clone()),
         now: now(),
-        link_id: None,
+        link_id: link,
     };
     let guest = db(&state, move |s| s.create_guest(new_guest)).await?;
-    let entry = super::log_entry(ev.id, Some(guest.id), LogKind::Enter, json!({}), &client);
+    let detail = match link {
+        Some(link) => json!({ "link_id": link }),
+        None => json!({}),
+    };
+    let entry = super::log_entry(ev.id, Some(guest.id), LogKind::Enter, detail, &client);
     log(&state, entry).await;
+    let link_label = match link {
+        Some(link) => {
+            let event = ev.clone();
+            let (label, (ids, stamp)) = db(&state, move |s| {
+                let set = super::link::photo_set(s, &event, link)?;
+                Ok((super::link::live_label(s, &event, Some(link))?, set))
+            })
+            .await?;
+            state.guest_mem.set_link_allowed_at(guest.id, ids, stamp);
+            label
+        }
+        None => None,
+    };
 
     let jar = jar.add(guest_cookie(&ev.slug, token, client.https));
     Ok((
@@ -144,7 +177,7 @@ pub(super) async fn enter(
             name,
             has_selfie: false,
             family_count: None,
-            link_label: None,
+            link_label,
         }),
     ))
 }

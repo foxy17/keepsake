@@ -309,6 +309,9 @@ fn guest_code_uses_only_shared_photo_queries() {
         ("thumbs.rs", include_str!("../thumbs.rs")),
         ("collapse.rs", include_str!("../collapse.rs")),
         ("uploads.rs", include_str!("../uploads.rs")),
+        ("family.rs", include_str!("../family.rs")),
+        ("link.rs", include_str!("../link.rs")),
+        ("not_me.rs", include_str!("../not_me.rs")),
     ] {
         for banned in [
             ".get_photo(",

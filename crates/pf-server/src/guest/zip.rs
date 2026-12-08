@@ -55,7 +55,9 @@ use tokio_util::io::ReaderStream;
 
 use super::images::downloads_disabled;
 use super::original::{Opened, open_converted, open_original};
-use super::{SlugPath, invalid, is_inside, log, log_entry, may_open, page_or_json, with_jpg_ext};
+use super::{
+    SlugPath, accessible_photos, invalid, is_inside, log, log_entry, page_or_json, with_jpg_ext,
+};
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db};
@@ -146,23 +148,19 @@ async fn start(
     let requested = parse_ids(&form.ids);
 
     // Ids of other events, unknown ids and photos that are not shared drop out here; the
-    // allowed set does the rest.
+    // access rule does the rest.
     let event_id = session.event.id;
-    let photos = db(&state, move |s| {
+    let ids = db(&state, move |s| {
         // Filter in memory first, so a form stuffed with made-up ids costs one query, not
         // one lookup per id.
         let shared: HashSet<PhotoId> = s.list_shared_photo_ids(event_id)?.into_iter().collect();
-        let ids: Vec<PhotoId> = requested
+        Ok(requested
             .into_iter()
             .filter(|id| shared.contains(id))
-            .collect();
-        s.get_shared_photos_by_ids(event_id, &ids)
+            .collect::<Vec<PhotoId>>())
     })
     .await?;
-    let photos: Vec<_> = photos
-        .into_iter()
-        .filter(|p| may_open(&state, &session, p.id))
-        .collect();
+    let photos = accessible_photos(&state, &session, &ids).await?;
 
     let photo_dir = PathBuf::from(&session.event.photo_dir);
     let uploads_dir = state.uploads_dir();
