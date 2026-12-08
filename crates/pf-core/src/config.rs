@@ -122,6 +122,12 @@ pub const UPLOAD_MAX_MB_LIMIT: u32 = 90;
 pub const UPLOAD_BODY_HARD_MAX: usize = 96_000_000;
 /// Uploads being received at once, server-wide. Each holds one tunnel slot for its whole transfer.
 pub const UPLOADS_IN_FLIGHT_MAX: usize = 4;
+/// An event takes no new guest upload while this many wait for the owner.
+pub const UPLOADS_PENDING_EVENT_MAX: u32 = 500;
+/// No guest upload is taken while the data folder's disk has less free space than this.
+pub const UPLOAD_FREE_SPACE_MIN: u64 = 2 * 1024 * 1024 * 1024;
+/// An upload that sends nothing for this long is dropped, freeing its slot.
+pub const UPLOAD_CHUNK_IDLE_SECS: u64 = 30;
 
 // ---------------------------------------------------------------- people (phase 2)
 

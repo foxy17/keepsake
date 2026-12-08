@@ -162,6 +162,9 @@ describe('createUploadQueue', () => {
       [403, 'uploads_closed', 'Adding photos has closed for this album.'],
       [403, 'uploads_off', 'Adding photos is not turned on for this album.'],
       [409, 'upload_limit', 'You have added the most photos this album allows (50).'],
+      [409, 'upload_limit', 'This album has as many photos waiting as it can take. Please try again later.'],
+      [503, 'storage_full', 'There is no room for more photos right now.'],
+      [503, 'storage_full', ''],
       [401, 'unauthorized', ''],
     ] as const) {
       const f = fakeApi();
@@ -309,7 +312,8 @@ describe('uploadErrorMessage', () => {
     expect(uploadErrorMessage(new ApiError(0, 'network', 'network error'))).toBe(
       "We can't reach the gallery. Check your connection and try again.",
     );
-    for (const code of ['uploads_off', 'uploads_closed', 'upload_limit', 'bad_image', 'busy']) {
+    expect(uploadErrorMessage(new ApiError(503, 'storage_full', ''))).toBe('There is no room for more photos right now.');
+    for (const code of ['uploads_off', 'uploads_closed', 'upload_limit', 'bad_image', 'busy', 'storage_full']) {
       const text = uploadErrorMessage(new ApiError(400, code, ''));
       expect(text).not.toBe('Something went wrong. Please try again.');
       expect(text).not.toContain('—');

@@ -39,6 +39,7 @@ time.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }
 tempfile.workspace = true
 jpeg-encoder.workspace = true
 zip.workspace = true

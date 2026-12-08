@@ -2,6 +2,7 @@
 //! per guest), plus the content sniff and the file names uploads are stored and exported under.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pf_core::config::UPLOADS_IN_FLIGHT_MAX;
@@ -10,10 +11,15 @@ use pf_core::types::GuestId;
 /// The folder approved uploads are put under in a guest's zip and in an export.
 pub const GUEST_UPLOADS_DIR: &str = "Guest uploads";
 
+/// Reads the free space of the disk a folder is on; `None` when it cannot be told.
+pub type FreeSpace = fn(&Path) -> Option<u64>;
+
 /// Admits guest uploads while they are being received.
 #[derive(Debug)]
 pub struct UploadGate {
     guests: Mutex<HashSet<GuestId>>,
+    /// [`free_space`], or a stand-in set by a test.
+    free_space: Mutex<FreeSpace>,
 }
 
 /// Why [`UploadGate::try_enter`] said no.
@@ -36,7 +42,25 @@ impl UploadGate {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             guests: Mutex::new(HashSet::new()),
+            free_space: Mutex::new(free_space),
         })
+    }
+
+    /// Free bytes on the disk `dir` is on; `None` when that cannot be told.
+    pub fn free_space(&self, dir: &Path) -> Option<u64> {
+        let read = *self
+            .free_space
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        read(dir)
+    }
+
+    /// Replaces how free space is read (tests).
+    pub fn set_free_space(&self, read: FreeSpace) {
+        *self
+            .free_space
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = read;
     }
 
     /// Locks the set, carrying on if a panicking thread poisoned it (the set is always valid).
@@ -68,6 +92,89 @@ impl UploadGate {
 impl Drop for UploadPermit {
     fn drop(&mut self) {
         self.gate.guests().remove(&self.guest);
+    }
+}
+
+/// Free bytes for an unprivileged user on the disk `dir` is on. `None` when `dir` does not
+/// exist, the system cannot say, or on a platform this does not cover (the check is then
+/// skipped).
+pub fn free_space(dir: &Path) -> Option<u64> {
+    if !dir.is_dir() {
+        return None;
+    }
+    sys::free_space(dir)
+}
+
+#[cfg(windows)]
+mod sys {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_to_caller: *mut u64,
+            total: *mut u64,
+            total_free: *mut u64,
+        ) -> i32;
+    }
+
+    pub(super) fn free_space(dir: &Path) -> Option<u64> {
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0u64;
+        // SAFETY: `wide` is NUL-terminated and outlives the call; the out pointers are valid
+        // `u64`s or null, which the function allows for the two totals.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(free)
+    }
+}
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+mod sys {
+    use std::ffi::{CString, c_char, c_int};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    /// The leading fields of `struct statvfs` on 64-bit Linux (glibc and musl agree on them:
+    /// two `unsigned long`, then the 64-bit block counts), with room for the rest.
+    #[repr(C)]
+    #[derive(Default)]
+    struct StatVfs {
+        _bsize: u64,
+        frsize: u64,
+        _blocks: u64,
+        _bfree: u64,
+        bavail: u64,
+        _rest: [u64; 16],
+    }
+
+    unsafe extern "C" {
+        fn statvfs(path: *const c_char, buf: *mut StatVfs) -> c_int;
+    }
+
+    pub(super) fn free_space(dir: &Path) -> Option<u64> {
+        let path = CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let mut buf = StatVfs::default();
+        // SAFETY: `path` is NUL-terminated; `buf` is larger than the system's `struct statvfs`.
+        let ok = unsafe { statvfs(path.as_ptr(), &mut buf) } == 0;
+        ok.then(|| buf.bavail.saturating_mul(buf.frsize.max(1)))
+    }
+}
+
+#[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
+mod sys {
+    use std::path::Path;
+
+    pub(super) fn free_space(_dir: &Path) -> Option<u64> {
+        None
     }
 }
 

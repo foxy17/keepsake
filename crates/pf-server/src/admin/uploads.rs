@@ -764,7 +764,9 @@ mod tests {
         let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
         assert_eq!(archive.len(), 1, "no MISSING.txt");
         let mut entry = archive.by_index(0).unwrap();
-        assert_eq!(entry.name().unwrap(), format!("Guest uploads/{below}"));
+        // A guest's zip names neither the uploader nor their id.
+        let file = below.rsplit('/').next().unwrap();
+        assert_eq!(entry.name().unwrap(), format!("Guest uploads/{file}"));
         let mut got = Vec::new();
         entry.read_to_end(&mut got).unwrap();
         assert_eq!(got, bytes);
