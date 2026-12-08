@@ -79,11 +79,16 @@ fn emb(person: usize, wobble: u64) -> Vec<f32> {
 
 /// A face about 0.5 from both `a` and `b`'s faces.
 fn bridge(a: usize, b: usize) -> Vec<f32> {
+    bridge_n(a, b, 0)
+}
+
+/// Another face like `bridge(a, b)`, with its own noise.
+fn bridge_n(a: usize, b: usize, wobble: u64) -> Vec<f32> {
     let w = (1.0f32 / 3.0).sqrt();
     mix(
         &[(a, w), (b, w)],
         w,
-        0xB41D_6E00 | (a as u64) << 8 | b as u64,
+        0xB41D_6E00 | (a as u64) << 8 | b as u64 | wobble << 40,
     )
 }
 
@@ -308,14 +313,16 @@ fn a_pin_holds_a_face_and_names_the_group() {
         set((1..=6).chain(11..=16))
     );
 
-    // Joining them would put two faces of one photo together: the pinned face stays.
+    // Joining them would put two faces of one photo together: the pinned face stays, and the
+    // other is left to the unpinned faces.
     faces[9].photo = faces[2].photo;
     let groups = run(&faces);
-    assert_eq!(groups.len(), 1);
+    let seven = groups.iter().find(|g| g.person == Some(7)).unwrap();
     assert_eq!(
-        set(groups[0].faces.iter().copied()),
+        set(seven.faces.iter().copied()),
         set((1..=6).chain(11..=16).filter(|&i| i != 14))
     );
+    assert_ne!(group_of(&groups, 14).and_then(|g| g.person), Some(7));
 }
 
 #[test]
@@ -378,14 +385,65 @@ fn never_keeps_a_face_out() {
     assert_eq!(g.person, None);
     assert_ne!(g.faces, seven.faces);
 
-    // A group that already holds a face refusing 7 does not become 7 later, when a face pinned to
-    // 7 comes along after it.
+    // A face refusing 7 with a lower id than 7's pin does not take 7's look-alikes with it.
     let mut faces = seeds(1, 1, 6);
     faces[0].never = vec![7];
     faces[4].fixed = Some(7);
     let groups = run(&faces);
-    assert_eq!(group_of(&groups, 1).unwrap().person, None);
-    assert_eq!(group_of(&groups, 5).unwrap().person, Some(7));
+    let seven = groups.iter().find(|g| g.person == Some(7)).unwrap();
+    assert_eq!(set(seven.faces.iter().copied()), set(2..=6));
+    assert_ne!(group_of(&groups, 1).and_then(|g| g.person), Some(7));
+}
+
+#[test]
+fn a_face_moved_out_does_not_take_the_persons_look_alikes() {
+    for moved in [1, 15, 30] {
+        let mut faces = seeds(1, 1, 30);
+        for pinned in [10, 20, 25] {
+            faces[pinned - 1].fixed = Some(7);
+        }
+        faces[moved as usize - 1].never = vec![7];
+        let groups = run(&faces);
+        let seven = groups.iter().find(|g| g.person == Some(7)).unwrap();
+        assert_eq!(
+            set(seven.faces.iter().copied()),
+            set((1..=30).filter(|&i| i != moved)),
+            "moved-out face {moved}"
+        );
+    }
+}
+
+#[test]
+fn two_pinned_people_in_one_cluster_split_by_nearest_pin() {
+    let mut faces = seeds(1, 1, 10);
+    faces.extend(seeds(2, 11, 10));
+    // Good bridge faces make one connected cluster of both people.
+    faces.extend((0..4).map(|i| face(21 + i, 21 + i, bridge_n(1, 2, i as u64), Grade::Seed)));
+    for (pin, person) in [(5, 7), (8, 7), (15, 8), (18, 8)] {
+        faces[pin - 1].fixed = Some(person);
+    }
+    for low in [1, 11] {
+        // With no pins it is one person, whichever face comes first.
+        let mut plain = faces.clone();
+        plain.iter_mut().for_each(|f| f.fixed = None);
+        plain[low - 1].id = 0;
+        assert_eq!(run(&plain).len(), 1, "the bridges join both people");
+    }
+    let groups = run(&faces);
+    let seven = groups.iter().find(|g| g.person == Some(7)).unwrap();
+    let eight = groups.iter().find(|g| g.person == Some(8)).unwrap();
+    let (seven, eight) = (
+        set(seven.faces.iter().copied()),
+        set(eight.faces.iter().copied()),
+    );
+    assert!(seven.is_superset(&set(1..=10)), "{seven:?}");
+    assert!(eight.is_superset(&set(11..=20)), "{eight:?}");
+    assert!(seven.is_disjoint(&set(11..=20)) && eight.is_disjoint(&set(1..=10)));
+    let all: BTreeSet<FaceId> = groups
+        .iter()
+        .flat_map(|g| g.faces.iter().copied())
+        .collect();
+    assert_eq!(all, set(1..=24), "every face is grouped");
 }
 
 #[test]

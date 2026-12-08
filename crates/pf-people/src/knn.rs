@@ -11,20 +11,26 @@ const BLOCK: usize = 64;
 
 /// For each vector its `k` nearest others by cosine, best first (the vectors are unit length).
 pub fn knn(embeddings: &[&[f32]], k: usize, threads: usize) -> Vec<Vec<(u32, f32)>> {
-    let n = embeddings.len();
+    // One contiguous copy, rows padded to the longest vector.
+    let dim = embeddings.iter().map(|e| e.len()).max().unwrap_or(0).max(1);
+    let mut flat = vec![0.0f32; embeddings.len() * dim];
+    for (row, e) in flat.chunks_exact_mut(dim).zip(embeddings) {
+        row[..e.len()].copy_from_slice(e);
+    }
+    knn_flat(&flat, dim, k, threads)
+}
+
+/// `knn` over vectors stored back to back, `dim` floats each, used where they are already in one
+/// buffer so no second copy is made.
+pub(crate) fn knn_flat(flat: &[f32], dim: usize, k: usize, threads: usize) -> Vec<Vec<(u32, f32)>> {
+    let dim = dim.max(1);
+    let n = flat.len() / dim;
     let k = k.min(n.saturating_sub(1));
     let mut out = vec![Vec::new(); n];
     if k == 0 {
         return out;
     }
-    // One contiguous copy, rows padded to the longest vector.
-    let dim = embeddings.iter().map(|e| e.len()).max().unwrap_or(0).max(1);
-    let mut flat = vec![0.0f32; n * dim];
-    for (row, e) in flat.chunks_exact_mut(dim).zip(embeddings) {
-        row[..e.len()].copy_from_slice(e);
-    }
     let per = n.div_ceil(threads.clamp(1, n));
-    let flat = &flat;
     std::thread::scope(|scope| {
         for (t, rows) in out.chunks_mut(per).enumerate() {
             scope.spawn(move || {
