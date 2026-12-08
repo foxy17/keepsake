@@ -1120,3 +1120,102 @@ fn not_me_is_per_guest_and_goes_with_the_guest() {
     s.delete_event(ev).unwrap();
     assert!(s.not_me_ids(g1).unwrap().is_empty());
 }
+
+#[test]
+fn a_family_link_lives_only_while_the_family_is_accepted() {
+    let s = store();
+    let (ev, faces) = seed(&s);
+    group_with(&s, ev, &faces, &[vec![0, 2]]);
+    let family = s.list_families(ev).unwrap()[0].id;
+    s.patch_family(ev, family, &family_status(FamilyStatus::Accepted))
+        .unwrap();
+    let link = s.create_link(ev, LinkKind::Family, family, "f", 1).unwrap();
+    assert!(s.link_live(link.id).unwrap());
+    assert!(!s.link_photo_ids(link.id, RATIO).unwrap().is_empty());
+
+    for status in [FamilyStatus::Dismissed, FamilyStatus::Suggested] {
+        s.patch_family(ev, family, &family_status(status)).unwrap();
+        assert!(!s.link_live(link.id).unwrap(), "{status:?}");
+        assert!(s.link_photo_ids(link.id, RATIO).unwrap().is_empty());
+    }
+
+    s.patch_family(ev, family, &family_status(FamilyStatus::Accepted))
+        .unwrap();
+    assert!(s.link_live(link.id).unwrap(), "accepting again revives it");
+    assert_eq!(
+        photo_paths(&s, ev, &s.link_photo_ids(link.id, RATIO).unwrap()),
+        ["a1.jpg", "a2.jpg", "ab.jpg", "c1.jpg"]
+    );
+}
+
+#[test]
+fn a_face_attached_after_the_read_keeps_its_person() {
+    let s = store();
+    let (ev, faces) = seed(&s);
+    let [a, b, c] = group(&s, ev, &faces);
+    let inputs = s.people_inputs(ev).unwrap();
+    let (_, new) = add(&s, ev, "new.jpg", &[face(0, 8, 10.0, 100.0, 0.9)]);
+    s.attach_faces(&[(new[0], a)]).unwrap();
+    // The result computed from `inputs`: A lost its face in a2.jpg, C (the read's newest
+    // face) is in no group.
+    let groups = [
+        GroupWrite {
+            person: Some(a),
+            faces: ids(&faces, &[0, 2]),
+        },
+        GroupWrite {
+            person: Some(b),
+            faces: ids(&faces, &B),
+        },
+    ];
+    s.apply_grouping(ev, inputs.rev, &groups, &[], &[], 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        person_of(&s, ev, new[0]),
+        Some(a),
+        "attached after the read"
+    );
+    assert_eq!(person_of(&s, ev, faces[1]), None, "read and left out");
+    assert_eq!(
+        person_of(&s, ev, faces[6]),
+        None,
+        "the newest face read, left out"
+    );
+    assert!(person(&s, ev, c).is_none());
+    assert_eq!(person(&s, ev, a).unwrap().face_count, 3);
+}
+
+#[test]
+fn merge_drops_pins_that_contradict_into() {
+    let s = store();
+    let (ev, faces) = seed(&s);
+    let [a, b, _] = group(&s, ev, &faces);
+    // b1's face leaves B for A: "is not B" and "is A".
+    s.split_faces(ev, &[faces[4]], SplitTo::Person, Some(a), 1)
+        .unwrap();
+    let b1 = face_keys(&s, ev, &[faces[4]]);
+    assert_eq!(pin_keys(&s, ev, b, false), b1);
+    assert!(pin_keys(&s, ev, a, true).is_superset(&b1));
+
+    s.merge_people(ev, a, &[b]).unwrap();
+    assert!(
+        pin_keys(&s, ev, a, false).is_disjoint(&b1),
+        "into holds no pin against its own face"
+    );
+    assert!(pin_keys(&s, ev, a, true).is_superset(&b1));
+    for k in pin_keys(&s, ev, a, false) {
+        assert!(!pin_keys(&s, ev, a, true).contains(&k), "{k:?}");
+    }
+}
+
+#[test]
+fn merging_into_an_empty_name_takes_the_other_name() {
+    let s = store();
+    let (ev, faces) = seed(&s);
+    let [a, b, _] = group(&s, ev, &faces);
+    s.patch_person(ev, a, &rename("")).unwrap();
+    s.patch_person(ev, b, &rename("Bea")).unwrap();
+    let row = s.merge_people(ev, a, &[b]).unwrap();
+    assert_eq!(row.name.as_deref(), Some("Bea"));
+}

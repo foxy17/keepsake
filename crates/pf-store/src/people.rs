@@ -402,10 +402,44 @@ fn link_live(conn: &Connection, id: i64) -> Result<bool> {
              AND (EXISTS (SELECT 1 FROM persons p
                           WHERE p.id = l.person_id AND p.event_id = l.event_id)
                OR EXISTS (SELECT 1 FROM families fa
-                          WHERE fa.id = l.family_id AND fa.event_id = l.event_id)))",
+                          WHERE fa.id = l.family_id AND fa.event_id = l.event_id
+                            AND fa.status = 'accepted')))",
         [id],
         |r| r.get(0),
     )
+    .db()
+}
+
+/// Connection-local memory of the last [`Store::people_inputs`] per event: its revision and the
+/// largest face id it read. A TEMP table, so nothing is written to the database file; the
+/// regroup job reads and applies one event at a time, so the last read is its own.
+fn reads_table(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS people_reads (
+             event_id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, max_face INTEGER NOT NULL)",
+    )
+    .db()
+}
+
+fn record_read(conn: &Connection, event: EventId, rev: i64, max_face: FaceId) -> Result<()> {
+    reads_table(conn)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO temp.people_reads (event_id, rev, max_face) VALUES (?1, ?2, ?3)",
+        [event, rev, max_face],
+    )
+    .db()?;
+    Ok(())
+}
+
+/// The largest face id the last read of `event` at revision `rev` returned.
+fn read_cut(conn: &Connection, event: EventId, rev: i64) -> Result<Option<FaceId>> {
+    reads_table(conn)?;
+    conn.query_row(
+        "SELECT max_face FROM temp.people_reads WHERE event_id = ?1 AND rev = ?2",
+        [event, rev],
+        |r| r.get(0),
+    )
+    .optional()
     .db()
 }
 
@@ -567,6 +601,12 @@ impl Store {
                 .db()?;
             rows.collect::<rusqlite::Result<Vec<_>>>().db()?
         };
+        record_read(
+            &conn,
+            event,
+            rev,
+            faces.iter().map(|f| f.id).max().unwrap_or(0),
+        )?;
         Ok(PeopleInputs {
             rev,
             faces,
@@ -585,6 +625,11 @@ impl Store {
     /// A group naming a person that is not one of the event's is `NotFound`; an index out of
     /// range is `Invalid("invalid")`. A merge pair marked distinct is not stored; a family of
     /// fewer than two people is skipped. Does not change `people_rev`.
+    ///
+    /// "Faces in no group" are the faces the matching [`Store::people_inputs`] read: up to the
+    /// largest face id it returned at revision `expect_rev`. A face indexed and attached live
+    /// after that read keeps its person until the next regroup reads it. Without such a read
+    /// on this connection (a direct call), every face of the event counts.
     pub fn apply_grouping(
         &self,
         event: EventId,
@@ -617,9 +662,13 @@ impl Store {
         }
         let person_at = |i: usize| ids.get(i).copied().ok_or_else(invalid);
 
+        // Only faces the regroup could have read lose their person: a face indexed (and
+        // attached live) after `people_inputs` has a higher id than any face it read.
+        let cut = read_cut(&tx, event, expect_rev)?.unwrap_or(i64::MAX);
         tx.execute(
-            "UPDATE faces SET person_id = NULL WHERE event_id = ?1 AND person_id IS NOT NULL",
-            [event],
+            "UPDATE faces SET person_id = NULL
+             WHERE event_id = ?1 AND person_id IS NOT NULL AND id <= ?2",
+            [event, cut],
         )
         .db()?;
         {
@@ -804,11 +853,12 @@ impl Store {
                 [into, f],
             )
             .db()?;
-            // Pins `into` already holds are not copied twice.
+            // Pins `into` already holds are not copied twice, and a pin that contradicts one
+            // of `into`'s (the opposite kind for the same face) is dropped: `into`'s stands.
             tx.execute(
                 "DELETE FROM person_pins WHERE person_id = ?2 AND EXISTS (
                      SELECT 1 FROM person_pins q WHERE q.person_id = ?1
-                       AND q.kind = person_pins.kind AND q.rel_path = person_pins.rel_path
+                       AND q.rel_path = person_pins.rel_path
                        AND q.embedding = person_pins.embedding)",
                 [into, f],
             )
@@ -839,7 +889,8 @@ impl Store {
             .db()?;
             tx.execute(
                 "UPDATE persons SET
-                     name = COALESCE(name, (SELECT name FROM persons WHERE id = ?2)),
+                     name = COALESCE(NULLIF(name, ''),
+                                     (SELECT NULLIF(name, '') FROM persons WHERE id = ?2)),
                      is_couple = MAX(is_couple, (SELECT is_couple FROM persons WHERE id = ?2))
                  WHERE id = ?1",
                 [into, f],
@@ -1128,8 +1179,8 @@ impl Store {
         require_person(&conn, event, person)?;
         let spots = spots(
             &conn,
-            "f.photo_id IN (SELECT g.photo_id FROM faces g WHERE g.person_id = ?1)",
-            [person],
+            "f.event_id = ?2 AND f.photo_id IN (SELECT g.photo_id FROM faces g WHERE g.person_id = ?1)",
+            [person, event],
             bg_face_ratio,
         )?;
         let kept: HashSet<PhotoId> = spots
@@ -1315,7 +1366,7 @@ impl Store {
             .db()
     }
 
-    /// Not revoked, and its person or family still exists.
+    /// Not revoked, and its person still exists or its family still exists and is accepted.
     pub fn link_live(&self, link: i64) -> Result<bool> {
         link_live(&self.conn(), link)
     }
@@ -1347,8 +1398,8 @@ impl Store {
             format!("SELECT g.photo_id FROM faces g WHERE g.person_id IN ({people_sql})");
         let spots = spots(
             &conn,
-            &format!("f.photo_id IN ({in_photos})"),
-            [target],
+            &format!("f.event_id = ?2 AND f.photo_id IN ({in_photos})"),
+            [target, row.event_id],
             bg_face_ratio,
         )?;
         let mut stmt = conn
