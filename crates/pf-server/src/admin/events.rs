@@ -699,6 +699,71 @@ mod tests {
         }));
     }
 
+    /// Saving a setting that people are grouped by starts a regroup in the background, and the
+    /// people list is rebuilt from the faces. The fixture's people were written by hand; its
+    /// faces have no analysis signals, so none of them can start a person, and a regroup that
+    /// really ran leaves the list empty. Every other setting leaves the people alone.
+    #[tokio::test]
+    async fn changing_grouping_settings_asks_for_a_regroup() {
+        use super::super::people::tests::{
+            BLUE, GREEN, RED, fixture, group_by_colour, set_features,
+        };
+        use pf_core::api::EventFeaturesPatch;
+
+        let f = fixture().await;
+        let (app, cookie, id) = (&f.app, f.cookie.as_str(), f.ev.id);
+        let people = || async { f.people().await["people"].as_array().unwrap().len() };
+        let regroup_by_hand = || group_by_colour(app, id, &[RED, GREEN, BLUE], &[], &[]);
+        assert_eq!(people().await, 3);
+
+        // Not a grouping setting: no regroup is asked for, the people stay.
+        let runs = app.state.indexer.regroup_runs();
+        assert_accepted(
+            app,
+            cookie,
+            id,
+            json!({"uploads_enabled": true, "cleanup": "collapse_hide"}),
+        )
+        .await;
+        assert!(!app.state.indexer.regrouping(id));
+        assert_eq!(app.state.indexer.regroup_runs(), runs);
+        assert_eq!(people().await, 3);
+
+        // People grouping turned on (it was off, set straight in the store).
+        set_features(
+            app,
+            id,
+            EventFeaturesPatch {
+                people_enabled: Some(false),
+                ..Default::default()
+            },
+        );
+        let changes = [
+            json!({"people_enabled": true}),
+            json!({"people_strictness": "loose"}),
+            json!({"bg_face_ratio": 0.5}),
+        ];
+        for change in changes {
+            regroup_by_hand();
+            assert_eq!(people().await, 3, "{change}: before");
+            let runs = app.state.indexer.regroup_runs();
+            assert_accepted(app, cookie, id, change.clone()).await;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while app.state.indexer.regroup_runs() == runs || app.state.indexer.regrouping(id) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{change}: no regroup ran"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert_eq!(
+                people().await,
+                0,
+                "{change}: the people list was not rebuilt"
+            );
+        }
+    }
+
     async fn delete_event(app: &TestApp, cookie: &str, id: i64) -> StatusCode {
         let req = Request::delete(format!("/admin/api/events/{id}"))
             .header(header::COOKIE, cookie)

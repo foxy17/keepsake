@@ -27,8 +27,6 @@ async function show(api: AdminApi, features: Partial<EventFeatures> = {}) {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  FEATURES_LIVE.people = false;
-  FEATURES_LIVE.cleanupMode = false;
 });
 
 describe('FeatureSettings', () => {
@@ -68,16 +66,8 @@ describe('FeatureSettings', () => {
     await waitFor(() => expect(input.value).toBe(''));
   });
 
-  it('the People group is hidden until it is live', async () => {
-    await show(mockAdminApi());
-    expect(screen.queryByText('People grouping')).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'People' })).toBeNull();
-    expect(screen.queryByLabelText('Cleanup')).toBeNull();
-    expect(screen.getByLabelText('Cleanup strictness')).toBeTruthy();
-    cleanup();
-
-    FEATURES_LIVE.people = true;
-    FEATURES_LIVE.cleanupMode = true;
+  it('the People and Cleanup groups are both shown', async () => {
+    expect(FEATURES_LIVE).toEqual({ people: true, cleanupMode: true });
     await show(mockAdminApi());
     expect(screen.getByRole('heading', { name: 'People' })).toBeTruthy();
     expect(screen.getByLabelText('People grouping')).toBeTruthy();
@@ -85,6 +75,7 @@ describe('FeatureSettings', () => {
     expect(screen.getByLabelText('Guests can add a family member')).toBeTruthy();
     expect(screen.getByLabelText('Person links allowed')).toBeTruthy();
     expect(screen.getByLabelText('Cleanup')).toBeTruthy();
+    expect(screen.getByLabelText('Cleanup strictness')).toBeTruthy();
   });
 
   it('turning uploads on reveals the limits', async () => {

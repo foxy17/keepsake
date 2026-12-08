@@ -4,8 +4,8 @@ import { fromLocalInput, toLocalInput } from '../lib/format';
 import { type Patch, type SaveFeedback, SaveNote } from './EventSettings';
 import './FeatureSettings.css';
 
-/** Which groups are shown. Task 25 turns both on. */
-export const FEATURES_LIVE = { people: false, cleanupMode: false };
+/** Which groups are shown. Both are live since Phase 2. */
+export const FEATURES_LIVE = { people: true, cleanupMode: true };
 
 /** Ends of the "Background faces" slider; the server refuses anything outside them. */
 const BG_RATIO_MIN = 0.1;
