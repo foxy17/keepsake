@@ -765,12 +765,13 @@ mod tests {
             let rules = constraints(&inputs(vec![feat(1, "a.jpg", face.clone())], pins));
             assert_eq!(rules[&1], (Some(5), vec![]));
         }
-        // An `is_not` pin goes to `never`; a pin for another path names nothing.
+        // An `is_not` pin goes to `never`; a pin whose path is gone names nothing unless the same
+        // picture is there under another name (see `a_split_face_stays_split_after_...`).
         let rules = constraints(&inputs(
             vec![feat(1, "a.jpg", face.clone()), feat(2, "b.jpg", one_hot(3))],
             vec![
                 pin(5, false, "a.jpg", face.clone()),
-                pin(6, true, "c.jpg", face.clone()),
+                pin(6, true, "c.jpg", one_hot(7)),
             ],
         ));
         assert_eq!(rules.get(&1), Some(&(None, vec![5])));
@@ -905,5 +906,76 @@ mod tests {
         let after = people(&store, event);
         assert_eq!(after.get(&greta), Some(&renamed), "Greta keeps her photos");
         assert_eq!(after.len(), 2, "no unnamed copy of Greta");
+    }
+
+    /// A photo with one face of embedding `e`; its face id.
+    fn one(store: &Store, event: EventId, rel_path: &str, e: Vec<f32>) -> FaceId {
+        store
+            .insert_photo(
+                NewPhoto {
+                    event_id: event,
+                    rel_path: rel_path.into(),
+                    file_size: 10,
+                    mtime_ms: 1,
+                    width: 400,
+                    height: 200,
+                    indexed_at: 1,
+                    converted: false,
+                    analysis: None,
+                },
+                &[seed_face(0.0, e)],
+            )
+            .unwrap()
+            .1[0]
+    }
+
+    #[test]
+    fn a_split_face_stays_split_after_its_photo_is_renamed() {
+        let (store, event) = store_with_event();
+        // One person in four photos: alike enough to group (0.64), each face its own picture.
+        let face = |k: usize| mix(0.8, 1, 0.6, 10 + k);
+        let mut greta_faces: Vec<FaceId> = (0..3)
+            .map(|k| one(&store, event, &format!("Ceremony/g{k}.jpg"), face(k)))
+            .collect();
+        let split = one(&store, event, "Ceremony/s.jpg", face(3));
+        assert!(regroup_once(&store, event, 2).unwrap());
+        let greta = person_of(&people(&store, event), split).unwrap();
+        assert_eq!(
+            person_of(&people(&store, event), greta_faces[0]),
+            Some(greta)
+        );
+
+        // The owner moves the face to someone new: "is not Greta" and "is the new person".
+        let new = store
+            .split_faces(event, &[split], SplitTo::New, None, 2)
+            .unwrap()
+            .unwrap();
+        assert!(regroup_once(&store, event, 2).unwrap());
+        assert_eq!(people(&store, event)[&new], vec![split]);
+
+        // "Ceremony" is renamed: the same pictures come back with new paths and ids.
+        let old: Vec<PhotoId> = ["g0", "g1", "g2", "s"]
+            .iter()
+            .map(|n| photo_id(&store, event, &format!("Ceremony/{n}.jpg")))
+            .collect();
+        store.delete_photos(&old).unwrap();
+        greta_faces = (0..3)
+            .map(|k| one(&store, event, &format!("1 - Ceremony/g{k}.jpg"), face(k)))
+            .collect();
+        greta_faces.sort_unstable();
+        let renamed = one(&store, event, "1 - Ceremony/s.jpg", face(3));
+
+        assert!(regroup_once(&store, event, 2).unwrap());
+        let after = people(&store, event);
+        assert_eq!(
+            after.get(&new),
+            Some(&vec![renamed]),
+            "the new person keeps the face"
+        );
+        assert_eq!(
+            after.get(&greta),
+            Some(&greta_faces),
+            "Greta does not take it back"
+        );
     }
 }

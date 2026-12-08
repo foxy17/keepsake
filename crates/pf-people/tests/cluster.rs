@@ -789,6 +789,42 @@ fn a_look_alike_never_takes_a_pin_whose_photo_is_gone() {
     assert_eq!(resolve_pins(std::slice::from_ref(&pin), &moved), [Some(2)]);
 }
 
+#[test]
+fn lost_pins_of_different_people_or_kinds_share_the_renamed_face() {
+    let axis = |i: usize| {
+        let mut v = vec![0.0; DIM];
+        v[i] = 1.0;
+        v
+    };
+    // A split wrote "is not 7" and "is 8" on one face; then its photo was renamed.
+    let pin = |person: PersonKey, is: bool| Pin {
+        person,
+        is,
+        rel_path: "Ceremony/x.jpg".into(),
+        embedding: axis(0),
+    };
+    let face = axis(0);
+    let faces: Vec<(FaceId, &str, &[f32])> = vec![(5, "1 - Ceremony/x.jpg", &face)];
+    assert_eq!(
+        resolve_pins(&[pin(7, false), pin(8, true), pin(9, false)], &faces),
+        [Some(5), Some(5), Some(5)]
+    );
+    // Two lost pins of one person and kind still take one face each.
+    assert_eq!(
+        resolve_pins(&[pin(8, true), pin(8, true)], &faces),
+        [Some(5), None]
+    );
+    // A face named by a pin whose photo is still there stays open to other people's lost pins.
+    let kept = Pin {
+        rel_path: "1 - Ceremony/x.jpg".into(),
+        ..pin(7, true)
+    };
+    assert_eq!(
+        resolve_pins(&[kept.clone(), pin(7, true), pin(8, false)], &faces),
+        [Some(5), None, Some(5)]
+    );
+}
+
 // ---- ids, suggestions, live attach ----
 
 #[test]

@@ -26,10 +26,11 @@ pub struct Pin {
 ///
 /// When no face of the event has the pin's `rel_path` any more (the photo was renamed or moved, or
 /// deleted), the pin looks at every face of the event instead, for the same picture under another
-/// name: only at `PIN_MOVED_COSINE_MIN` or more, so a look-alike never takes it. Those pins are
-/// matched one to one: a face already named by a pin whose photo is still there is skipped, and
-/// each face goes to at most one of them, best cosine first (ties: lower face id, then the earlier
-/// pin).
+/// name: only at `PIN_MOVED_COSINE_MIN` or more, so a look-alike never takes it. Among pins of one
+/// person and kind (`is` or `is_not`) those pins are matched one to one: a face already named by
+/// such a pin whose photo is still there is skipped, and each face goes to at most one of them,
+/// best cosine first (ties: lower face id, then the earlier pin). Pins of different people or
+/// kinds may name the same face, as a split's "is not" and "is" pins do.
 pub fn resolve_pins(pins: &[Pin], faces: &[(FaceId, &str, &[f32])]) -> Vec<Option<FaceId>> {
     let mut by_path: HashMap<&str, Vec<(FaceId, Vec<f32>)>> = HashMap::new();
     for &(id, path, emb) in faces {
@@ -57,16 +58,20 @@ pub fn resolve_pins(pins: &[Pin], faces: &[(FaceId, &str, &[f32])]) -> Vec<Optio
         return out;
     }
 
-    // Pins whose photo is gone: every (pin, face) pair at or above the bar, best first.
-    let taken: HashSet<FaceId> = out.iter().flatten().copied().collect();
+    // Pins whose photo is gone: every (pin, face) pair at or above the bar, best first. One face
+    // goes to at most one pin of each person and kind: a split writes "is not" for the source and
+    // "is" for the destination on the same face, and both must find it again.
+    let slot = |i: usize, face: FaceId| (pins[i].person, pins[i].is, face);
+    let mut used: HashSet<(PersonKey, bool, FaceId)> = out
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| f.map(|f| slot(i, f)))
+        .collect();
     let mut pairs: Vec<(f32, FaceId, usize)> = Vec::new();
     for &i in &lost {
         let want = emb_unit(&pins[i].embedding);
         for list in by_path.values() {
             for (id, e) in list {
-                if taken.contains(id) {
-                    continue;
-                }
                 let c = emb_dot(&want, e);
                 if c >= PIN_MOVED_COSINE_MIN {
                     pairs.push((c, *id, i));
@@ -75,11 +80,9 @@ pub fn resolve_pins(pins: &[Pin], faces: &[(FaceId, &str, &[f32])]) -> Vec<Optio
         }
     }
     pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-    let mut used: HashSet<FaceId> = HashSet::new();
     for (_, face, i) in pairs {
-        if out[i].is_none() && !used.contains(&face) {
+        if out[i].is_none() && used.insert(slot(i, face)) {
             out[i] = Some(face);
-            used.insert(face);
         }
     }
     out
