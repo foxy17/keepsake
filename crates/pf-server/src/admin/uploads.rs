@@ -961,8 +961,18 @@ mod tests {
         let photo_dir = PathBuf::from(&f.ev.photo_dir);
         let inside = photo_dir.join("sub");
         std::fs::create_dir_all(&inside).unwrap();
+        // Approving the uploads queued them for indexing, and the indexer writes their
+        // thumbnails into data/cache in the background, possibly while this test runs. Leave
+        // that folder out: what matters is that the refused exports write nothing.
+        let data_dir = f.app.state.cfg.data_dir.clone();
+        let data_files = || -> Vec<PathBuf> {
+            walk(&data_dir)
+                .into_iter()
+                .filter(|p| !p.starts_with(data_dir.join("cache")))
+                .collect()
+        };
         let photos_before = walk(&photo_dir);
-        let data_before = walk(&f.app.state.cfg.data_dir);
+        let data_before = data_files();
         for refused in [&photo_dir, &inside, &f.app.state.cfg.data_dir] {
             let resp = f.export(refused).await;
             assert_eq!(
@@ -974,7 +984,13 @@ mod tests {
             assert_eq!(body_json(resp).await["error"], "invalid");
         }
         assert_eq!(walk(&photo_dir), photos_before);
-        assert_eq!(walk(&f.app.state.cfg.data_dir), data_before);
+        assert_eq!(data_files(), data_before);
+        assert!(
+            !walk(&data_dir)
+                .iter()
+                .any(|p| p.components().any(|c| c.as_os_str() == "Guest uploads")),
+            "an export wrote into the data folder"
+        );
 
         let missing = f.export(&parent.join("not here")).await;
         assert_eq!(missing.status(), StatusCode::UNPROCESSABLE_ENTITY);
