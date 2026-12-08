@@ -1,19 +1,27 @@
 import type { PhotoItem } from '@photofinder/shared';
 import { useEffect, useRef } from 'preact/hooks';
 import { thumbQueue } from '../lib/loadQueue';
-import type { Selection } from '../lib/selection';
+import { flatten, type Selection } from '../lib/selection';
 import type { ThumbStore } from '../lib/thumbStore';
 import { RetryImg } from './RetryImg';
+import { SimilarStack } from './SimilarStack';
 import { Thumb } from './Thumb';
+import './PhotoGrid.css';
 
 interface Props {
+  /** The list's tiles; a collapsed burst's other frames ride in its `similar`. */
   items: PhotoItem[];
+  /** Ids of the tiles whose burst is open: their other frames are shown right after them. */
+  open?: ReadonlySet<number>;
+  /** Opens or closes the burst of the tile with this id. */
+  onToggleBurst?: (id: number) => void;
   thumbUrl(id: number): string;
   /** Loads thumbnails in batches; without one, each tile loads `thumbUrl` itself. */
   store?: ThumbStore | null;
   selecting: boolean;
   selection: Selection;
   hasMore: boolean;
+  /** Opens the viewer at this place in the shown photos (tiles plus the frames of open bursts). */
   onOpen(index: number): void;
   onToggle(id: number): void;
   onLoadMore(): void;
@@ -23,7 +31,10 @@ function markLoaded(e: Event) {
   (e.currentTarget as HTMLImageElement).classList.add('is-loaded');
 }
 
-export function PhotoGrid({ items, thumbUrl, store, selecting, selection, hasMore, onOpen, onToggle, onLoadMore }: Props) {
+const NONE: ReadonlySet<number> = new Set();
+
+export function PhotoGrid(props: Props) {
+  const { items, open = NONE, onToggleBurst, thumbUrl, store, selecting, selection, hasMore, onOpen, onToggle, onLoadMore } = props;
   const sentinel = useRef<HTMLDivElement>(null);
   const loadMore = useRef(onLoadMore);
   loadMore.current = onLoadMore;
@@ -46,9 +57,9 @@ export function PhotoGrid({ items, thumbUrl, store, selecting, selection, hasMor
   return (
     <>
       <div class={`grid${selecting ? ' is-selecting' : ''}`}>
-        {items.map((p, i) => {
+        {flatten(items, open).map((p, i) => {
           const picked = selecting && selection.has(p.id);
-          return (
+          const tile = (
             <button
               key={p.id}
               type="button"
@@ -56,7 +67,7 @@ export function PhotoGrid({ items, thumbUrl, store, selecting, selection, hasMor
               data-testid="photo-tile"
               data-photo-id={p.id}
               aria-pressed={selecting ? picked : undefined}
-              aria-label={`Photo ${i + 1}`}
+              aria-label={`Photo ${i + 1}${p.hidden ? ', hidden' : ''}`}
               onClick={() => (selecting ? onToggle(p.id) : onOpen(i))}
             >
               {store ? (
@@ -64,6 +75,11 @@ export function PhotoGrid({ items, thumbUrl, store, selecting, selection, hasMor
               ) : (
                 // Queued, not loading="lazy": a few at a time, so a page of tiles stays under the tunnel's request cap.
                 <RetryImg src={thumbUrl(p.id)} queue={thumbQueue} alt="" decoding="async" onLoad={markLoaded} />
+              )}
+              {p.hidden && (
+                <span class="tile-hidden" aria-hidden="true">
+                  Hidden
+                </span>
               )}
               {selecting && (
                 <span class="tile-check" aria-hidden="true">
@@ -73,6 +89,15 @@ export function PhotoGrid({ items, thumbUrl, store, selecting, selection, hasMor
                 </span>
               )}
             </button>
+          );
+          const similar = p.similar?.length ?? 0;
+          if (similar === 0 || !onToggleBurst) return tile;
+          // A collapsed burst: the tile and its "+N similar" control side by side, since a button can't hold another.
+          return (
+            <div key={p.id} class="tile-cell">
+              {tile}
+              <SimilarStack count={similar} open={open.has(p.id)} onToggle={() => onToggleBurst(p.id)} />
+            </div>
           );
         })}
       </div>

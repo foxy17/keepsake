@@ -1,0 +1,6 @@
+/* "Show hidden (N)" in All photos: a chip that reads as on while hidden shots are listed. */
+.show-hidden[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink, inherit);
+}

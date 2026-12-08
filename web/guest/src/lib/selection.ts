@@ -1,3 +1,19 @@
+import type { PhotoItem } from '@photofinder/shared';
+
+/**
+ * The photos as the grid and the viewer show them: the tiles in order, each followed by the other
+ * frames of its burst (`similar`) when its id is in `open`. A closed burst is its shown frame only.
+ */
+export function flatten(items: PhotoItem[], open: ReadonlySet<number>): PhotoItem[] {
+  if (open.size === 0) return items;
+  const out: PhotoItem[] = [];
+  for (const item of items) {
+    out.push(item);
+    if (item.similar && open.has(item.id)) out.push(...item.similar);
+  }
+  return out;
+}
+
 /** An immutable, ordered set of selected photo ids. Every change returns a new Selection. */
 export class Selection {
   private readonly set: ReadonlySet<number>;

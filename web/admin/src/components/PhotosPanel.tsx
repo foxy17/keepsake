@@ -5,6 +5,7 @@ import { plural } from '../lib/format';
 import { Dialog } from '@photofinder/shared/navigation';
 import { AnalysisPanel, folderLabel } from './AnalysisPanel';
 import './PhotosPanel.css';
+import './PhotosPanel.hidden.css';
 
 const PAGE = 60;
 
@@ -130,6 +131,22 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
       }
       return { ids, anchor: id };
     });
+  }
+
+  /** Shows a hidden shot to guests again (`unhidden`), or hides it again; it stays in the Hidden filter either way. */
+  async function setUnhidden(photoId: number, unhidden: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.setUnhidden(event.id, [photoId], unhidden);
+      setStatus(r.changed === 0 ? 'Nothing changed.' : unhidden ? 'Shown to guests again.' : 'Hidden from guests again.');
+      page.reload();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function apply(body: ExclusionRequest, clearSelection: boolean) {
@@ -267,36 +284,37 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
         >
           Select all on this page
         </button>
-        {n > 0 && (
-          <>
-            <span class="selection-count">{n.toLocaleString('en')} selected</span>
-            {toHide.length > 0 && (
-              <button
-                type="button"
-                class="btn small primary"
-                data-testid="photos-exclude-selected"
-                disabled={busy}
-                onClick={() => apply({ excluded: true, photo_ids: toHide, folder: null }, true)}
-              >
-                Hide {plural(toHide.length, 'photo')}
-              </button>
-            )}
-            {toShare.length > 0 && (
-              <button
-                type="button"
-                class="btn small"
-                data-testid="photos-include-selected"
-                disabled={busy}
-                onClick={() => apply({ excluded: false, photo_ids: toShare, folder: null }, true)}
-              >
-                Share {plural(toShare.length, 'photo')}
-              </button>
-            )}
-            <button type="button" class="btn small ghost" data-testid="photos-clear" onClick={() => select(NO_SELECTION)}>
-              Clear selection
-            </button>
-          </>
-        )}
+        {/* Every button is always there and the count comes last, so selecting a photo never moves them. */}
+        <button
+          type="button"
+          class="btn small primary photos-sel-action"
+          data-testid="photos-exclude-selected"
+          disabled={busy || toHide.length === 0}
+          onClick={() => apply({ excluded: true, photo_ids: toHide, folder: null }, true)}
+        >
+          {toHide.length > 0 ? `Hide ${plural(toHide.length, 'photo')}` : 'Hide'}
+        </button>
+        <button
+          type="button"
+          class="btn small photos-sel-action"
+          data-testid="photos-include-selected"
+          disabled={busy || toShare.length === 0}
+          onClick={() => apply({ excluded: false, photo_ids: toShare, folder: null }, true)}
+        >
+          {toShare.length > 0 ? `Share ${plural(toShare.length, 'photo')}` : 'Share'}
+        </button>
+        <button
+          type="button"
+          class="btn small ghost"
+          data-testid="photos-clear"
+          disabled={n === 0}
+          onClick={() => select(NO_SELECTION)}
+        >
+          Clear selection
+        </button>
+        <span class="selection-count" data-testid="photos-selected">
+          {n > 0 ? `${n.toLocaleString('en')} selected` : ''}
+        </span>
       </div>
 
       <p class="photos-status" role="status" data-testid="photos-status">
@@ -336,6 +354,24 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                   </button>
                   <span class="photo-check" aria-hidden="true" />
                   {p.excluded && <span class="photo-badge">Not shared</span>}
+                  {filter === 'hidden' && p.hidden && (
+                    <div class="photo-unhide">
+                      {p.unhidden && <span class="photo-unhide-note">Shown again by you</span>}
+                      <button
+                        type="button"
+                        class="photo-unhide-btn"
+                        data-testid={p.unhidden ? 'photo-hide-again' : 'photo-unhide'}
+                        aria-label={p.unhidden ? `Hide ${name} again` : `Show ${name} to guests`}
+                        disabled={busy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void setUnhidden(p.id, !p.unhidden);
+                        }}
+                      >
+                        {p.unhidden ? 'Hide again' : 'Show to guests'}
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     class="photo-toggle"

@@ -9,9 +9,10 @@ import { UploadSheet } from '../components/UploadSheet';
 import { Viewer } from '../components/Viewer';
 import { DOWNLOADS_CLOSED } from '../lib/closed';
 import type { UploadQueue } from '../lib/uploadQueue';
-import { Selection } from '../lib/selection';
+import { flatten, Selection } from '../lib/selection';
 import type { ThumbStore } from '../lib/thumbStore';
 import './Gallery.css';
+import './Gallery.cleanup.css';
 
 export const PAGE_SIZE = 60;
 export const ADJUST_MAX = 2;
@@ -36,13 +37,25 @@ interface Props {
 }
 
 interface ListState {
+  /** Tiles: a collapsed burst is one, with its other frames in `similar`. */
   items: PhotoItem[];
+  /** Tiles in the whole list. */
   total: number;
   next: number | null;
   loaded: boolean;
+  /** Every frame in the list, collapsed ones included; only when cleanup is on. */
+  allCount?: number;
+  /** Shots hidden from this list (shown or not); only when cleanup is on. */
+  hiddenCount?: number;
 }
 
 const EMPTY_LIST: ListState = { items: [], total: 0, next: null, loaded: false };
+
+/** Lists that name only each tile's shown frame in `photoIds`; the guest's own lists name every frame. */
+const leadsOnly = (scope: Scope) => scope === 'all' || scope === 'link';
+
+/** The ids of every frame a tile stands for. */
+const framesOf = (p: PhotoItem) => [p.id, ...(p.similar ?? []).map((f) => f.id)];
 
 const clampAdjust = (n: number) => Math.max(-ADJUST_MAX, Math.min(ADJUST_MAX, Math.round(n)));
 const adjustKey = (slug: string) => `pf-adjust:${slug}`;
@@ -105,7 +118,12 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   const [selecting, setSelecting] = useState(false);
   const [selection, setSelection] = useState(() => new Selection());
   const [selectingAll, setSelectingAll] = useState(false);
+  /** Index into the shown photos: the tiles plus the frames of open bursts. */
   const [viewer, setViewer] = useState<number | null>(null);
+  /** Ids of the tiles whose burst is opened in place. */
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
+  /** "Show hidden" in All photos: hidden shots are listed too, marked. */
+  const [showHidden, setShowHidden] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const request = useRef(0);
   const busy = useRef(false);
@@ -125,10 +143,12 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   const downloadsClosed = event.download_mode !== 'none' && event.downloads_closed === true;
   const canDownload = event.download_mode !== 'none' && !downloadsClosed;
   const scope: Scope = allOff ? 'mine' : tab;
+  // Hidden shots are only ever left out of All photos, so only there can they be asked for.
+  const hiddenOn = scope === 'all' && showHidden;
 
   // Read after an await, so the answer is applied to what is on screen by then.
-  const latest = useRef({ list, viewer, scope, adjust, selecting });
-  latest.current = { list, viewer, scope, adjust, selecting };
+  const latest = useRef({ list, viewer, scope, adjust, selecting, open, hiddenOn });
+  latest.current = { list, viewer, scope, adjust, selecting, open, hiddenOn };
 
   /** Errors the gallery recovers from by itself. Returns true when handled. */
   function recover(e: unknown): boolean {
@@ -171,13 +191,13 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       if (offset === 0) setRefreshing(true);
       setError(null);
       try {
-        const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust });
+        const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust, ...(hiddenOn ? { showHidden: true } : {}) });
         if (id !== request.current) return false;
         if (followViewer) {
-          const { list: shown, viewer: open } = latest.current;
-          const openId = open !== null ? shown.items[open]?.id : undefined;
+          const { list: shown, viewer: at0, open: opened } = latest.current;
+          const openId = at0 !== null ? flatten(shown.items, opened)[at0]?.id : undefined;
           if (openId !== undefined) {
-            const at = page.items.findIndex((p) => p.id === openId);
+            const at = flatten(page.items, opened).findIndex((p) => p.id === openId);
             setViewer(at >= 0 ? at : null);
           }
         }
@@ -186,6 +206,8 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
           total: page.total,
           next: page.next_offset,
           loaded: true,
+          allCount: page.all_count,
+          hiddenCount: page.hidden_count,
         }));
         return true;
       } catch (e) {
@@ -200,7 +222,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
         }
       }
     },
-    [api, scope, adjust],
+    [api, scope, adjust, hiddenOn],
   );
 
   useEffect(() => {
@@ -231,42 +253,56 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
     try {
       let ids: number[];
       try {
-        ids = (await api.photoIds(scope, adjust)).ids;
+        ids = (await (hiddenOn ? api.photoIds(scope, adjust, true) : api.photoIds(scope, adjust))).ids;
       } catch (e) {
         // Not applied: the next heartbeat repeats the revision and this runs again.
         recoverRef.current(e);
         return;
       }
       const now = latest.current;
-      if (token !== request.current || now.scope !== scope || now.adjust !== adjust) return;
+      if (token !== request.current || now.scope !== scope || now.adjust !== adjust || now.hiddenOn !== hiddenOn) return;
       const shared = new Set(ids);
-      const kept = now.list.items.filter((p) => shared.has(p.id));
+      // A list with bursts or hidden shots: the ids alone can't say how its tiles regroup, so it starts over below.
+      const cleaned = now.list.allCount !== undefined || now.list.items.some((p) => p.similar);
+      const kept: PhotoItem[] = now.list.items
+        .filter((p) => shared.has(p.id))
+        .map((p) => {
+          // The guest's own lists name every frame: a withdrawn frame leaves its burst now.
+          if (!p.similar || leadsOnly(scope)) return p;
+          const similar = p.similar.filter((f) => shared.has(f.id));
+          const { similar: _gone, ...lead } = p;
+          return similar.length > 0 ? { ...p, similar } : lead;
+        });
       // A withdrawn photo's thumbnail does not stay on the phone.
-      const withdrawn = now.list.items.filter((p) => !shared.has(p.id)).map((p) => p.id);
+      const keptIds = new Set(kept.flatMap(framesOf));
+      const withdrawn = now.list.items.flatMap(framesOf).filter((id) => !keptIds.has(id));
       if (withdrawn.length > 0) store?.evict(withdrawn);
-      const openId = now.viewer !== null ? now.list.items[now.viewer]?.id : undefined;
-      const at = openId !== undefined ? kept.findIndex((p) => p.id === openId) : -1;
+      const openId = now.viewer !== null ? flatten(now.list.items, now.open)[now.viewer]?.id : undefined;
+      const at = openId !== undefined ? flatten(kept, now.open).findIndex((p) => p.id === openId) : -1;
       const viewer = openId !== undefined && at >= 0 ? at : null;
       syncGen.current += 1;
       syncedIds.current = ids;
-      setSelection((s) => s.keepOnly(ids));
+      // In All photos the ids name tiles only: the other frames of the bursts still listed stay selectable.
+      const keptFrames = kept.flatMap((p) => (p.similar ?? []).map((f) => f.id));
+      setSelection((s) => s.keepOnly(keptFrames.length > 0 ? [...ids, ...keptFrames] : ids));
       // A next page still on its way (or its Try again) counted offsets in the old list: drop it.
       request.current += 1;
       busy.current = false;
       setLoading(false);
       setError(null);
       // Withdrawn photos leave the screen now, even if the restart below fails.
-      const inOrder = kept.every((p, i) => p.id === ids[i]);
+      const inOrder = !cleaned && kept.every((p, i) => p.id === ids[i]);
       const pruned: ListState = {
+        ...now.list,
         items: kept,
-        total: ids.length,
+        total: cleaned ? now.list.total - (now.list.items.length - kept.length) : ids.length,
         next: inOrder && kept.length < ids.length ? kept.length : null,
         loaded: true,
       };
       setList(pruned);
       if (openId !== undefined) setViewer(viewer);
       latest.current = { ...now, list: pruned, viewer: openId !== undefined ? viewer : now.viewer };
-      // Photos came back before the end of what is loaded: start the list over to put them in place.
+      // Photos came back before the end of what is loaded, or bursts may have regrouped: start the list over.
       if (!inOrder && !(await fetchPage(0, true))) return;
       appliedRev.current = target;
       applied = true;
@@ -275,7 +311,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       // The revision moved on while this ran: go again.
       if (applied && latestRev.current !== appliedRev.current) setStale(true);
     }
-  }, [api, scope, adjust, fetchPage, store]);
+  }, [api, scope, adjust, hiddenOn, fetchPage, store]);
 
   // Sync once the list is loaded and no restart is under way (a restart brings fresh data anyway).
   useEffect(() => {
@@ -299,6 +335,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
     if (next === tab) return;
     setTab(next);
     setList(EMPTY_LIST);
+    setOpen(new Set());
     stopSelecting();
     (document.scrollingElement ?? document.documentElement).scrollTop = 0;
   }
@@ -311,6 +348,19 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
     stopSelecting();
   }
 
+  function toggleHidden() {
+    setShowHidden((on) => !on);
+    stopSelecting();
+  }
+
+  function toggleBurst(id: number) {
+    setOpen((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
   function stopSelecting() {
     selectEpoch.current += 1;
     setSelecting(false);
@@ -318,17 +368,29 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   }
 
   async function selectAll() {
-    const asked = { scope, adjust, epoch: selectEpoch.current, gen: syncGen.current };
+    const asked = { scope, adjust, hiddenOn, epoch: selectEpoch.current, gen: syncGen.current };
     setSelectingAll(true);
     try {
-      let { ids } = await api.photoIds(scope, adjust);
+      // The guest's own lists answer with every frame; All photos with each tile's shown frame.
+      let { ids } = await (hiddenOn ? api.photoIds(scope, adjust, true) : api.photoIds(scope, adjust));
       const now = latest.current;
-      // The guest moved on (tab, Show more/fewer, Cancel): this answer is for a list no longer shown.
-      if (now.scope !== asked.scope || now.adjust !== asked.adjust || selectEpoch.current !== asked.epoch || !now.selecting) return;
+      // The guest moved on (tab, Show more/fewer, Show hidden, Cancel): this answer is for a list no longer shown.
+      if (
+        now.scope !== asked.scope ||
+        now.adjust !== asked.adjust ||
+        now.hiddenOn !== asked.hiddenOn ||
+        selectEpoch.current !== asked.epoch ||
+        !now.selecting
+      ) return;
       // A refresh landed meanwhile: the answer may predate it, so keep only what is still shared.
       if (syncGen.current !== asked.gen) {
         const shared = new Set(syncedIds.current);
         ids = ids.filter((id) => shared.has(id));
+      }
+      // Plus the frames of every burst opened in place: they are on screen too.
+      if (leadsOnly(asked.scope)) {
+        const opened = now.list.items.filter((p) => now.open.has(p.id)).flatMap((p) => (p.similar ?? []).map((f) => f.id));
+        ids = [...ids, ...opened];
       }
       setSelection((s) => s.selectAll(ids));
     } catch (e) {
@@ -345,7 +407,10 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
     stopSelecting();
   }
 
-  const countText = list.loaded ? (list.total === 1 ? '1 photo' : `${list.total} photos`) : ' ';
+  // Every frame counts, the ones behind "+N similar" too.
+  const photoCount = list.allCount ?? list.total;
+  const countText = list.loaded ? (photoCount === 1 ? '1 photo' : `${photoCount} photos`) : ' ';
+  const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;
   const dock = phone && !allOff;
   const select = canDownload && (
@@ -426,6 +491,11 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
             {countText}
           </span>
           {phone && closedNote}
+          {scope === 'all' && (list.hiddenCount ?? 0) > 0 && (
+            <button type="button" class="chip show-hidden" data-testid="show-hidden" aria-pressed={showHidden} onClick={toggleHidden}>
+              Show hidden ({list.hiddenCount})
+            </button>
+          )}
           {scope === 'mine' && (
             <div class="adjust" role="group" aria-label="How many matches to show">
               <button
@@ -486,6 +556,8 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
         <div class={refreshing ? 'is-refreshing' : undefined}>
           <PhotoGrid
             items={list.items}
+            open={open}
+            onToggleBurst={toggleBurst}
             thumbUrl={api.thumbUrl}
             store={store}
             selecting={selecting}
@@ -509,11 +581,11 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
         </div>
       )}
 
-      {viewer !== null && list.items[viewer] && (
+      {viewer !== null && shown[viewer] && (
         <Viewer
-          items={list.items}
+          items={shown}
           index={viewer}
-          total={list.total}
+          total={list.total + shown.length - list.items.length}
           hasMore={list.next !== null}
           thumbUrl={api.thumbUrl}
           store={store}
