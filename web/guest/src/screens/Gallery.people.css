@@ -2,8 +2,11 @@
 
 .topbar-actions {
   display: flex;
+  flex-wrap: wrap; /* many controls on a narrow desktop wrap onto a second row, at the right */
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  row-gap: 4px;
   margin-left: auto;
   min-width: 0;
 }
@@ -36,4 +39,12 @@
 .toast-undo:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
 }

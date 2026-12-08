@@ -1,0 +1,5 @@
+/* Selfie screen, member mode: a family member is photographed with the back camera, so the
+   preview is shown as the camera sees it, not mirrored like a selfie. */
+.selfie.is-member .frame-video {
+  transform: none;
+}

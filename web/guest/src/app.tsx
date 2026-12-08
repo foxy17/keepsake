@@ -29,7 +29,8 @@ function signedOutNotice(e: ApiError): string {
 type View =
   | { kind: 'loading' }
   // `closed`: the album is closed or its link expired; the page checks back in case the host reopens it.
-  | { kind: 'message'; text: string; retry?: boolean; closed?: boolean }
+  // `continueLink`: a dead person link; the guest may go on to the album and enter as anyone does.
+  | { kind: 'message'; text: string; retry?: boolean; closed?: boolean; continueLink?: boolean }
   | { kind: 'landing' }
   // `member`: the photo is of a family member, not the guest.
   | { kind: 'selfie'; member?: boolean }
@@ -47,6 +48,21 @@ export function readLinkToken(): string | undefined {
   }
 }
 
+/**
+ * Takes `k` out of the address, keeping the rest (a `#pw=` too), so a reload does not bring back a
+ * link that is dead or already used. Only called once that is known, never when the token is read.
+ */
+export function stripLinkToken() {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('k')) return;
+    url.searchParams.delete('k');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // No history API: the address keeps the token, and the page still forgets it.
+  }
+}
+
 /** A session can see a gallery without a selfie when it came in through a link. */
 const galleryFirst = (s: GuestSessionInfo) => s.has_selfie || !!s.link_label;
 
@@ -58,7 +74,17 @@ export function App({ api }: { api: GuestApi | null }) {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [hasSelfie, setHasSelfie] = useState(false);
   const [guestName, setGuestName] = useState('');
-  const [linkToken] = useState(readLinkToken);
+  // The link token from the address, kept in memory until the link turns out to be dead.
+  const [initialLink] = useState(readLinkToken);
+  const linkToken = useRef(initialLink);
+  // A sentence for the next screen: a toast in the gallery, or a line on the selfie screen.
+  const [notice, setNotice] = useState<string | null>(null);
+  // Bumped to start the gallery afresh (first tab, empty list) after its link died.
+  const [galleryKey, setGalleryKey] = useState(0);
+  // A guest without a selfie who may browse anyway (their link died, All photos is on).
+  const [browsing, setBrowsing] = useState(false);
+  // How many family members the album allows, once the server said.
+  const [familyMax, setFamilyMax] = useState<number | null>(null);
   // The only person name a guest ever sees: the title of the link they came in through.
   const [linkLabel, setLinkLabel] = useState<string | null>(null);
   // Family members the guest added (the server leaves the count out when it is 0).
@@ -105,6 +131,12 @@ export function App({ api }: { api: GuestApi | null }) {
     if (current) setThumbsGen((n) => n + 1);
   }, []);
 
+  /** The link is dead: forget it and take it out of the address. */
+  const forgetLink = useCallback(() => {
+    linkToken.current = undefined;
+    stripLinkToken();
+  }, []);
+
   /** Shows the screen an event answer calls for. */
   const showEvent = useCallback((ev: EventPublic) => {
     document.documentElement.dataset.theme = ev.theme;
@@ -115,14 +147,22 @@ export function App({ api }: { api: GuestApi | null }) {
     setLinkLabel(ev.session?.link_label ?? null);
     setFamilyCount(ev.session?.family_count ?? 0);
     setStartScope(undefined);
+    setBrowsing(false);
     // Closed is checked first; an expired link (Open or Locked) then shows the date it closed.
     if (ev.status === 'closed') setView({ kind: 'message', text: CLOSED, closed: true });
     else if (ev.expired) setView({ kind: 'message', text: closedText(ev.expires_at), closed: true });
     // The person or family link in the address was revoked, or sharing by link was turned off.
-    else if (ev.link_ok === false) setView({ kind: 'message', text: LINK_GONE });
-    else if (ev.session) setView({ kind: galleryFirst(ev.session) ? 'gallery' : 'selfie' });
-    else setView({ kind: 'landing' });
-  }, []);
+    // Someone not yet in is told so, and may go on to the album as an ordinary guest.
+    else if (ev.link_ok === false && !ev.session) setView({ kind: 'message', text: LINK_GONE, continueLink: true });
+    else if (ev.session) {
+      // Already in: the dead link is forgotten, said once, and the visit goes on.
+      if (ev.link_ok === false) {
+        forgetLink();
+        setNotice(LINK_GONE);
+      }
+      setView({ kind: galleryFirst(ev.session) ? 'gallery' : 'selfie' });
+    } else setView({ kind: 'landing' });
+  }, [forgetLink]);
 
   const load = useCallback(async () => {
     if (!api) {
@@ -131,12 +171,12 @@ export function App({ api }: { api: GuestApi | null }) {
     }
     setView({ kind: 'loading' });
     try {
-      showEvent(await api.event(linkToken));
+      showEvent(await api.event(linkToken.current));
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setView({ kind: 'message', text: UNKNOWN_LINK });
       else setView({ kind: 'message', text: errorMessage(e), retry: true });
     }
-  }, [api, linkToken, showEvent]);
+  }, [api, showEvent]);
 
   useEffect(() => {
     void load();
@@ -150,7 +190,7 @@ export function App({ api }: { api: GuestApi | null }) {
     let stopped = false;
     const timer = setInterval(() => {
       api
-        .event(linkToken)
+        .event(linkToken.current)
         .then((ev) => {
           if (!stopped) showEvent(ev);
         })
@@ -161,7 +201,11 @@ export function App({ api }: { api: GuestApi | null }) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [api, linkToken, closedView, showEvent]);
+  }, [api, closedView, showEvent]);
+
+  // Read by the session handler, which must not change identity with them.
+  const now = useRef({ hasSelfie, event });
+  now.current = { hasSelfie, event };
 
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
@@ -183,8 +227,19 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     if (e.code === 'link_gone') {
-      clearThumbs();
-      setView({ kind: 'message', text: LINK_GONE });
+      // The link died mid-visit: it is forgotten, and the guest goes on with what else they may see.
+      forgetLink();
+      setLinkLabel(null);
+      setNotice(LINK_GONE);
+      setStartScope(undefined);
+      const { hasSelfie: selfie, event: ev } = now.current;
+      if (selfie || ev?.allow_all_photos) {
+        setBrowsing(!selfie);
+        setGalleryKey((k) => k + 1);
+        setView({ kind: 'gallery' });
+      } else {
+        setView({ kind: 'selfie' });
+      }
       return true;
     }
     if (e.code === 'no_selfie') {
@@ -193,7 +248,7 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     return false;
-  }, [clearThumbs, load]);
+  }, [clearThumbs, load, forgetLink]);
   sessionError.current = onSessionError;
 
   const inSession = view.kind === 'selfie' || view.kind === 'gallery';
@@ -218,6 +273,11 @@ export function App({ api }: { api: GuestApi | null }) {
     page.current = p;
   }, []);
 
+  /** The owner turned family members off: kept on the event, so every screen after this knows. */
+  const familyOff = useCallback(() => {
+    setEvent((ev) => (ev ? { ...ev, guest_family: false } : ev));
+  }, []);
+
   if (view.kind === 'loading' || (!event && view.kind !== 'message')) {
     return (
       <main class="center-screen" aria-busy="true">
@@ -237,6 +297,19 @@ export function App({ api }: { api: GuestApi | null }) {
               Try again
             </button>
           )}
+          {view.continueLink && event && (
+            <button
+              type="button"
+              class="btn btn-primary"
+              data-testid="continue"
+              onClick={() => {
+                forgetLink();
+                setView({ kind: 'landing' });
+              }}
+            >
+              Continue to the album
+            </button>
+          )}
         </div>
       </main>
     );
@@ -253,10 +326,12 @@ export function App({ api }: { api: GuestApi | null }) {
         event={ev}
         initialName={guestName}
         notice={signedOut}
-        link={linkToken}
+        link={linkToken.current}
         onExpired={() => void load()}
-        onLinkGone={() => setView({ kind: 'message', text: LINK_GONE })}
+        onLinkGone={() => setView({ kind: 'message', text: LINK_GONE, continueLink: true })}
         onEntered={(s) => {
+          // In through the link: a reload needs it no more (the session remembers it).
+          if (linkToken.current) stripLinkToken();
           clearThumbs();
           setSignedOut(null);
           setGuestName(s.name);
@@ -264,6 +339,7 @@ export function App({ api }: { api: GuestApi | null }) {
           setLinkLabel(s.link_label ?? null);
           setFamilyCount(s.family_count ?? 0);
           setStartScope(undefined);
+          setBrowsing(false);
           // A link visitor lands on the link's photos; anyone else takes a selfie first.
           setView({ kind: galleryFirst(s) ? 'gallery' : 'selfie' });
         }}
@@ -280,26 +356,38 @@ export function App({ api }: { api: GuestApi | null }) {
         api={guestApi}
         eventName={ev.name}
         member={member}
+        notice={notice}
         onSessionError={onSessionError}
+        onFamily={(info) => {
+          setFamilyCount(info.count);
+          setFamilyMax(info.max);
+        }}
+        onFamilyOff={familyOff}
         onBack={
-          hasSelfie || linkLabel
+          hasSelfie || linkLabel || browsing
             ? () => {
+                setNotice(null);
                 setStartScope(undefined);
                 setView({ kind: 'gallery' });
               }
             : undefined
         }
         onDone={() => {
+          setNotice(null);
           if (member) {
             // One more member; the server's count settles it (it may have refused one meanwhile).
             setFamilyCount((n) => n + 1);
             guestApi.family().then(
-              (info) => setFamilyCount(info.count),
+              (info) => {
+                setFamilyCount(info.count);
+                setFamilyMax(info.max);
+              },
               (e) => void onSessionError(e),
             );
             setStartScope('family');
           } else {
             setHasSelfie(true);
+            setBrowsing(false);
             setStartScope('mine');
           }
           setView({ kind: 'gallery' });
@@ -310,6 +398,7 @@ export function App({ api }: { api: GuestApi | null }) {
 
   return (
     <Gallery
+      key={galleryKey}
       api={guestApi}
       event={ev}
       onSessionError={onSessionError}
@@ -321,8 +410,15 @@ export function App({ api }: { api: GuestApi | null }) {
       hasSelfie={hasSelfie}
       familyCount={familyCount}
       onAddMember={() => setView({ kind: 'selfie', member: true })}
-      onFamilyCount={setFamilyCount}
+      onFamilyCount={(count, max) => {
+        setFamilyCount(count);
+        if (max !== undefined) setFamilyMax(max);
+      }}
+      familyMax={familyMax}
+      onFamilyOff={familyOff}
       initialScope={startScope}
+      notice={notice}
+      onNoticeShown={() => setNotice(null)}
     />
   );
 }

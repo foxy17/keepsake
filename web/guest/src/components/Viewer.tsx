@@ -1,5 +1,5 @@
 import type { PhotoItem } from '@photofinder/shared';
-import type { ComponentChildren } from 'preact';
+import type { ComponentChildren, Ref } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ThumbStore } from '../lib/thumbStore';
 import { RetryImg } from './RetryImg';
@@ -24,6 +24,8 @@ interface Props {
   onNeedMore(): void;
   /** Takes the shown photo out of the guest's own matches. Given only for the guest's own lists. */
   onNotMe?: (id: number) => void;
+  /** The Not me button, for focus after an Undo. */
+  notMeRef?: Ref<HTMLButtonElement>;
   /** A message shown over the photo (with its own controls, such as Undo), inside the viewer so it can be reached. */
   toast?: ComponentChildren;
 }
@@ -81,7 +83,7 @@ function trapTab(root: HTMLElement | null, back: boolean): boolean {
 }
 
 export function Viewer(props: Props) {
-  const { items, index, total, hasMore, thumbUrl, store, previewUrl, downloadUrl, onClose, onNeedMore, onNotMe, toast } = props;
+  const { items, index, total, hasMore, thumbUrl, store, previewUrl, downloadUrl, onClose, onNeedMore, onNotMe, notMeRef, toast } = props;
   const photo = items[index];
   const hasPrev = index > 0;
   const hasNext = index < items.length - 1;
@@ -200,7 +202,7 @@ export function Viewer(props: Props) {
         </span>
         <div class="viewer-actions">
           {onNotMe && (
-            <button type="button" class="viewer-not-me" data-testid="not-me" onClick={() => onNotMe(photo.id)}>
+            <button type="button" ref={notMeRef} class="viewer-not-me" data-testid="not-me" onClick={() => onNotMe(photo.id)}>
               Not me
             </button>
           )}

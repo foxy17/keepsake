@@ -1,6 +1,6 @@
 import type { EventPublic } from '@photofinder/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
-import type { GuestApi } from './api';
+import { ApiError, type GuestApi, type PhotosRequest } from './api';
 import { App } from './app';
 import { MOCK_LINK, mockGuestApi } from './mock';
 
@@ -168,7 +168,17 @@ describe('family views', () => {
     fireEvent.click(await screen.findByTestId('who-together'));
     await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'together' })));
 
+    // It asks first; Cancel changes nothing.
     fireEvent.click(screen.getByTestId('clear-family'));
+    const ask = await screen.findByRole('dialog', { name: 'Remove all family members?' });
+    expect(ask.textContent).toContain('You will need to take their photos again.');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove all family members?' })).toBeNull());
+    expect(clearFamily).not.toHaveBeenCalled();
+    expect(pressed('who-together')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('clear-family'));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove all family members?' })).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(clearFamily).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull());
     await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' })));
@@ -234,5 +244,116 @@ describe('family views', () => {
       labelOnlyAsTitle(`link viewer, phone ${phone}`);
       cleanup();
     }
+  });
+});
+
+describe('family views when the server says no', () => {
+  /** The guest's family views answer with `code`; every other list as usual. */
+  async function refusing(code: 'family_off' | 'no_family') {
+    const api = await guest({ members: 1 });
+    const photos = api.photos;
+    const spy = vi.spyOn(api, 'photos').mockImplementation(async (q: PhotosRequest) => {
+      if (q.scope === 'family' || q.scope === 'together') {
+        throw code === 'family_off'
+          ? new ApiError(403, 'family_off', 'Adding family members is turned off for this album.')
+          : new ApiError(409, 'no_family', 'Add a family member first.');
+      }
+      return photos(q);
+    });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByTestId('who-family'));
+    return spy;
+  }
+
+  it('family_off goes back to Me and takes the family controls away, for good', async () => {
+    const photos = await refusing('family_off');
+    expect((await screen.findByRole('status')).textContent).toBe('Adding family members is turned off for this album.');
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull());
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' })));
+    expect(screen.queryByTestId('add-family')).toBeNull();
+    expect(screen.queryByTestId('clear-family')).toBeNull();
+    // A new gallery (back from the selfie screen) still knows.
+    fireEvent.click(screen.getByTestId('retake'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to photos' }));
+    await screen.findAllByTestId('photo-tile');
+    expect(screen.queryByTestId('add-family')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull();
+  });
+
+  it('no_family (members forgotten) goes back to Me and offers adding them again', async () => {
+    const photos = await refusing('no_family');
+    expect((await screen.findByRole('status')).textContent).toBe('Add a family member to see these photos.');
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull());
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' })));
+    expect(screen.queryByTestId('clear-family')).toBeNull();
+    expect(screen.getByTestId('add-family')).toBeTruthy();
+  });
+});
+
+describe('the family member selfie', () => {
+  it('a full family says so instead of starting the camera, and the entry goes', async () => {
+    const getUserMedia = vi.fn();
+    vi.stubGlobal('navigator', { ...navigator, mediaDevices: { getUserMedia } });
+    const api = await guest({ members: 6 });
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByTestId('add-family'));
+    expect((await screen.findByTestId('family-full')).textContent).toBe('You have added as many family members as this album allows.');
+    expect(screen.queryByTestId('selfie-file')).toBeNull();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to photos' }));
+    await screen.findAllByTestId('photo-tile');
+    // The album's limit is known now: no entry to a screen that would only refuse.
+    expect(screen.queryByTestId('add-family')).toBeNull();
+    expect(screen.getByTestId('clear-family')).toBeTruthy();
+  });
+
+  it('family_full from the upload shows on the selfie screen', async () => {
+    const api = await guest({ members: 1 });
+    vi.spyOn(api, 'uploadSelfie').mockRejectedValue(
+      new ApiError(409, 'family_full', 'You have added as many family members as this album allows.'),
+    );
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByTestId('add-family'));
+    await screen.findByRole('heading', { name: 'Take a photo of your family member' });
+    chooseFile();
+    expect((await screen.findByTestId('family-full')).textContent).toBe('You have added as many family members as this album allows.');
+    expect(screen.queryByTestId('selfie-file')).toBeNull();
+  });
+
+  it('member is sent only in member mode', async () => {
+    const api = await guest();
+    const uploadSelfie = vi.spyOn(api, 'uploadSelfie');
+    render(<App api={api} />);
+    // The guest's own selfie again: no member.
+    fireEvent.click(await screen.findByTestId('retake'));
+    await screen.findByRole('heading', { name: 'Choose a photo of yourself' });
+    chooseFile();
+    await waitFor(() => expect(uploadSelfie).toHaveBeenCalledTimes(1));
+    expect(uploadSelfie.mock.calls[0]).toHaveLength(1);
+    await screen.findAllByTestId('photo-tile');
+
+    fireEvent.click(screen.getByTestId('add-family'));
+    await screen.findByRole('heading', { name: 'Take a photo of your family member' });
+    chooseFile();
+    await waitFor(() => expect(uploadSelfie).toHaveBeenCalledTimes(2));
+    expect(uploadSelfie.mock.calls[1][1]).toEqual({ member: true });
+  });
+
+  it('a member photo uses the back camera, shown unmirrored', async () => {
+    const stream = { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream;
+    const getUserMedia = vi.fn(async () => stream);
+    vi.stubGlobal('navigator', { ...navigator, mediaDevices: { getUserMedia } });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    render(<App api={await guest()} />);
+    fireEvent.click(await screen.findByTestId('add-family'));
+    expect(await screen.findByTestId('selfie-capture')).toBeTruthy();
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: 'environment' }, audio: false });
+    expect(document.querySelector('main.selfie')!.classList.contains('is-member')).toBe(true);
+
+    // The guest's own selfie keeps the front camera.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to photos' }));
+    fireEvent.click(await screen.findByTestId('retake'));
+    await waitFor(() => expect(getUserMedia).toHaveBeenLastCalledWith({ video: { facingMode: 'user' }, audio: false }));
+    expect(document.querySelector('main.selfie')!.classList.contains('is-member')).toBe(false);
   });
 });

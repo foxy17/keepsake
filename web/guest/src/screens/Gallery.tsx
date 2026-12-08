@@ -104,8 +104,15 @@ interface Props {
   familyCount?: number;
   /** Opens the selfie screen for a family member's photo. */
   onAddMember?(): void;
-  /** The number of family members changed here (cleared, or forgotten by the server). */
-  onFamilyCount?(count: number): void;
+  /** The number of family members changed here (cleared, or forgotten by the server); `max` when the server said. */
+  onFamilyCount?(count: number, max?: number): void;
+  /** How many family members the album allows, once known: at that many, "Add a family member" goes. */
+  familyMax?: number | null;
+  /** The owner turned family members off (the server refused a family view). */
+  onFamilyOff?(): void;
+  /** A sentence to show once as a toast when the gallery opens (a dead link, for one). */
+  notice?: string | null;
+  onNoticeShown?(): void;
   /** The list to open on (a family view right after adding a member); else the first tab. */
   initialScope?: Scope;
 }
@@ -224,8 +231,14 @@ function postZip(action: string, ids: number[]) {
 export function Gallery(props: Props) {
   const { api, event: given, onSessionError, onRetake, onPage, photosRev, store = null } = props;
   const { linkLabel = null, hasSelfie = true, familyCount = 0, onAddMember, onFamilyCount, initialScope } = props;
+  const { familyMax = null, onFamilyOff, notice = null, onNoticeShown } = props;
   const phone = usePhoneLayout();
   const [menu, setMenu] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const notMeButton = useRef<HTMLButtonElement>(null);
+  const countRef = useRef<HTMLSpanElement>(null);
+  // Not me emptied the list and closed the viewer: focus goes to the count, not to the page's top.
+  const focusCount = useRef(false);
   const [adding, setAdding] = useState(false);
   // The guest's photos on their way: kept while the sheet is closed, so they keep going and a
   // reopened sheet shows them. Leaving the gallery lets the one being sent finish and drops the rest.
@@ -278,12 +291,16 @@ export function Gallery(props: Props) {
   const downloadsClosed = event.download_mode !== 'none' && event.downloads_closed === true;
   const canDownload = event.download_mode !== 'none' && !downloadsClosed;
   // A link visitor without a selfie has no photos of their own yet.
-  const tabs: Tab[] = [...(linkLabel ? (['link'] as const) : []), ...(hasSelfie || !linkLabel ? (['mine'] as const) : []), ...(allOff ? [] : (['all'] as const))];
+  const shownTabs: Tab[] = [...(linkLabel ? (['link'] as const) : []), ...(hasSelfie ? (['mine'] as const) : []), ...(allOff ? [] : (['all'] as const))];
+  // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
+  const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
   const current: Tab = tabs.includes(tab) ? tab : tabs[0];
   const single = tabs.length === 1;
   // Adding family members needs the owner's setting and the guest's own selfie.
   const familyOn = event.guest_family === true && !familyOff && hasSelfie;
   const hasFamily = familyOn && familyCount > 0;
+  const familyFull = familyMax !== null && familyCount >= familyMax;
+  const canAddMember = familyOn && !familyFull;
   const scope: Scope = current === 'mine' ? (hasFamily ? who : 'mine') : current;
   // Hidden shots are only ever left out of the lists that are not the guest's own, so only there can they be asked for.
   const hiddenOn = leadsOnly(scope) && showHidden;
@@ -307,8 +324,10 @@ export function Gallery(props: Props) {
     }
     if (e.code === 'family_off' || e.code === 'no_family') {
       // The owner turned family members off, or the server forgot them (a restart): back to "Me".
-      if (e.code === 'family_off') setFamilyOff(true);
-      else onFamilyCount?.(0);
+      if (e.code === 'family_off') {
+        setFamilyOff(true);
+        onFamilyOff?.();
+      } else onFamilyCount?.(0);
       setWho('mine');
       setList(EMPTY_LIST);
       setViewer(null);
@@ -547,6 +566,20 @@ export function Gallery(props: Props) {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // A sentence from the app (a dead link) is shown once, as the gallery opens.
+  useEffect(() => {
+    if (!notice) return;
+    say(notice);
+    onNoticeShown?.();
+  }, [notice]);
+
+  useEffect(() => {
+    if (focusCount.current && viewer === null) {
+      focusCount.current = false;
+      countRef.current?.focus();
+    }
+  }, [viewer, list]);
+
   function say(text: string, undo?: () => void) {
     toastKey.current += 1;
     setToast({ text, undo, key: toastKey.current });
@@ -582,11 +615,17 @@ export function Gallery(props: Props) {
     onAddMember?.();
   }
 
-  async function clearFamily() {
+  /** "Remove family members" asks first: the photos would have to be taken again. */
+  function askClearFamily() {
     setMenu(false);
+    setConfirmClear(true);
+  }
+
+  async function clearFamily() {
+    setConfirmClear(false);
     try {
       const info = await api.clearFamily();
-      onFamilyCount?.(info.count);
+      onFamilyCount?.(info.count, info.max);
       if (scope !== 'mine') resetList();
       setWho('mine');
     } catch (e) {
@@ -637,6 +676,7 @@ export function Gallery(props: Props) {
         setList(pruned);
         setOpen(dropped.open);
         setViewer(viewerAt);
+        if (viewerAt === null && after.length === 0) focusCount.current = true;
         setSelection((sel) => sel.keepOnly(dropped.items.flatMap(framesOf)));
         latest.current = { ...now, list: pruned, open: dropped.open, viewer: viewerAt };
       }
@@ -646,6 +686,8 @@ export function Gallery(props: Props) {
 
   /** Undo of "Not me": the photo comes back, and the list is read again in place to show it. */
   async function undoNotMe(id: number) {
+    // Undo lives in the toast, which goes now: in the viewer, focus moves to the Not me it undoes.
+    if (latest.current.viewer !== null) notMeButton.current?.focus();
     setToast(null);
     try {
       await api.notMe(id, false);
@@ -790,13 +832,13 @@ export function Gallery(props: Props) {
                 Add your photos
               </button>
             )}
-            {!phone && familyOn && (
+            {!phone && canAddMember && (
               <button type="button" class="link-btn topbar-action" data-testid="add-family" onClick={addMember}>
                 Add a family member
               </button>
             )}
             {!phone && hasFamily && (
-              <button type="button" class="link-btn topbar-action" data-testid="clear-family" onClick={() => void clearFamily()}>
+              <button type="button" class="link-btn topbar-action" data-testid="clear-family" onClick={askClearFamily}>
                 Remove family members
               </button>
             )}
@@ -821,11 +863,11 @@ export function Gallery(props: Props) {
         {uploadsOpen && (
           <button type="button" class="sheet-action" data-testid="add-photos" onClick={openUploads}><Icon name="sharing" />Add your photos</button>
         )}
-        {familyOn && (
+        {canAddMember && (
           <button type="button" class="sheet-action" data-testid="add-family" onClick={addMember}><Icon name="guests" />Add a family member</button>
         )}
         {hasFamily && (
-          <button type="button" class="sheet-action" data-testid="clear-family" onClick={() => void clearFamily()}><Icon name="close" />Remove family members</button>
+          <button type="button" class="sheet-action" data-testid="clear-family" onClick={askClearFamily}><Icon name="close" />Remove family members</button>
         )}
         {hasSelfie ? (
           <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
@@ -833,6 +875,19 @@ export function Gallery(props: Props) {
           <button type="button" class="sheet-action" data-testid="find-me" onClick={onRetake}><Icon name="camera" />Find my photos</button>
         )}
       </Dialog>}
+      {confirmClear && (
+        <Dialog title="Remove all family members?" onClose={() => setConfirmClear(false)}>
+          <p>You will need to take their photos again.</p>
+          <div class="confirm-actions">
+            <button type="button" class="btn btn-ghost" data-testid="clear-family-cancel" data-autofocus onClick={() => setConfirmClear(false)}>
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" data-testid="clear-family-confirm" onClick={() => void clearFamily()}>
+              Remove
+            </button>
+          </div>
+        </Dialog>
+      )}
       {adding && <UploadSheet api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
@@ -852,7 +907,7 @@ export function Gallery(props: Props) {
           </div>
         )}
         <div class="toolbar-row">
-          <span class="photo-count" data-testid="photo-count">
+          <span class="photo-count" data-testid="photo-count" ref={countRef} tabIndex={-1}>
             {countText}
           </span>
           {phone && closedNote}
@@ -957,6 +1012,7 @@ export function Gallery(props: Props) {
           onClose={() => setViewer(null)}
           onNeedMore={loadMore}
           onNotMe={own(scope) ? (id) => void notMe(id) : undefined}
+          notMeRef={notMeButton}
           toast={toastEl}
         />
       )}

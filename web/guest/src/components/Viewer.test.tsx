@@ -200,8 +200,9 @@ describe('Not me', () => {
     await waitFor(() => expect(photos.mock.calls.length).toBeGreaterThan(asked));
     await waitFor(() => expect(tileIds()).toEqual([4, 5, 6]));
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-    // The viewer stayed on the photo it showed.
+    // The viewer stayed on the photo it showed, and focus is on the Not me that was undone.
     expect(viewerPhoto()).toBe(6);
+    expect(document.activeElement).toBe(screen.getByTestId('not-me'));
   });
 
   it('Not me on a burst leaves its other frames, and on the last photo shows the one before', async () => {
@@ -228,6 +229,8 @@ describe('Not me', () => {
     expect(screen.queryByTestId('similar-stack')).toBeNull();
     fireEvent.click(screen.getByTestId('not-me'));
     await waitFor(() => expect(screen.queryByTestId('viewer')).toBeNull());
+    // Focus goes to the count, rather than to the top of the page.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('photo-count')));
   });
 
   it('Not me is absent for All photos and for link photos', async () => {
