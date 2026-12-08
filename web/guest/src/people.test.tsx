@@ -1,0 +1,238 @@
+import type { EventPublic } from '@photofinder/shared';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import type { GuestApi } from './api';
+import { App } from './app';
+import { MOCK_LINK, mockGuestApi } from './mock';
+
+// The family views and person links in the guest app, against the mock server.
+
+// jsdom has no canvas: skip the real re-encode.
+vi.mock('./lib/selfie', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('./lib/selfie')>();
+  return { ...orig, fileToJpeg: vi.fn(async () => new Blob(['jpeg'], { type: 'image/jpeg' })) };
+});
+
+class FakeIO {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+function layout(phone: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: phone, media: query, addEventListener() {}, removeEventListener() {} }));
+}
+
+/**
+ * The mock with its selfie search answered at once: the mock reports "done" on its fifth poll,
+ * so each status call here polls it five times.
+ */
+function quickSelfies(api: GuestApi): GuestApi {
+  return {
+    ...api,
+    selfieStatus: async (ticket) => {
+      let status = await api.selfieStatus(ticket);
+      for (let i = 1; i < 5; i++) status = await api.selfieStatus(ticket);
+      return status;
+    },
+  };
+}
+
+/** A guest already in, with a selfie and `members` family members. */
+async function guest({ members = 0, settings = {}, link }: { members?: number; settings?: Partial<EventPublic>; link?: string } = {}) {
+  const api = quickSelfies(mockGuestApi({}, settings));
+  await api.enter({ name: 'Mia', contact: null, password: 'demo', ...(link ? { link } : {}) });
+  if (!link) {
+    await api.uploadSelfie(new Blob(['me']));
+    await api.selfieStatus('t');
+  }
+  for (let i = 0; i < members; i++) {
+    await api.uploadSelfie(new Blob(['them']), { member: true });
+    await api.selfieStatus('t');
+  }
+  return api;
+}
+
+function chooseFile() {
+  const input = screen.getByTestId('selfie-file') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { value: [new File(['x'], 'them.jpg', { type: 'image/jpeg' })], configurable: true });
+  fireEvent.change(input);
+}
+
+const pressed = (testId: string) => screen.getByTestId(testId).getAttribute('aria-pressed');
+
+async function openMenu() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Album menu' }));
+  return screen.findByRole('dialog', { name: 'Album menu' });
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IntersectionObserver', FakeIO);
+  layout(false);
+  localStorage.clear();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('family views', () => {
+  it('Add a family member appears only with the setting and a selfie', async () => {
+    // Setting on, selfie taken: in the desktop header, and in the phone menu.
+    render(<App api={await guest()} />);
+    expect((await screen.findByTestId('add-family')).textContent).toBe('Add a family member');
+    cleanup();
+    layout(true);
+    render(<App api={await guest()} />);
+    expect(within(await openMenu()).getByTestId('add-family').textContent).toBe('Add a family member');
+    cleanup();
+
+    // Setting off.
+    layout(false);
+    render(<App api={await guest({ settings: { guest_family: false } })} />);
+    await screen.findAllByTestId('photo-tile');
+    expect(screen.queryByTestId('add-family')).toBeNull();
+    cleanup();
+    layout(true);
+    render(<App api={await guest({ settings: { guest_family: false } })} />);
+    expect(within(await openMenu()).queryByTestId('add-family')).toBeNull();
+    cleanup();
+
+    // No selfie: a link visitor is offered "Find my photos" instead.
+    layout(false);
+    render(<App api={await guest({ link: MOCK_LINK })} />);
+    await screen.findAllByTestId('photo-tile');
+    expect(screen.queryByTestId('add-family')).toBeNull();
+    expect(screen.getByTestId('find-me').textContent).toBe('Find my photos');
+    cleanup();
+    layout(true);
+    render(<App api={await guest({ link: MOCK_LINK })} />);
+    const menu = await openMenu();
+    expect(within(menu).queryByTestId('add-family')).toBeNull();
+    expect(within(menu).getByTestId('find-me').textContent).toBe('Find my photos');
+  });
+
+  it('adding a member sends member and reveals the switch', async () => {
+    const api = await guest();
+    const uploadSelfie = vi.spyOn(api, 'uploadSelfie');
+    render(<App api={api} />);
+    await screen.findAllByTestId('photo-tile');
+    expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull();
+
+    fireEvent.click(screen.getByTestId('add-family'));
+    expect(await screen.findByRole('heading', { name: 'Take a photo of your family member' })).toBeTruthy();
+    chooseFile();
+    await waitFor(() => expect(uploadSelfie).toHaveBeenCalledWith(expect.any(Blob), { member: true }));
+
+    const who = await screen.findByRole('group', { name: 'Whose photos' });
+    expect(within(who).getAllByRole('button').map((b) => b.textContent)).toEqual(['Me', 'My family', 'All of us together']);
+    // Straight to the photos the member is in.
+    expect(pressed('who-family')).toBe('true');
+    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('the switch lists family and together', async () => {
+    const api = await guest({ members: 1 });
+    const photos = vi.spyOn(api, 'photos');
+    const photoIds = vi.spyOn(api, 'photoIds');
+    render(<App api={api} />);
+    await screen.findByRole('group', { name: 'Whose photos' });
+    expect(pressed('who-mine')).toBe('true');
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' })));
+
+    fireEvent.click(screen.getByTestId('who-family'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'family', offset: 0, adjust: 0 })));
+    expect(pressed('who-family')).toBe('true');
+    expect(pressed('who-mine')).toBe('false');
+
+    fireEvent.click(screen.getByTestId('who-together'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'together', offset: 0, adjust: 0 })));
+
+    // Show more works in every view.
+    fireEvent.click(screen.getByTestId('show-more'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'together', adjust: 1 })));
+
+    // Select all there takes every frame, as in Your photos.
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    await waitFor(() => expect(photoIds).toHaveBeenCalledWith('together', 1));
+    const every = (await api.photoIds('together', 1)).ids.length;
+    await waitFor(() => expect(screen.getByTestId('download-selected').textContent).toBe(`Download selected (${every})`));
+  });
+
+  it('Remove family members goes back to Me', async () => {
+    const api = await guest({ members: 2 });
+    const clearFamily = vi.spyOn(api, 'clearFamily');
+    const photos = vi.spyOn(api, 'photos');
+    render(<App api={api} />);
+    fireEvent.click(await screen.findByTestId('who-together'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'together' })));
+
+    fireEvent.click(screen.getByTestId('clear-family'));
+    await waitFor(() => expect(clearFamily).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull());
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' })));
+    expect(screen.queryByTestId('clear-family')).toBeNull();
+    expect(screen.getByTestId('add-family')).toBeTruthy();
+    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('no element anywhere offers a list of people', async () => {
+    // Words that would only appear beside a list of people or faces.
+    const PEOPLE_WORDS = /\b(people|persons?|faces?|members? list)\b/i;
+    const LINK_LABEL = 'Photos picked for you';
+    function check(where: string) {
+      const text = document.body.textContent ?? '';
+      expect(text, where).not.toMatch(PEOPLE_WORDS);
+      expect(document.querySelector('[role="list"], [role="listbox"], select, ul, ol'), where).toBeNull();
+      expect(document.querySelector('img[src*="crop"], img[src*="face"]'), where).toBeNull();
+    }
+    /** The link's label is the only name a guest sees, and only as the title of its photos. */
+    function labelOnlyAsTitle(where: string) {
+      for (const el of screen.queryAllByText(LINK_LABEL)) {
+        expect(el.matches('[data-testid="tab-link"], .gallery-heading'), where).toBe(true);
+      }
+    }
+
+    for (const phone of [false, true]) {
+      layout(phone);
+      const api = await guest({ members: 1 });
+      render(<App api={api} />);
+      await screen.findAllByTestId('photo-tile');
+      check(`own photos, phone ${phone}`);
+      for (const who of ['who-family', 'who-together']) {
+        fireEvent.click(screen.getByTestId(who));
+        await waitFor(() => expect(pressed(who)).toBe('true'));
+        await screen.findAllByTestId('photo-tile');
+        check(`${who}, phone ${phone}`);
+      }
+      fireEvent.click(screen.getAllByTestId('photo-tile')[0]);
+      await screen.findByTestId('viewer');
+      check(`viewer, phone ${phone}`);
+      fireEvent.click(screen.getByTestId('not-me'));
+      await screen.findByRole('button', { name: 'Undo' });
+      check(`Not me, phone ${phone}`);
+      fireEvent.click(screen.getByTestId('viewer-close'));
+      if (phone) {
+        await openMenu();
+        check('menu');
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      }
+      fireEvent.click(screen.getByTestId('tab-all'));
+      await screen.findAllByTestId('photo-tile');
+      check(`all photos, phone ${phone}`);
+      cleanup();
+
+      const visitor = await guest({ link: MOCK_LINK });
+      render(<App api={visitor} />);
+      await screen.findAllByTestId('photo-tile');
+      check(`link visitor, phone ${phone}`);
+      labelOnlyAsTitle(`link visitor, phone ${phone}`);
+      fireEvent.click(screen.getAllByTestId('photo-tile')[0]);
+      await screen.findByTestId('viewer');
+      check(`link viewer, phone ${phone}`);
+      labelOnlyAsTitle(`link viewer, phone ${phone}`);
+      cleanup();
+    }
+  });
+});

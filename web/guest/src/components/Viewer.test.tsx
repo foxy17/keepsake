@@ -1,6 +1,9 @@
-import type { PhotoItem } from '@photofinder/shared';
-import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import type { EventPublic, PhotoItem, PhotoPage } from '@photofinder/shared';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { useState } from 'preact/hooks';
+import type { GuestApi } from '../api';
+import { mockGuestApi } from '../mock';
+import { Gallery } from '../screens/Gallery';
 import { Viewer } from './Viewer';
 
 /** Every `new Image()` the viewer makes, with each `src` it was given in order. */
@@ -118,5 +121,132 @@ describe('Viewer prefetch', () => {
 
     fireEvent.click(screen.getByTestId('viewer-close'));
     await waitFor(() => expect(made[0].sets).toEqual(['/p/2', '']));
+  });
+});
+
+describe('Not me', () => {
+  const event: EventPublic = {
+    slug: 'asha-rohan',
+    name: 'Asha & Rohan',
+    has_cover: false,
+    status: 'open',
+    require_contact: false,
+    theme: 'ledger',
+    allow_all_photos: true,
+    download_mode: 'originals',
+    session: { name: 'Mia', has_selfie: true },
+  };
+
+  const tile = (id: number, similar: number[] = []): PhotoItem => ({
+    id,
+    width: 600,
+    height: 400,
+    score: 0.5,
+    ...(similar.length ? { similar: similar.map((s) => ({ id: s, width: 600, height: 400, score: 0.5 })) } : {}),
+  });
+  const page = (items: PhotoItem[]): PhotoPage => ({ items, total: items.length, next_offset: null });
+
+  class FakeIO {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('IntersectionObserver', FakeIO);
+    localStorage.clear();
+  });
+  afterEach(() => cleanup());
+
+  function show(api: GuestApi, props: { linkLabel?: string; hasSelfie?: boolean } = {}) {
+    render(
+      <Gallery api={api} event={event} onSessionError={() => false} onRetake={() => {}} onPage={() => {}} photosRev={null} {...props} />,
+    );
+  }
+
+  const tileIds = () => screen.getAllByTestId('photo-tile').map((t) => Number(t.getAttribute('data-photo-id')));
+  const viewerPhoto = () => Number(screen.getByTestId('viewer').querySelector('.viewer-img')!.getAttribute('src')!.split('/').pop());
+  const viewerCount = () => screen.getByTestId('viewer').querySelector('.viewer-count')!.textContent;
+
+  async function openPhoto(id: number) {
+    await waitFor(() => expect(tileIds()).toContain(id));
+    fireEvent.click(screen.getAllByTestId('photo-tile')[tileIds().indexOf(id)]);
+    await screen.findByTestId('viewer');
+  }
+
+  it('Not me removes the photo and offers Undo', async () => {
+    // The server's own list: Not me takes a photo out, Undo puts it back.
+    let listed = [4, 5, 6];
+    const photos = vi.fn(async () => page(listed.map((id) => tile(id))));
+    const notMe = vi.fn(async (id: number, on: boolean) => {
+      listed = on ? listed.filter((x) => x !== id) : [4, 5, 6];
+    });
+    show(mockGuestApi({ photos, notMe, previewUrl: (id) => `/preview/${id}` }));
+    await openPhoto(5);
+    fireEvent.click(screen.getByTestId('not-me'));
+    await waitFor(() => expect(notMe).toHaveBeenCalledWith(5, true));
+    // The viewer moves on to the next photo; the photo has left the list.
+    await waitFor(() => expect(viewerPhoto()).toBe(6));
+    expect(viewerCount()).toBe('2 of 2');
+    expect(tileIds()).toEqual([4, 6]);
+    expect(screen.getByTestId('photo-count').textContent).toBe('2 photos');
+
+    const toast = screen.getByRole('status');
+    expect(toast.textContent).toContain('Removed from your photos.');
+    const asked = photos.mock.calls.length;
+    fireEvent.click(within(toast).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(notMe).toHaveBeenCalledWith(5, false));
+    // The list is read again, and the photo is back.
+    await waitFor(() => expect(photos.mock.calls.length).toBeGreaterThan(asked));
+    await waitFor(() => expect(tileIds()).toEqual([4, 5, 6]));
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    // The viewer stayed on the photo it showed.
+    expect(viewerPhoto()).toBe(6);
+  });
+
+  it('Not me on a burst leaves its other frames, and on the last photo shows the one before', async () => {
+    const photos = vi.fn(async () => page([tile(1, [2, 3]), tile(4)]));
+    const notMe = vi.fn(async () => {});
+    show(mockGuestApi({ photos, notMe, previewUrl: (id) => `/preview/${id}` }));
+    await openPhoto(1);
+    fireEvent.click(screen.getByTestId('not-me'));
+    // Frame 2 now leads the burst, with 3 still behind "+1 similar".
+    await waitFor(() => expect(viewerPhoto()).toBe(2));
+    expect(tileIds()).toEqual([2, 4]);
+    expect(screen.getAllByTestId('similar-stack')[0].textContent).toBe('+1 similar');
+
+    fireEvent.click(screen.getByTestId('viewer-next'));
+    await waitFor(() => expect(viewerPhoto()).toBe(4));
+    fireEvent.click(screen.getByTestId('not-me'));
+    await waitFor(() => expect(viewerPhoto()).toBe(2));
+    expect(tileIds()).toEqual([2]);
+
+    // The burst's last frame stands alone, then nothing is left to show and the viewer closes.
+    fireEvent.click(screen.getByTestId('not-me'));
+    await waitFor(() => expect(viewerPhoto()).toBe(3));
+    expect(tileIds()).toEqual([3]);
+    expect(screen.queryByTestId('similar-stack')).toBeNull();
+    fireEvent.click(screen.getByTestId('not-me'));
+    await waitFor(() => expect(screen.queryByTestId('viewer')).toBeNull());
+  });
+
+  it('Not me is absent for All photos and for link photos', async () => {
+    const photos = vi.fn(async () => page([tile(4), tile(5)]));
+    show(mockGuestApi({ photos, previewUrl: (id) => `/preview/${id}` }));
+    await openPhoto(4);
+    expect(screen.getByTestId('not-me').textContent).toBe('Not me');
+    fireEvent.click(screen.getByTestId('viewer-close'));
+    await waitFor(() => expect(screen.queryByTestId('viewer')).toBeNull());
+
+    fireEvent.click(screen.getByTestId('tab-all'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all' })));
+    await openPhoto(4);
+    expect(screen.queryByTestId('not-me')).toBeNull();
+    cleanup();
+
+    show(mockGuestApi({ photos, previewUrl: (id) => `/preview/${id}` }), { linkLabel: 'Photos picked for you', hasSelfie: false });
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'link' })));
+    await openPhoto(5);
+    expect(screen.queryByTestId('not-me')).toBeNull();
   });
 });

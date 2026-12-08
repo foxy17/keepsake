@@ -19,6 +19,7 @@ export function pollDelay(misses: number, e?: unknown): number {
 }
 
 const FINDING = 'Finding your photos…';
+const FINDING_MEMBER = 'Finding their photos…';
 
 const FAILURES: Record<SelfieFailure, string> = {
   no_face: "We couldn't find a face. Try again in good light.",
@@ -33,11 +34,15 @@ interface Props {
   onBack?: () => void;
   /** The event's name, shown above the heading so the guest knows where they are. */
   eventName?: string;
+  /** The photo is of a family member, not the guest: sent with `member`, worded for them. */
+  member?: boolean;
 }
 
 type Camera = 'starting' | 'live' | 'off';
 
-export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props) {
+export const MEMBER_TITLE = 'Take a photo of your family member';
+
+export function Selfie({ api, onSessionError, onDone, onBack, eventName, member = false }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const [camera, setCamera] = useState<Camera>('starting');
   const [status, setStatus] = useState<string | null>(null);
@@ -103,7 +108,7 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
             setStatus(`You're #${s.position} in line`);
             break;
           case 'processing':
-            setStatus(FINDING);
+            setStatus(member ? FINDING_MEMBER : FINDING);
             break;
           case 'done':
             onDone();
@@ -136,9 +141,9 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
   async function send(jpeg: Blob) {
     setError(null);
     setStill(typeof URL.createObjectURL === 'function' ? URL.createObjectURL(jpeg) : null);
-    setStatus(FINDING);
+    setStatus(member ? FINDING_MEMBER : FINDING);
     try {
-      const { ticket } = await api.uploadSelfie(jpeg);
+      const { ticket } = await (member ? api.uploadSelfie(jpeg, { member: true }) : api.uploadSelfie(jpeg));
       if (alive.current) poll(ticket);
     } catch (e) {
       if (!alive.current || onSessionError(e)) return;
@@ -200,9 +205,11 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
         <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
         <div class="selfie-body">
           {eventLine}
-          <h1 class="selfie-title">Choose a photo of yourself</h1>
+          <h1 class="selfie-title">{member ? MEMBER_TITLE : 'Choose a photo of yourself'}</h1>
           <p class="selfie-sub">
-            Choose a clear photo with just your face. Your selfie is only used to find you and is never stored.
+            {member
+              ? 'Choose a clear photo with just their face. It is only used to find them and is never stored.'
+              : 'Choose a clear photo with just your face. Your selfie is only used to find you and is never stored.'}
           </p>
           <div class="selfie-actions is-first">{chooseButton}</div>
           {errorAlert}
@@ -221,8 +228,12 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
     <main class="selfie">
       <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
       {eventLine}
-      <h1 class="selfie-title">Take a selfie to find your photos</h1>
-      <p class="selfie-sub">Face the camera in good light. Your selfie is only used to find you and is never stored.</p>
+      <h1 class="selfie-title">{member ? MEMBER_TITLE : 'Take a selfie to find your photos'}</h1>
+      <p class="selfie-sub">
+        {member
+          ? 'Ask them to face the camera in good light. Their photo is only used to find them and is never stored.'
+          : 'Face the camera in good light. Your selfie is only used to find you and is never stored.'}
+      </p>
 
       <div class={`frame${live && !still ? ' is-live' : ''}${working ? ' is-working' : ''}`}>
         <video ref={video} class="frame-video" autoPlay muted playsInline aria-hidden="true" />
@@ -251,7 +262,7 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
               />
               <circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.8" />
             </svg>
-            Take selfie
+            {member ? 'Take photo' : 'Take selfie'}
           </button>
         )}
         {chooseButton}

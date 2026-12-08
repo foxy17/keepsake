@@ -71,3 +71,38 @@ describe('Landing when the link has expired', () => {
     expect((await screen.findByTestId('enter-error')).textContent).toBe('This album has closed.');
   });
 });
+
+describe('Landing with a person link', () => {
+  it('the password form is the same with a link', async () => {
+    const plain = render(<Landing api={mockGuestApi()} event={event} initialName="" onEntered={vi.fn()} />);
+    const without = plain.container.innerHTML;
+    plain.unmount();
+
+    const enter = vi.fn(async () => ({ name: 'Mia', has_selfie: false, link_label: 'Photos picked for you' }));
+    const onEntered = vi.fn();
+    const { container } = render(
+      <Landing api={mockGuestApi({ enter })} event={event} initialName="" link="tok-1" onEntered={onEntered} />,
+    );
+    // Same fields, same words: the link asks for the event password like anyone else.
+    expect(container.innerHTML).toBe(without);
+    expect(screen.getByLabelText('Event password')).toBeTruthy();
+
+    fireEvent.input(screen.getByTestId('enter-name'), { target: { value: 'Mia' } });
+    fireEvent.input(screen.getByTestId('enter-password'), { target: { value: 'rose' } });
+    fireEvent.click(screen.getByTestId('enter-submit'));
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: 'rose', link: 'tok-1' }));
+    await waitFor(() => expect(onEntered).toHaveBeenCalledWith(expect.objectContaining({ link_label: 'Photos picked for you' })));
+  });
+
+  it('hands a dead link to the page', async () => {
+    const enter = vi.fn(async () => {
+      throw new ApiError(410, 'link_gone', 'This link is no longer active. Ask the hosts for a new one.');
+    });
+    const onLinkGone = vi.fn();
+    render(<Landing api={mockGuestApi({ enter })} event={event} initialName="Mia" link="tok-1" onEntered={vi.fn()} onLinkGone={onLinkGone} />);
+    fireEvent.input(screen.getByTestId('enter-password'), { target: { value: 'rose' } });
+    fireEvent.click(screen.getByTestId('enter-submit'));
+    await waitFor(() => expect(onLinkGone).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('enter-error')).toBeNull();
+  });
+});

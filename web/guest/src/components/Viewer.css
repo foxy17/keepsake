@@ -1,0 +1,26 @@
+/* Viewer: the right side of the top bar ("Not me" beside Download). */
+
+.viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.viewer-not-me {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: #fff;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.viewer-not-me:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.viewer-not-me:focus-visible {
+  outline-color: #fff;
+}

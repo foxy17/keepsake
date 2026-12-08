@@ -1,0 +1,39 @@
+/* Gallery: the header's controls, the "Me / My family / All of us together" switch, and Undo in a toast. */
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.who-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.who-option[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink, inherit);
+}
+
+.toast-undo {
+  margin-left: 14px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.toast-undo:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

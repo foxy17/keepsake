@@ -1,8 +1,10 @@
 import type { PhotoItem } from '@photofinder/shared';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ThumbStore } from '../lib/thumbStore';
 import { RetryImg } from './RetryImg';
 import { Thumb } from './Thumb';
+import './Viewer.css';
 
 export const SWIPE_PX = 50;
 
@@ -20,6 +22,10 @@ interface Props {
   onIndex(index: number): void;
   onClose(): void;
   onNeedMore(): void;
+  /** Takes the shown photo out of the guest's own matches. Given only for the guest's own lists. */
+  onNotMe?: (id: number) => void;
+  /** A message shown over the photo (with its own controls, such as Undo), inside the viewer so it can be reached. */
+  toast?: ComponentChildren;
 }
 
 function Icon({ d, size = 22 }: { d: string; size?: number }) {
@@ -75,7 +81,7 @@ function trapTab(root: HTMLElement | null, back: boolean): boolean {
 }
 
 export function Viewer(props: Props) {
-  const { items, index, total, hasMore, thumbUrl, store, previewUrl, downloadUrl, onClose, onNeedMore } = props;
+  const { items, index, total, hasMore, thumbUrl, store, previewUrl, downloadUrl, onClose, onNeedMore, onNotMe, toast } = props;
   const photo = items[index];
   const hasPrev = index > 0;
   const hasNext = index < items.length - 1;
@@ -192,15 +198,22 @@ export function Viewer(props: Props) {
         <span class="viewer-count">
           {index + 1} of {total}
         </span>
-        {/* Plain navigation on purpose: in-app browsers (WhatsApp, Instagram) handle it where
-            fetch+blob downloads fail, and the server answers a refused one with an HTML page. */}
-        {downloadUrl ? (
-          <a class="icon-btn viewer-dl" data-testid="viewer-download" href={downloadUrl(photo.id)} download aria-label="Download">
-            <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
-          </a>
-        ) : (
-          <span class="icon-btn" aria-hidden="true" />
-        )}
+        <div class="viewer-actions">
+          {onNotMe && (
+            <button type="button" class="viewer-not-me" data-testid="not-me" onClick={() => onNotMe(photo.id)}>
+              Not me
+            </button>
+          )}
+          {/* Plain navigation on purpose: in-app browsers (WhatsApp, Instagram) handle it where
+              fetch+blob downloads fail, and the server answers a refused one with an HTML page. */}
+          {downloadUrl ? (
+            <a class="icon-btn viewer-dl" data-testid="viewer-download" href={downloadUrl(photo.id)} download aria-label="Download">
+              <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
+            </a>
+          ) : (
+            <span class="icon-btn" aria-hidden="true" />
+          )}
+        </div>
       </div>
       <div
         class="viewer-stage"
@@ -248,6 +261,7 @@ export function Viewer(props: Props) {
           <Icon d="M9 5l7 7-7 7" />
         </button>
       </div>
+      {toast}
     </div>
   );
 }
