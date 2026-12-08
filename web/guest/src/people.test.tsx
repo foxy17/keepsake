@@ -181,6 +181,8 @@ describe('family views', () => {
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove all family members?' })).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(clearFamily).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull());
+    // The button that asked is gone: focus is on the count.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('photo-count')));
     await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' })));
     expect(screen.queryByTestId('clear-family')).toBeNull();
     expect(screen.getByTestId('add-family')).toBeTruthy();
@@ -278,6 +280,32 @@ describe('family views when the server says no', () => {
     await screen.findAllByTestId('photo-tile');
     expect(screen.queryByTestId('add-family')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull();
+  });
+
+  it('family_off keeps what the gallery read again about the event', async () => {
+    const api = await guest({ members: 1 });
+    render(<App api={api} />);
+    await screen.findByRole('group', { name: 'Whose photos' });
+    // Downloads close mid-visit: the gallery reads the event again.
+    const read = api.event;
+    vi.spyOn(api, 'event').mockImplementation(async (k) => ({ ...(await read(k)), downloads_closed: true }));
+    vi.spyOn(api, 'photoIds').mockRejectedValue(new ApiError(403, 'downloads_closed', 'Downloads have closed.'));
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    await waitFor(() => expect(screen.queryByTestId('select-toggle')).toBeNull());
+    // Then family members are turned off: downloads stay closed.
+    const photos = api.photos;
+    const spy = vi.spyOn(api, 'photos').mockImplementation(async (q: PhotosRequest) => {
+      if (q.scope === 'family') throw new ApiError(403, 'family_off', 'Adding family members is turned off for this album.');
+      return photos(q);
+    });
+    fireEvent.click(screen.getByTestId('who-family'));
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Whose photos' })).toBeNull());
+    await waitFor(() => expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'mine' })));
+    await screen.findAllByTestId('photo-tile');
+    expect(screen.queryByTestId('add-family')).toBeNull();
+    expect(screen.queryByTestId('select-toggle')).toBeNull();
+    expect(screen.getByTestId('downloads-closed')).toBeTruthy();
   });
 
   it('no_family (members forgotten) goes back to Me and offers adding them again', async () => {

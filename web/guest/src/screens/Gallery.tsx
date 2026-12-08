@@ -110,6 +110,8 @@ interface Props {
   familyMax?: number | null;
   /** The owner turned family members off (the server refused a family view). */
   onFamilyOff?(): void;
+  /** The server said family members are off; the app keeps it across galleries. */
+  familyGone?: boolean;
   /** A sentence to show once as a toast when the gallery opens (a dead link, for one). */
   notice?: string | null;
   onNoticeShown?(): void;
@@ -231,14 +233,20 @@ function postZip(action: string, ids: number[]) {
 export function Gallery(props: Props) {
   const { api, event: given, onSessionError, onRetake, onPage, photosRev, store = null } = props;
   const { linkLabel = null, hasSelfie = true, familyCount = 0, onAddMember, onFamilyCount, initialScope } = props;
-  const { familyMax = null, onFamilyOff, notice = null, onNoticeShown } = props;
+  const { familyMax = null, onFamilyOff, familyGone = false, notice = null, onNoticeShown } = props;
   const phone = usePhoneLayout();
   const [menu, setMenu] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const notMeButton = useRef<HTMLButtonElement>(null);
   const countRef = useRef<HTMLSpanElement>(null);
-  // Not me emptied the list and closed the viewer: focus goes to the count, not to the page's top.
+  // Focus goes to the count once the screen has settled (the viewer or a dialog closed, the list
+  // changed): after Not me emptied the list, and after the family members were removed.
   const focusCount = useRef(false);
+  const [focusTick, setFocusTick] = useState(0);
+  const focusCountSoon = () => {
+    focusCount.current = true;
+    setFocusTick((n) => n + 1);
+  };
   const [adding, setAdding] = useState(false);
   // The guest's photos on their way: kept while the sheet is closed, so they keep going and a
   // reopened sheet shows them. Leaving the gallery lets the one being sent finish and drops the rest.
@@ -251,8 +259,6 @@ export function Gallery(props: Props) {
   useEffect(() => { if (!phone) setMenu(false); }, [phone]);
   const [tab, setTab] = useState<Tab>(() => firstTab(initialScope, linkLabel));
   const [who, setWho] = useState<Who>(initialScope === 'family' || initialScope === 'together' ? initialScope : 'mine');
-  // The owner can turn family members off while a guest is browsing; the server's refusal flips this.
-  const [familyOff, setFamilyOff] = useState(false);
   const [adjust, setAdjust] = useState(() => readAdjust(event.slug));
   const [list, setList] = useState<ListState>(EMPTY_LIST);
   const [loading, setLoading] = useState(false);
@@ -297,7 +303,7 @@ export function Gallery(props: Props) {
   const current: Tab = tabs.includes(tab) ? tab : tabs[0];
   const single = tabs.length === 1;
   // Adding family members needs the owner's setting and the guest's own selfie.
-  const familyOn = event.guest_family === true && !familyOff && hasSelfie;
+  const familyOn = event.guest_family === true && !familyGone && hasSelfie;
   const hasFamily = familyOn && familyCount > 0;
   const familyFull = familyMax !== null && familyCount >= familyMax;
   const canAddMember = familyOn && !familyFull;
@@ -324,10 +330,8 @@ export function Gallery(props: Props) {
     }
     if (e.code === 'family_off' || e.code === 'no_family') {
       // The owner turned family members off, or the server forgot them (a restart): back to "Me".
-      if (e.code === 'family_off') {
-        setFamilyOff(true);
-        onFamilyOff?.();
-      } else onFamilyCount?.(0);
+      if (e.code === 'family_off') onFamilyOff?.();
+      else onFamilyCount?.(0);
       setWho('mine');
       setList(EMPTY_LIST);
       setViewer(null);
@@ -578,7 +582,7 @@ export function Gallery(props: Props) {
       focusCount.current = false;
       countRef.current?.focus();
     }
-  }, [viewer, list]);
+  }, [viewer, list, focusTick]);
 
   function say(text: string, undo?: () => void) {
     toastKey.current += 1;
@@ -628,6 +632,8 @@ export function Gallery(props: Props) {
       onFamilyCount?.(info.count, info.max);
       if (scope !== 'mine') resetList();
       setWho('mine');
+      // The button that opened the question is gone with the members.
+      focusCountSoon();
     } catch (e) {
       if (!recoverRef.current(e)) say(errorMessage(e));
     }
@@ -676,7 +682,7 @@ export function Gallery(props: Props) {
         setList(pruned);
         setOpen(dropped.open);
         setViewer(viewerAt);
-        if (viewerAt === null && after.length === 0) focusCount.current = true;
+        if (viewerAt === null && after.length === 0) focusCountSoon();
         setSelection((sel) => sel.keepOnly(dropped.items.flatMap(framesOf)));
         latest.current = { ...now, list: pruned, open: dropped.open, viewer: viewerAt };
       }
@@ -686,8 +692,10 @@ export function Gallery(props: Props) {
 
   /** Undo of "Not me": the photo comes back, and the list is read again in place to show it. */
   async function undoNotMe(id: number) {
-    // Undo lives in the toast, which goes now: in the viewer, focus moves to the Not me it undoes.
+    // Undo lives in the toast, which goes now: focus moves to the Not me it undoes in the viewer,
+    // or to the count in the grid.
     if (latest.current.viewer !== null) notMeButton.current?.focus();
+    else countRef.current?.focus();
     setToast(null);
     try {
       await api.notMe(id, false);

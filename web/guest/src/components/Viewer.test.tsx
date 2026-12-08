@@ -233,6 +233,19 @@ describe('Not me', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('photo-count')));
   });
 
+  it('Undo in the grid puts focus on the count', async () => {
+    const notMe = vi.fn(async () => {});
+    show(mockGuestApi({ photos: async () => page([tile(4), tile(5)]), notMe, previewUrl: (id) => `/preview/${id}` }));
+    await openPhoto(5);
+    fireEvent.click(screen.getByTestId('not-me'));
+    await waitFor(() => expect(tileIds()).toEqual([4]));
+    fireEvent.click(screen.getByTestId('viewer-close'));
+    await waitFor(() => expect(screen.queryByTestId('viewer')).toBeNull());
+    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(notMe).toHaveBeenCalledWith(5, false));
+    expect(document.activeElement).toBe(screen.getByTestId('photo-count'));
+  });
+
   it('Not me is absent for All photos and for link photos', async () => {
     const photos = vi.fn(async () => page([tile(4), tile(5)]));
     show(mockGuestApi({ photos, previewUrl: (id) => `/preview/${id}` }));

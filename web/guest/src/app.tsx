@@ -85,6 +85,8 @@ export function App({ api }: { api: GuestApi | null }) {
   const [browsing, setBrowsing] = useState(false);
   // How many family members the album allows, once the server said.
   const [familyMax, setFamilyMax] = useState<number | null>(null);
+  // The server said family members are off for this album (until the event is read again).
+  const [familyGone, setFamilyGone] = useState(false);
   // The only person name a guest ever sees: the title of the link they came in through.
   const [linkLabel, setLinkLabel] = useState<string | null>(null);
   // Family members the guest added (the server leaves the count out when it is 0).
@@ -148,6 +150,7 @@ export function App({ api }: { api: GuestApi | null }) {
     setFamilyCount(ev.session?.family_count ?? 0);
     setStartScope(undefined);
     setBrowsing(false);
+    setFamilyGone(false);
     // Closed is checked first; an expired link (Open or Locked) then shows the date it closed.
     if (ev.status === 'closed') setView({ kind: 'message', text: CLOSED, closed: true });
     else if (ev.expired) setView({ kind: 'message', text: closedText(ev.expires_at), closed: true });
@@ -204,8 +207,8 @@ export function App({ api }: { api: GuestApi | null }) {
   }, [api, closedView, showEvent]);
 
   // Read by the session handler, which must not change identity with them.
-  const now = useRef({ hasSelfie, event });
-  now.current = { hasSelfie, event };
+  const now = useRef({ hasSelfie, event, linkLabel });
+  now.current = { hasSelfie, event, linkLabel };
 
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
@@ -227,7 +230,10 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     if (e.code === 'link_gone') {
+      // Handled once: a second 410 from a request already on its way changes nothing more.
+      if (now.current.linkLabel === null) return true;
       // The link died mid-visit: it is forgotten, and the guest goes on with what else they may see.
+      now.current = { ...now.current, linkLabel: null };
       forgetLink();
       setLinkLabel(null);
       setNotice(LINK_GONE);
@@ -244,6 +250,8 @@ export function App({ api }: { api: GuestApi | null }) {
     }
     if (e.code === 'no_selfie') {
       setHasSelfie(false);
+      // The selfie screen then has no Back: back would only lead here again.
+      setBrowsing(false);
       setView({ kind: 'selfie' });
       return true;
     }
@@ -273,10 +281,11 @@ export function App({ api }: { api: GuestApi | null }) {
     page.current = p;
   }, []);
 
-  /** The owner turned family members off: kept on the event, so every screen after this knows. */
-  const familyOff = useCallback(() => {
-    setEvent((ev) => (ev ? { ...ev, guest_family: false } : ev));
-  }, []);
+  /**
+   * The owner turned family members off: remembered here, so every gallery after this knows. The
+   * event object is left alone, so what a gallery read again about it (downloads, uploads) stays.
+   */
+  const familyOff = useCallback(() => setFamilyGone(true), []);
 
   if (view.kind === 'loading' || (!event && view.kind !== 'message')) {
     return (
@@ -340,6 +349,7 @@ export function App({ api }: { api: GuestApi | null }) {
           setFamilyCount(s.family_count ?? 0);
           setStartScope(undefined);
           setBrowsing(false);
+          setFamilyGone(false);
           // A link visitor lands on the link's photos; anyone else takes a selfie first.
           setView({ kind: galleryFirst(s) ? 'gallery' : 'selfie' });
         }}
@@ -416,6 +426,7 @@ export function App({ api }: { api: GuestApi | null }) {
       }}
       familyMax={familyMax}
       onFamilyOff={familyOff}
+      familyGone={familyGone}
       initialScope={startScope}
       notice={notice}
       onNoticeShown={() => setNotice(null)}

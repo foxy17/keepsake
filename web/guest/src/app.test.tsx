@@ -1228,6 +1228,52 @@ describe('person links', () => {
     expect(screen.queryByRole('button', { name: 'Back to photos' })).toBeNull();
   });
 
+  it('a dead link is handled once, however many answers say so', async () => {
+    const gone = () => new ApiError(410, 'link_gone', LINK_GONE);
+    const photos = vi.fn(async (q: { scope: string }): Promise<PhotoPage> => {
+      if (q.scope === 'link') throw gone();
+      return page([1, 2]);
+    });
+    // The heartbeat brings a second 410 just after the first was dealt with.
+    const heartbeat = vi.fn(() => new Promise<number | null>((_, reject) => setTimeout(() => reject(gone()), 30)));
+    render(
+      <App
+        api={mockGuestApi({
+          ...withEvent({ session: { name: 'Mia', has_selfie: true, link_label: 'Photos picked for you' } }),
+          photos,
+          heartbeat,
+        })}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
+    await waitFor(() => expect(heartbeat).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    // One new gallery: its own photos are asked for once.
+    expect(photos.mock.calls.filter(([q]) => q.scope === 'mine')).toHaveLength(1);
+  });
+
+  it('a selfie screen reached through no_selfie offers no way back', async () => {
+    // A guest without a selfie, browsing All photos after their link died.
+    const photos = vi.fn(async (q: { scope: string }): Promise<PhotoPage> => {
+      if (q.scope === 'link') throw new ApiError(410, 'link_gone', LINK_GONE);
+      return page([7, 8]);
+    });
+    render(
+      <App api={mockGuestApi({ ...withEvent({ session: { name: 'Mia', has_selfie: false, link_label: 'Photos picked for you' } }), photos })} />,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
+    // The server then asks for a selfie: Back would only come straight back here.
+    photos.mockRejectedValueOnce(new ApiError(409, 'no_selfie', 'Take a selfie to find your photos.'));
+    // Any list call can say it; coming back to the album makes one.
+    fireEvent.click(screen.getByTestId('find-me'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to photos' }));
+    expect(await screen.findByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back to photos' })).toBeNull();
+  });
+
   it("a link visitor lands on the link's photos without a selfie", async () => {
     openWithLink(MOCK_LINK);
     const api = mockGuestApi();
