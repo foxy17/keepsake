@@ -44,8 +44,20 @@ static REGROUP: Mutex<()> = Mutex::new(());
 /// stores in one process (tests) can only cause an extra reload, never a missed one.
 static REGROUP_WRITES: Mutex<BTreeMap<EventId, u64>> = Mutex::new(BTreeMap::new());
 
-fn regroup_writes(event: EventId) -> u64 {
+/// How many regroups have written the people of `event` since the process started (0 when
+/// none). Regroups do not move `people_rev`, so anything computed from the event's people
+/// (a guest's link set, the live-attach map) is stale once this moved too. Read it before
+/// reading the people: a regroup that writes in between then makes the result stale, never
+/// current. It lives only in memory, as must what is stamped with it.
+pub fn people_generation(event: EventId) -> u64 {
     REGROUP_WRITES.lock().get(&event).copied().unwrap_or(0)
+}
+
+/// Raises [`people_generation`] of `event`: what a regroup does once its write is committed.
+/// Public only for tests that write a grouping with `Store::apply_grouping` themselves.
+#[doc(hidden)]
+pub fn note_regroup_write(event: EventId) {
+    *REGROUP_WRITES.lock().entry(event).or_default() += 1;
 }
 
 /// One regroup, blocking. `Ok(false)` when people grouping is off for the event.
@@ -241,7 +253,7 @@ pub(crate) fn regroup_with(
         unix_secs(),
     )?;
     if written.is_some() {
-        *REGROUP_WRITES.lock().entry(event).or_default() += 1;
+        note_regroup_write(event);
     }
     Ok(written.is_some())
 }
@@ -397,7 +409,7 @@ pub(crate) struct KnownPeople {
 impl KnownPeople {
     fn refresh(&mut self, store: &Store, event: &EventRow) -> Result<()> {
         // Read the stamp first: a regroup that writes while the map is read makes it stale.
-        let stamp = (event.people_rev, regroup_writes(event.id));
+        let stamp = (event.people_rev, people_generation(event.id));
         if self.stamp == Some(stamp) {
             return Ok(());
         }

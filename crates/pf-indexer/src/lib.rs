@@ -57,6 +57,9 @@ use pf_store::{IndexErrorRow, PhotoFile, Store};
 
 pub use cleanup::recompute_cleanup;
 pub use manager::IndexManager;
+#[doc(hidden)]
+pub use people::note_regroup_write;
+pub use people::people_generation;
 
 /// Everything the indexer needs from the rest of the app.
 pub struct IndexerDeps {

@@ -9,11 +9,14 @@ use pf_core::config::FAMILY_MEMBERS_MAX;
 use pf_core::types::{GuestId, PhotoId};
 
 /// What a link's photo set was computed from. When any of it changes (an owner correction, a
-/// sharing change, the background-face slider), the set must be computed again before it
-/// grants anything.
+/// regroup that wrote people, a sharing change, the background-face slider), the set must be
+/// computed again before it grants anything.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinkStamp {
     pub people_rev: i64,
+    /// `pf_indexer::people_generation`: regroups do not move `people_rev`. It starts at 0 on
+    /// boot, which is safe because link sets, like it, live only in memory.
+    pub people_generation: u64,
     pub exclusion_rev: i64,
     pub bg_face_ratio: f32,
 }
@@ -214,6 +217,7 @@ mod tests {
         assert_eq!(mem.link_stamp(1), None, "unstamped");
         let stamp = LinkStamp {
             people_rev: 3,
+            people_generation: 5,
             exclusion_rev: 4,
             bg_face_ratio: 0.33,
         };
