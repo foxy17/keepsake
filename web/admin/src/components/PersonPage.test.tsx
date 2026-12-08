@@ -205,6 +205,21 @@ describe('PersonPage', () => {
     await waitFor(() => expect(couple().checked, 'back after a refusal').toBe(true));
   });
 
+  it('the hide dialog asks its question once', async () => {
+    const said = 'They move to Hidden people. You can show them again at any time.';
+    await show(5);
+    fireEvent.click(screen.getByTestId('person-hide'));
+    let dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent?.split('Hide this person?')).toHaveLength(2);
+    expect(dialog.querySelector('p')?.textContent).toBe(said);
+    cleanup();
+
+    await show(3);
+    fireEvent.click(screen.getByTestId('person-hide'));
+    dialog = await screen.findByRole('dialog');
+    expect(dialog.querySelector('p')?.textContent).toBe(`Hide Priya? ${said}`);
+  });
+
   it('hiding asks first', async () => {
     const api = mockAdminApi();
     const patch = vi.spyOn(api, 'patchPerson');
