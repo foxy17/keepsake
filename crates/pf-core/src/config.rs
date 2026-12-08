@@ -156,6 +156,9 @@ pub const ATTACH_MIN_EYE_PX: f32 = 10.0;
 pub const MERGE_SUGGEST_BELOW: f32 = 0.08;
 /// A correction finds its face again in a re-indexed photo at or above this cosine.
 pub const PIN_REATTACH_MIN: f32 = 0.60;
+/// A correction whose photo path is gone finds its face in another photo (the same picture,
+/// renamed or moved) only at or above this cosine, so a look-alike never takes it.
+pub const PIN_MOVED_COSINE_MIN: f32 = 0.95;
 /// Faces remembered per correction.
 pub const PIN_FACES_PER_ACTION: usize = 20;
 /// Photos with more people than this say nothing about families.

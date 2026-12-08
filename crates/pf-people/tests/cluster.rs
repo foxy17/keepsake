@@ -702,11 +702,11 @@ fn pins_find_their_face_again() {
         (3, "b.jpg", &weak),
         (4, "c.jpg", &good),
     ];
-    // b.jpg is still there, so its pin does not look elsewhere; missing.jpg is gone (renamed or
-    // moved), so its pin takes the best free face of the event: c.jpg's.
+    // b.jpg is still there, so its pin does not look elsewhere; missing.jpg is gone, and c.jpg's
+    // face (0.9) is not near enough to be the same picture under a new name.
     assert_eq!(
         resolve_pins(&[pin("a.jpg"), pin("b.jpg"), pin("missing.jpg")], &faces),
-        [Some(2), None, Some(4)]
+        [Some(2), None, None]
     );
     assert!(resolve_pins(&[], &faces).is_empty());
 }
@@ -732,7 +732,7 @@ fn a_pin_whose_photo_is_gone_finds_its_face_in_another_photo() {
     };
     // "Ceremony/x.jpg" was renamed to "1 - Ceremony/x.jpg": the same pixels, the same embedding.
     let (x0, x1, y_close, y_far) = (axis(0), axis(1), near(2, 0.97, 5), near(3, 0.5, 6));
-    let x0_twin = near(0, 0.9, 7);
+    let x0_twin = near(0, 0.995, 7);
     let faces: Vec<(FaceId, &str, &[f32])> = vec![
         (10, "1 - Ceremony/x.jpg", &x0),
         (11, "1 - Ceremony/x.jpg", &x1),
@@ -747,7 +747,7 @@ fn a_pin_whose_photo_is_gone_finds_its_face_in_another_photo() {
         // Nothing in the event looks like it at the re-attach bar.
         pin("Ceremony/z.jpg", axis(3)),
         // A second pin for the same face: one pin per face, the closer one keeps it.
-        pin("Ceremony/w.jpg", near(0, 0.95, 8)),
+        pin("Ceremony/w.jpg", near(0, 0.98, 8)),
         // The photo is still there: it never looks elsewhere, even with no face to match.
         pin("other.jpg", axis(1)),
     ];
@@ -755,6 +755,38 @@ fn a_pin_whose_photo_is_gone_finds_its_face_in_another_photo() {
         resolve_pins(&pins, &faces),
         [Some(10), Some(11), Some(12), None, Some(14), None]
     );
+}
+
+#[test]
+fn a_look_alike_never_takes_a_pin_whose_photo_is_gone() {
+    let axis = |i: usize| {
+        let mut v = vec![0.0; DIM];
+        v[i] = 1.0;
+        v
+    };
+    let near = |c: f32, j: usize| {
+        let mut v = vec![0.0; DIM];
+        v[0] = c;
+        v[j] = (1.0 - c * c).sqrt();
+        v
+    };
+    let pin = Pin {
+        person: 7,
+        is: false,
+        rel_path: "Ceremony/x.jpg".into(),
+        embedding: axis(0),
+    };
+    // A sibling who looks alike (0.7), well over the re-attach bar for the same photo.
+    let (look_alike, renamed) = (near(0.7, 1), near(0.99, 2));
+    const { assert!(0.7 > pf_core::config::PIN_REATTACH_MIN) };
+    let deleted: Vec<(FaceId, &str, &[f32])> = vec![(1, "Party/y.jpg", &look_alike)];
+    assert_eq!(resolve_pins(std::slice::from_ref(&pin), &deleted), [None]);
+    // The same picture under its new name takes the pin; the look-alike still does not.
+    let moved: Vec<(FaceId, &str, &[f32])> = vec![
+        (1, "Party/y.jpg", &look_alike),
+        (2, "1 - Ceremony/x.jpg", &renamed),
+    ];
+    assert_eq!(resolve_pins(std::slice::from_ref(&pin), &moved), [Some(2)]);
 }
 
 // ---- ids, suggestions, live attach ----

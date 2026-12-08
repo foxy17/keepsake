@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use pf_core::config::PIN_REATTACH_MIN;
+use pf_core::config::{PIN_MOVED_COSINE_MIN, PIN_REATTACH_MIN};
 use pf_core::types::FaceId;
 
 use crate::PersonKey;
@@ -25,7 +25,8 @@ pub struct Pin {
 /// On equal cosines the lower face id wins.
 ///
 /// When no face of the event has the pin's `rel_path` any more (the photo was renamed or moved, or
-/// deleted), the pin looks at every face of the event instead, with the same bar. Those pins are
+/// deleted), the pin looks at every face of the event instead, for the same picture under another
+/// name: only at `PIN_MOVED_COSINE_MIN` or more, so a look-alike never takes it. Those pins are
 /// matched one to one: a face already named by a pin whose photo is still there is skipped, and
 /// each face goes to at most one of them, best cosine first (ties: lower face id, then the earlier
 /// pin).
@@ -67,7 +68,7 @@ pub fn resolve_pins(pins: &[Pin], faces: &[(FaceId, &str, &[f32])]) -> Vec<Optio
                     continue;
                 }
                 let c = emb_dot(&want, e);
-                if c >= PIN_REATTACH_MIN {
+                if c >= PIN_MOVED_COSINE_MIN {
                     pairs.push((c, *id, i));
                 }
             }
