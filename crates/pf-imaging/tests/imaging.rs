@@ -629,7 +629,8 @@ fn derivatives_use_420_and_todays_quality_tables() {
         );
         assert_eq!(quant_tables(&ours).len(), 2);
         let (sof, factors) = frame(&ours);
-        assert_eq!(sof, 0xC0, "baseline frame expected");
+        // Progressive: as one baseline scan per component, zune-jpeg misreads the colours.
+        assert_eq!(sof, 0xC2, "progressive frame expected");
         assert_eq!(factors, vec![(2, 2), (1, 1), (1, 1)], "4:2:0 expected");
         let markers: Vec<u8> = jpeg_segments(&ours).iter().map(|(m, _)| *m).collect();
         assert!(
@@ -672,6 +673,84 @@ fn originals_encoder_is_untouched() {
     let jpeg = encode_jpeg(&photo_like(640, 480), 85).unwrap();
     let (_, factors) = frame(&jpeg);
     assert_eq!(factors, vec![(1, 1), (1, 1), (1, 1)]);
+}
+
+/// Mean absolute difference per channel value, on the 0..=255 scale.
+fn mean_error(a: &RgbImage, b: &RgbImage) -> f64 {
+    assert_eq!(a.dimensions(), b.dimensions());
+    let sum: u64 = a
+        .as_raw()
+        .iter()
+        .zip(b.as_raw())
+        .map(|(x, y)| u64::from(x.abs_diff(*y)))
+        .sum();
+    sum as f64 / a.as_raw().len() as f64
+}
+
+/// Decodes `jpeg` both ways the server does (the `image` crate directly, and
+/// [`decode_oriented`]) and checks each against `img`.
+fn assert_round_trip(img: &RgbImage, jpeg: &[u8], what: &str) {
+    let direct = image::load_from_memory(jpeg).unwrap().to_rgb8();
+    let oriented = decode_oriented(jpeg, u64::MAX).unwrap();
+    for (how, back) in [("load_from_memory", direct), ("decode_oriented", oriented)] {
+        let err = mean_error(img, &back);
+        assert!(err < 3.0, "{what} via {how}: mean error {err:.2}");
+    }
+}
+
+/// Regression: the `image` crate's JPEG decoder (zune-jpeg) read derivatives written as several
+/// baseline scans with 4:2:0 chroma with the wrong colours (a red face came back green).
+#[test]
+fn derivatives_keep_solid_colours() {
+    let colours = [
+        [230, 20, 20],
+        [20, 200, 20],
+        [20, 20, 230],
+        [128, 128, 128],
+        [240, 200, 170],
+    ];
+    let sizes = [
+        (1, 1),
+        (7, 3),
+        (8, 8),
+        (15, 17),
+        (16, 16),
+        (17, 9),
+        (160, 160),
+        (401, 267),
+    ];
+    for colour in colours {
+        for (w, h) in sizes {
+            let img = RgbImage::from_pixel(w, h, Rgb(colour));
+            for quality in [80, 85] {
+                let jpeg = encode_derivative(&img, quality).unwrap();
+                assert_round_trip(&img, &jpeg, &format!("{colour:?} {w}x{h} q{quality}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn derivatives_keep_gradients() {
+    for (w, h) in [(64, 48), (160, 160), (333, 257), (401, 299), (1280, 853)] {
+        let img = RgbImage::from_fn(w, h, |x, y| {
+            Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 128])
+        });
+        for quality in [80, 85] {
+            let jpeg = encode_derivative(&img, quality).unwrap();
+            assert_round_trip(&img, &jpeg, &format!("gradient {w}x{h} q{quality}"));
+        }
+    }
+}
+
+#[test]
+fn make_derivatives_keep_colours() {
+    let img = RgbImage::from_fn(600, 400, |x, y| {
+        Rgb([(x * 255 / 600) as u8, (y * 255 / 400) as u8, 128])
+    });
+    let d = make_derivatives(&img).unwrap();
+    assert_round_trip(&img, &d.preview, "preview");
+    assert_round_trip(&resize_long_edge(&img, 400), &d.thumb, "thumbnail");
 }
 
 /// The source JPEG with an EXIF APP1 segment inserted after SOI: a little-endian TIFF whose
