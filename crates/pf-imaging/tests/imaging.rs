@@ -4,9 +4,9 @@ use std::path::Path;
 use image::{ImageBuffer, ImageFormat, Rgb, RgbImage, Rgba};
 use pf_core::Error;
 use pf_imaging::{
-    HeicMeta, decode_oriented, decode_photo, encode_derivative, encode_full_jpeg, encode_jpeg,
-    heic_compiled, is_supported, load_oriented, make_derivatives, reset_exif_orientation,
-    resize_long_edge, sniff_heic,
+    HeicMeta, decode_oriented, decode_photo, decodes_correctly, encode_derivative,
+    encode_full_jpeg, encode_jpeg, heic_compiled, is_supported, load_oriented, make_derivatives,
+    reset_exif_orientation, resize_long_edge, sniff_heic,
 };
 
 const RED: [u8; 3] = [230, 20, 20];
@@ -741,6 +741,48 @@ fn derivatives_keep_gradients() {
             assert_round_trip(&img, &jpeg, &format!("gradient {w}x{h} q{quality}"));
         }
     }
+}
+
+/// What `encode_derivative` wrote before it switched to progressive: 4:2:0 (or `sampling`),
+/// optimised Huffman tables, one baseline scan per component.
+fn old_derivative(img: &RgbImage, sampling: jpeg_encoder::SamplingFactor) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, 85);
+    enc.set_sampling_factor(sampling);
+    enc.set_optimized_huffman_tables(true);
+    let (w, h) = (img.width() as u16, img.height() as u16);
+    enc.encode(img.as_raw(), w, h, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    out
+}
+
+#[test]
+fn decodes_correctly_cases() {
+    use jpeg_encoder::SamplingFactor;
+
+    let img = photo_like(333, 257);
+    assert!(decodes_correctly(&encode_derivative(&img, 85).unwrap()));
+    assert!(decodes_correctly(
+        &encode_derivative(&photo_like(1, 1), 80).unwrap()
+    ));
+    assert!(decodes_correctly(&encode_jpeg(&img, 85).unwrap()));
+    assert!(decodes_correctly(&exif_jpeg(6)), "APP1 before the frame");
+
+    assert!(!decodes_correctly(&old_derivative(
+        &img,
+        SamplingFactor::F_2_2
+    )));
+    assert!(!decodes_correctly(&old_derivative(
+        &img,
+        SamplingFactor::F_1_1
+    )));
+
+    let good = encode_derivative(&img, 85).unwrap();
+    assert!(!decodes_correctly(&good[..good.len() - 2]), "no EOI");
+    assert!(!decodes_correctly(&good[..good.len() / 2]));
+    assert!(!decodes_correctly(&[]));
+    assert!(!decodes_correctly(&[0xFF, 0xD8, 0xFF, 0xD9]), "no frame");
+    assert!(!decodes_correctly(&png_bytes(&img)));
 }
 
 #[test]

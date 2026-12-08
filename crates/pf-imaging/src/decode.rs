@@ -184,6 +184,79 @@ fn decode_raster(bytes: &[u8], max_pixels: u64) -> Result<RgbImage> {
     Ok(orient::apply(img, orient::read(bytes)))
 }
 
+/// Whether the `image` crate's JPEG decoder (zune-jpeg) reads this JPEG's colours correctly.
+///
+/// False for a sequential (SOF0/SOF1) frame split into more than one scan: zune-jpeg decodes
+/// only part of the first scan of such a file and none of the others, so the colours come out
+/// wrong (a red face turns green). [`encode_derivative`](crate::encode_derivative) wrote
+/// thumbnails, previews and phone covers that way before it switched to progressive; a cached
+/// derivative for which this is false must be made again before its pixels are used. Also
+/// false for anything that is not a complete JPEG (no frame, no scan, or no end-of-image
+/// marker). Reads the marker structure only; nothing is decoded.
+pub fn decodes_correctly(jpeg: &[u8]) -> bool {
+    if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        return false;
+    }
+    let mut sequential = None;
+    let mut scans = 0u32;
+    let mut i = 2; // past SOI
+    loop {
+        // Each segment starts with one or more 0xFF fill bytes, then the marker code.
+        if jpeg.get(i) != Some(&0xFF) {
+            return false;
+        }
+        while jpeg.get(i) == Some(&0xFF) {
+            i += 1;
+        }
+        let Some(&marker) = jpeg.get(i) else {
+            return false;
+        };
+        i += 1;
+        match marker {
+            0xD9 => break,
+            0x01 | 0xD0..=0xD7 => continue, // standalone markers, no length
+            _ => {}
+        }
+        let Some(len) = jpeg
+            .get(i..i + 2)
+            .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+            .filter(|&len| len >= 2 && i + len <= jpeg.len())
+        else {
+            return false;
+        };
+        i += len;
+        match marker {
+            0xC0 | 0xC1 => sequential = Some(true),
+            0xC2 | 0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => sequential = Some(false),
+            0xDA => {
+                scans += 1;
+                // Skip the entropy-coded data: a 0xFF in it is followed by 0x00 (a stuffed
+                // byte) or is a restart marker; any other 0xFF starts the next marker.
+                loop {
+                    let Some(at) = jpeg
+                        .get(i..)
+                        .and_then(|d| d.iter().position(|&b| b == 0xFF))
+                    else {
+                        return false;
+                    };
+                    i += at;
+                    match jpeg.get(i + 1) {
+                        None => return false,
+                        Some(0x00 | 0xD0..=0xD7) => i += 2,
+                        Some(_) => break,
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    match sequential {
+        Some(true) => scans == 1,
+        Some(false) => scans >= 1,
+        None => false,
+    }
+}
+
 /// The JPEG decoder is lenient and returns grey-filled pixels for a cut-off file, so
 /// completeness is checked here: walk the marker segments to the first top-level SOS
 /// (skipping APPn payloads, which may embed a whole thumbnail JPEG), then require an EOI

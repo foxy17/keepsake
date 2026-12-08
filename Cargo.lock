@@ -2068,6 +2068,7 @@ dependencies = [
  "futures-util",
  "http-body",
  "http-body-util",
+ "jpeg-encoder",
  "mime_guess",
  "pf-analysis",
  "pf-core",

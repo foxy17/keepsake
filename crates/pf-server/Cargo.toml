@@ -40,6 +40,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+jpeg-encoder.workspace = true
 zip.workspace = true
 http-body-util.workspace = true
 pf-tunnel = { workspace = true, features = ["testing"] }
