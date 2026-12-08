@@ -179,6 +179,32 @@ describe('PersonPage', () => {
     await waitFor(() => expect((screen.getByLabelText('One of the couple') as HTMLInputElement).checked).toBe(true));
   });
 
+  it('the couple box keeps its tick while the server answers, and goes back on a refusal', async () => {
+    const api = mockAdminApi();
+    let answer: (ok: boolean) => void = () => {};
+    const real = api.patchPerson.bind(api);
+    vi.spyOn(api, 'patchPerson').mockImplementation(
+      (ev, id, p) =>
+        new Promise((resolve, reject) => {
+          answer = (ok) => (ok ? resolve(real(ev, id, p)) : reject(new Error('refused')));
+        }),
+    );
+    await show(3, api);
+    const couple = () => screen.getByLabelText('One of the couple') as HTMLInputElement;
+    fireEvent.click(couple());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(couple().checked, 'no flip back while waiting').toBe(true);
+    answer(true);
+    await waitFor(() => expect(couple().disabled).toBe(false));
+    expect(couple().checked).toBe(true);
+
+    fireEvent.click(couple());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(couple().checked).toBe(false);
+    answer(false);
+    await waitFor(() => expect(couple().checked, 'back after a refusal').toBe(true));
+  });
+
   it('hiding asks first', async () => {
     const api = mockAdminApi();
     const patch = vi.spyOn(api, 'patchPerson');

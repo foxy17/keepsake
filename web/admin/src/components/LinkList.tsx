@@ -211,6 +211,9 @@ export function LinkList({ event, kind, targetId, share }: LinkListProps) {
           Start the public link in the Sharing tab to get the full address.
         </p>
       )}
+      <p class="muted small" data-testid="link-name-note">
+        Guests who open this link see the name you gave.
+      </p>
       <button type="button" class="btn small" data-testid="link-create" ref={createRef} disabled={busy || !share.links} onClick={() => void create()}>
         Create link
       </button>

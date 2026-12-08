@@ -20,6 +20,9 @@ interface PendingMerge {
   from: number[];
 }
 
+/** Faces start a person only once their photos are analysed (an event indexed by an earlier release). */
+export const ANALYSE_FIRST = 'Run Analyse photos on the Indexing tab to group people.';
+
 function actionError(e: unknown): string {
   if (e instanceof ApiError && e.code === 'people_off') return 'People grouping is turned off in Event settings.';
   return errorText(e);
@@ -47,6 +50,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
 
   const data: PeopleList | undefined = list.data;
   const people = data?.people ?? [];
+  const unanalysed = (event.unanalysed_count ?? 0) > 0;
   const byId = (id: number) => people.find((p) => p.id === id);
 
   async function run(work: () => Promise<void>) {
@@ -185,6 +189,11 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
             </>
           )}
         </p>
+        {unanalysed && people.length > 0 && (
+          <p class="note small" data-testid="people-analyse">
+            {ANALYSE_FIRST}
+          </p>
+        )}
         {data.ungrouped_faces > 0 && (
           <p class="muted small" data-testid="people-ungrouped">
             {data.ungrouped_faces === 1
@@ -216,7 +225,9 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
 
         {people.length === 0 ? (
           <p class="muted people-empty" data-testid="people-empty">
-            No people yet. People appear here once the photos are indexed and grouped.
+            {unanalysed || (event.face_count > 0 && !data.regrouping)
+              ? ANALYSE_FIRST
+              : 'No people yet. People appear here once the photos are indexed and grouped.'}
           </p>
         ) : (
           <ul class="people-grid" data-testid="people-grid">

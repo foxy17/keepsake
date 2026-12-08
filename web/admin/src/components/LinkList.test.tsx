@@ -52,6 +52,12 @@ describe('LinkList', () => {
     expect((within(rows()[0]).getByTestId('link-copy') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('says that guests see the name given', async () => {
+    await show(running(), 'person', 4);
+    await screen.findByTestId('link-create');
+    expect(screen.getByTestId('link-name-note').textContent).toBe('Guests who open this link see the name you gave.');
+  });
+
   it('shows only the path while the public link is off', async () => {
     const api = mockAdminApi();
     const links = await api.links(1);
