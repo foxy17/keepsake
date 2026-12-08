@@ -493,3 +493,54 @@ fn a_nan_score_ranks_lowest() {
     let rows = plan_cleanup(&photos, Strictness::Normal);
     assert!(rows[0].burst_best && !rows[1].burst_best);
 }
+
+/// A face like `face(..)` but small in the photo: eyes about 18 px apart, under
+/// `BLUR_MIN_EYE_PX`, so its blur reading says nothing.
+fn small(blur: f32, eye_ratio: Option<f32>) -> FaceSignals {
+    let mut f = face(blur, eye_ratio, None, None, 1.0);
+    for p in &mut f.landmarks {
+        p[0] *= 0.5;
+        p[1] *= 0.5;
+    }
+    assert!(pf_analysis::eye_distance(&f.landmarks) < pf_core::config::BLUR_MIN_EYE_PX);
+    f
+}
+
+#[test]
+fn a_small_face_gives_no_blur_verdict() {
+    // A sharp wide shot whose faces are small: upscaling into the crop reads as blur.
+    for s in [Strictness::Strict, Strictness::Normal, Strictness::Loose] {
+        let p = photo(1, Some(10), Some(0), vec![with(small(10.0, None))]);
+        assert!(!plan_cleanup(&[p], s)[0].auto_hidden, "lone, {s:?}");
+        let p = photo(
+            1,
+            Some(10),
+            Some(0),
+            vec![with(small(5.0, None)), with(small(10.0, None))],
+        );
+        assert!(
+            !plan_cleanup(&[p], s)[0].auto_hidden,
+            "lone, two faces, {s:?}"
+        );
+    }
+    // A small face next to a large, severely blurred one: the small one cannot vouch either way,
+    // so the photo stays.
+    let p = photo(
+        1,
+        Some(10),
+        Some(0),
+        vec![
+            with(face(10.0, None, None, None, 1.0)),
+            with(small(10.0, None)),
+        ],
+    );
+    assert!(!plan_cleanup(&[p], Strictness::Normal)[0].auto_hidden);
+
+    // In a burst a small "blurred" face is no fault, whatever the margin.
+    let perfect = face(120.0, Some(0.30), Some(1.0), Some(1.0), 1.0);
+    let (_, other) = pair(perfect, small(10.0, Some(0.30)), Strictness::Loose);
+    assert!(!other.auto_hidden);
+    // Closed eyes still count on a small face.
+    let (_, other) = pair(perfect, small(120.0, Some(0.05)), Strictness::Normal);
+    assert!(other.auto_hidden);
+}

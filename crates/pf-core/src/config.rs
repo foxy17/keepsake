@@ -98,6 +98,9 @@ pub const SMILE_SQUINT_ABOVE: f32 = 0.8;
 pub const BLUR_SHARP_AT: f32 = 120.0;
 /// Laplacian variance below which a face is severely blurred: [Strict, Normal, Loose].
 pub const BLUR_SEVERE_BELOW: [f32; 3] = [15.0, 25.0, 40.0];
+/// A face whose eyes are closer than this many pixels in the photo gets no blur verdict: its
+/// aligned crop is upscaled, and upscaling reads as blur. Research default (final review C-I1).
+pub const BLUR_MIN_EYE_PX: f32 = 25.0;
 /// Weights of a face's score: quality, eyes, smile, sharpness.
 pub const SCORE_WEIGHTS: [f32; 4] = [0.40, 0.25, 0.15, 0.20];
 /// Taken off a photo's score when any main subject's eyes are closed.
