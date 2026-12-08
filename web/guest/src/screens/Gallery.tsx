@@ -1,4 +1,4 @@
-import type { EventPublic, GuestPage, PhotoItem, Scope } from '@photofinder/shared';
+import type { EventPublic, GuestPage, PhotoItem, PhotoPage, Scope } from '@photofinder/shared';
 import { Dialog, Icon, usePhoneLayout } from '@photofinder/shared/navigation';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ALL_PHOTOS_OFF, ApiError, errorMessage, type GuestApi } from '../api';
@@ -15,6 +15,8 @@ import './Gallery.css';
 import './Gallery.cleanup.css';
 
 export const PAGE_SIZE = 60;
+/** The most tiles one `GET /photos` returns (the server's `PAGE_MAX`). */
+export const PAGE_MAX = 200;
 export const ADJUST_MAX = 2;
 
 const EMPTY_MINE = 'No photos of you yet. Try "Show more", or check back later if photos are still being added.';
@@ -179,12 +181,9 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   const recoverRef = useRef(recover);
   recoverRef.current = recover;
 
-  /**
-   * Loads a page. `followViewer` (offset 0 only) keeps an open viewer on its photo, or closes it if the photo is gone.
-   * Resolves to true when the page was put on screen.
-   */
+  /** Loads a page. Resolves to true when the page was put on screen. */
   const fetchPage = useCallback(
-    async (offset: number, followViewer = false): Promise<boolean> => {
+    async (offset: number): Promise<boolean> => {
       const id = offset === 0 ? ++request.current : request.current;
       busy.current = true;
       setLoading(true);
@@ -193,14 +192,6 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       try {
         const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust, ...(hiddenOn ? { showHidden: true } : {}) });
         if (id !== request.current) return false;
-        if (followViewer) {
-          const { list: shown, viewer: at0, open: opened } = latest.current;
-          const openId = at0 !== null ? flatten(shown.items, opened)[at0]?.id : undefined;
-          if (openId !== undefined) {
-            const at = flatten(page.items, opened).findIndex((p) => p.id === openId);
-            setViewer(at >= 0 ? at : null);
-          }
-        }
         setList((prev) => ({
           items: offset === 0 ? page.items : [...prev.items, ...page.items],
           total: page.total,
@@ -214,6 +205,68 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
         if (id !== request.current || recoverRef.current(e)) return false;
         setError({ message: errorMessage(e), offset });
         return false;
+      } finally {
+        if (id === request.current) {
+          busy.current = false;
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [api, scope, adjust, hiddenOn],
+  );
+
+  /**
+   * Loads the list again from the top, as far as `want` tiles (what was loaded), in one go: the
+   * guest keeps their place. An open viewer stays on its photo, opening the burst it now sits in,
+   * or closes if the photo is gone. Resolves to the new tiles once they are on screen.
+   */
+  const reloadInPlace = useCallback(
+    async (want: number): Promise<PhotoItem[] | null> => {
+      const id = ++request.current;
+      busy.current = true;
+      setLoading(true);
+      setRefreshing(true);
+      setError(null);
+      try {
+        const items: PhotoItem[] = [];
+        let page: PhotoPage;
+        let offset = 0;
+        do {
+          const limit = Math.min(PAGE_MAX, Math.max(PAGE_SIZE, want - items.length));
+          page = await api.photos({ scope, offset, limit, adjust, ...(hiddenOn ? { showHidden: true } : {}) });
+          if (id !== request.current) return null;
+          items.push(...page.items);
+          if (page.next_offset === null || page.items.length === 0) break;
+          offset = page.next_offset;
+        } while (items.length < want);
+
+        const { list: shown, viewer: at0, open: opened } = latest.current;
+        const openId = at0 !== null ? flatten(shown.items, opened)[at0]?.id : undefined;
+        if (openId !== undefined) {
+          let open = opened;
+          // The photo may now sit behind a tile's "+N similar": open that burst to keep it in view.
+          const holder = items.find((p) => p.id !== openId && p.similar?.some((f) => f.id === openId));
+          if (holder && !items.some((p) => p.id === openId) && !open.has(holder.id)) {
+            open = new Set(open).add(holder.id);
+            setOpen(open);
+          }
+          const at = flatten(items, open).findIndex((p) => p.id === openId);
+          setViewer(at >= 0 ? at : null);
+        }
+        setList({
+          items,
+          total: page.total,
+          next: page.next_offset,
+          loaded: true,
+          allCount: page.all_count,
+          hiddenCount: page.hidden_count,
+        });
+        return items;
+      } catch (e) {
+        if (id !== request.current || recoverRef.current(e)) return null;
+        setError({ message: errorMessage(e), offset: 0 });
+        return null;
       } finally {
         if (id === request.current) {
           busy.current = false;
@@ -242,8 +295,9 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   }, [photosRev]);
 
   /**
-   * The owner stopped (or started) sharing some photos: drop the withdrawn ones from what is
-   * loaded without a reload, or start the list over when photos were added before its end.
+   * The owner stopped (or started) sharing, hiding or grouping some photos: drop the withdrawn ones
+   * from what is loaded at once, then load what was loaded again in place when the ids alone can't
+   * say what the list looks like now (photos came back, or bursts and hidden shots may have changed).
    */
   const syncShared = useCallback(async () => {
     const target = latestRev.current;
@@ -277,9 +331,6 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       const keptIds = new Set(kept.flatMap(framesOf));
       const withdrawn = now.list.items.flatMap(framesOf).filter((id) => !keptIds.has(id));
       if (withdrawn.length > 0) store?.evict(withdrawn);
-      const openId = now.viewer !== null ? flatten(now.list.items, now.open)[now.viewer]?.id : undefined;
-      const at = openId !== undefined ? flatten(kept, now.open).findIndex((p) => p.id === openId) : -1;
-      const viewer = openId !== undefined && at >= 0 ? at : null;
       syncGen.current += 1;
       syncedIds.current = ids;
       // In All photos the ids name tiles only: the other frames of the bursts still listed stay selectable.
@@ -290,20 +341,37 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       busy.current = false;
       setLoading(false);
       setError(null);
-      // Withdrawn photos leave the screen now, even if the restart below fails.
+      // Withdrawn photos leave the screen now, even if the reload below fails.
       const inOrder = !cleaned && kept.every((p, i) => p.id === ids[i]);
+      // All photos names only each tile's shown frame: photos leaving it may be frames collapsing
+      // into a burst (cleanup just turned on), which only the list itself can show.
+      const reload = !inOrder || (leadsOnly(scope) && withdrawn.length > 0);
+      const openId = now.viewer !== null ? flatten(now.list.items, now.open)[now.viewer]?.id : undefined;
+      // In All photos a tile missing from the ids may only have joined a burst: the one open in the
+      // viewer stays until the reload says where it went.
+      const holding =
+        reload && leadsOnly(scope) && openId !== undefined
+          ? now.list.items.find((p) => !shared.has(p.id) && framesOf(p).includes(openId))
+          : undefined;
+      const onScreen = holding ? now.list.items.filter((p) => p === holding || kept.includes(p)) : kept;
+      const at = openId !== undefined ? flatten(onScreen, now.open).findIndex((p) => p.id === openId) : -1;
+      const viewer = openId !== undefined && at >= 0 ? at : null;
       const pruned: ListState = {
         ...now.list,
-        items: kept,
-        total: cleaned ? now.list.total - (now.list.items.length - kept.length) : ids.length,
+        items: onScreen,
+        total: cleaned ? now.list.total - (now.list.items.length - onScreen.length) : ids.length,
         next: inOrder && kept.length < ids.length ? kept.length : null,
         loaded: true,
       };
       setList(pruned);
       if (openId !== undefined) setViewer(viewer);
       latest.current = { ...now, list: pruned, viewer: openId !== undefined ? viewer : now.viewer };
-      // Photos came back before the end of what is loaded, or bursts may have regrouped: start the list over.
-      if (!inOrder && !(await fetchPage(0, true))) return;
+      if (reload) {
+        const items = await reloadInPlace(now.list.items.length);
+        if (!items) return;
+        // The tiles may have regrouped: keep what is still listed, the frames of the new bursts included.
+        if (leadsOnly(scope)) setSelection((s) => s.keepOnly([...ids, ...items.flatMap((p) => (p.similar ?? []).map((f) => f.id))]));
+      }
       appliedRev.current = target;
       applied = true;
     } finally {
@@ -311,7 +379,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       // The revision moved on while this ran: go again.
       if (applied && latestRev.current !== appliedRev.current) setStale(true);
     }
-  }, [api, scope, adjust, hiddenOn, fetchPage, store]);
+  }, [api, scope, adjust, hiddenOn, reloadInPlace, store]);
 
   // Sync once the list is loaded and no restart is under way (a restart brings fresh data anyway).
   useEffect(() => {

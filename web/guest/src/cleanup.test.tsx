@@ -117,6 +117,7 @@ describe('cleanup in the gallery', () => {
     expect(screen.getAllByTestId('similar-stack')).toHaveLength(2);
     expect(stackOf(1).textContent).toBe('+2 similar');
     expect(stackOf(5).textContent).toBe('+1 similar');
+    expect(stackOf(1).getAttribute('aria-label')).toBe('Show 2 similar photos to Photo 1');
 
     fireEvent.click(stackOf(1));
     // The other frames sit right after their tile, in place.
@@ -301,6 +302,137 @@ describe('cleanup in the gallery', () => {
     // The open burst's frame stays picked although the ids name tiles only; the withdrawn photo goes.
     expect(screen.getByTestId('selected-count').textContent).toBe('1 selected');
     expect(tileOf(6).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('a revision change reloads the list in place and keeps the viewer', async () => {
+    // Your photos: 150 tiles, the first a burst, so the list carries cleanup data.
+    const all = Array.from({ length: 150 }, (_, i) => (i === 0 ? tile(1, [1001]) : tile(i + 1)));
+    const photos = vi.fn(async (q: PhotosRequest) => {
+      const items = all.slice(q.offset, q.offset + q.limit);
+      const end = q.offset + items.length;
+      return page(items, { total: all.length, next_offset: end < all.length ? end : null, all_count: 151, hidden_count: 0 });
+    });
+    const { api } = cleanupApi({ photos, photoIds: async () => ({ ids: [...all.map((t) => t.id), 1001] }) });
+    const props = { api, event, onSessionError: () => false, onRetake: () => {}, onPage: () => {} };
+    const { rerender } = render(<Gallery {...props} photosRev={{ rev: 1 }} />);
+    await waitFor(() => expect(tiles()).toHaveLength(60));
+    // The viewer near the end of what is loaded pulls the next page.
+    fireEvent.click(tileOf(59));
+    await waitFor(() => expect(tiles()).toHaveLength(120));
+    fireEvent.click(screen.getByTestId('viewer-close'));
+    fireEvent.click(tileOf(70));
+    expect(viewerPhoto()).toBe(70);
+    expect(photos).toHaveBeenCalledTimes(2);
+
+    rerender(<Gallery {...props} photosRev={{ rev: 2 }} />);
+    // Everything loaded comes again in one request, not page 1 alone.
+    await waitFor(() => expect(photos).toHaveBeenCalledTimes(3));
+    expect(photos).toHaveBeenLastCalledWith({ scope: 'mine', offset: 0, limit: 120, adjust: 0 });
+    await waitFor(() => expect(screen.getByTestId('photo-count').textContent).toBe('151 photos'));
+    expect(tiles()).toHaveLength(120);
+    expect(screen.getByTestId('viewer')).toBeTruthy();
+    expect(viewerPhoto()).toBe(70);
+    expect(viewerCount()).toBe('70 of 150');
+  });
+
+  it('a reload asks in steps of at most 200 tiles', async () => {
+    const all = Array.from({ length: 450 }, (_, i) => (i === 0 ? tile(1, [1001]) : tile(i + 1)));
+    const photos = vi.fn(async (q: PhotosRequest) => {
+      const items = all.slice(q.offset, q.offset + q.limit);
+      const end = q.offset + items.length;
+      return page(items, { total: all.length, next_offset: end < all.length ? end : null, all_count: 451 });
+    });
+    const { api } = cleanupApi({ photos, photoIds: async () => ({ ids: [...all.map((t) => t.id), 1001] }) });
+    const props = { api, event, onSessionError: () => false, onRetake: () => {}, onPage: () => {} };
+    const { rerender } = render(<Gallery {...props} photosRev={{ rev: 1 }} />);
+    await waitFor(() => expect(tiles()).toHaveLength(60));
+    // Walk the viewer to the end of what is loaded, five times, to load 300 tiles.
+    for (let loaded = 60; loaded < 300; loaded += 60) {
+      fireEvent.click(tileOf(loaded - 1));
+      await waitFor(() => expect(tiles()).toHaveLength(loaded + 60));
+      fireEvent.click(screen.getByTestId('viewer-close'));
+    }
+    photos.mockClear();
+    rerender(<Gallery {...props} photosRev={{ rev: 2 }} />);
+    await waitFor(() => expect(photos).toHaveBeenCalledTimes(2));
+    expect(photos.mock.calls.map(([q]) => [q.offset, q.limit])).toEqual([
+      [0, 200],
+      [200, 100],
+    ]);
+    await waitFor(() => expect(tiles()).toHaveLength(300));
+  });
+
+  it('the viewer follows its photo into a burst', async () => {
+    let regrouped = false;
+    const { api } = cleanupApi({
+      photos: async (q) =>
+        q.scope === 'all' && regrouped ? page([tile(1, [2]), tile(4), tile(5, [6, 8])], { all_count: 6, hidden_count: 2 }) : q.scope === 'all' ? ALL : MINE,
+      photoIds: async (scope) => ({ ids: scope === 'all' ? (regrouped ? [1, 4, 5] : ALL_IDS) : MINE_IDS }),
+    });
+    const props = { api, event, onSessionError: () => false, onRetake: () => {}, onPage: () => {} };
+    const { rerender } = render(<Gallery {...props} photosRev={{ rev: 1 }} />);
+    await openAll();
+    fireEvent.click(tileOf(8));
+    expect(viewerPhoto()).toBe(8);
+
+    // Photo 8 now belongs to the burst led by 5.
+    regrouped = true;
+    rerender(<Gallery {...props} photosRev={{ rev: 2 }} />);
+    await waitFor(() => expect(stackOf(5).getAttribute('aria-expanded')).toBe('true'));
+    expect(screen.getByTestId('viewer')).toBeTruthy();
+    expect(viewerPhoto()).toBe(8);
+    expect(viewerCount()).toBe('5 of 5');
+    expect(shownIds()).toEqual([1, 4, 5, 6, 8]);
+  });
+
+  it('after a regroup the selection keeps only what is still listed', async () => {
+    let regrouped = false;
+    const { api } = cleanupApi({
+      photos: async (q) => (q.scope === 'all' ? (regrouped ? page([tile(1, [2]), tile(4), tile(5), tile(8)], { all_count: 5, hidden_count: 2 }) : ALL) : MINE),
+    });
+    const props = { api, event, onSessionError: () => false, onRetake: () => {}, onPage: () => {} };
+    const { rerender } = render(<Gallery {...props} photosRev={{ rev: 1 }} />);
+    await openAll();
+    fireEvent.click(stackOf(1));
+    fireEvent.click(stackOf(5));
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(tileOf(2));
+    fireEvent.click(tileOf(6));
+    fireEvent.click(tileOf(4));
+    expect(screen.getByTestId('selected-count').textContent).toBe('3 selected');
+
+    // Photo 6 leaves burst 5 (the owner hid it); the tiles' ids are the same as before.
+    regrouped = true;
+    rerender(<Gallery {...props} photosRev={{ rev: 2 }} />);
+    await waitFor(() => expect(shownIds()).toEqual([1, 2, 4, 5, 8]));
+    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toBe('2 selected'));
+    expect(tileOf(2).getAttribute('aria-pressed')).toBe('true');
+    expect(tileOf(4).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('cleanup turning on mid-visit brings in +N similar', async () => {
+    let on = false;
+    const photos = vi.fn(async (q: PhotosRequest) =>
+      q.scope === 'all'
+        ? on
+          ? page([tile(1, [2]), tile(3), tile(4)], { all_count: 4, hidden_count: 0 })
+          : page([tile(1), tile(2), tile(3), tile(4)])
+        : page([tile(1), tile(2), tile(3), tile(4)]),
+    );
+    const photoIds = vi.fn(async (scope: Scope) => ({ ids: scope === 'all' && on ? [1, 3, 4] : [1, 2, 3, 4] }));
+    const api = mockGuestApi({ photos, photoIds });
+    const props = { api, event, onSessionError: () => false, onRetake: () => {}, onPage: () => {} };
+    const { rerender } = render(<Gallery {...props} photosRev={{ rev: 1 }} />);
+    fireEvent.click(await screen.findByTestId('tab-all'));
+    await waitFor(() => expect(shownIds()).toEqual([1, 2, 3, 4]));
+    expect(screen.queryByTestId('similar-stack')).toBeNull();
+
+    // The owner turns cleanup on: the server collapses 1 and 2 into one tile.
+    on = true;
+    rerender(<Gallery {...props} photosRev={{ rev: 2 }} />);
+    await waitFor(() => expect(shownIds()).toEqual([1, 3, 4]));
+    expect(stackOf(1).textContent).toBe('+1 similar');
+    expect(screen.getByTestId('photo-count').textContent).toBe('4 photos');
   });
 
   it('with cleanup off nothing changes', async () => {

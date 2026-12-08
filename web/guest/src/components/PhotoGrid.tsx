@@ -96,7 +96,7 @@ export function PhotoGrid(props: Props) {
           return (
             <div key={p.id} class="tile-cell">
               {tile}
-              <SimilarStack count={similar} open={open.has(p.id)} onToggle={() => onToggleBurst(p.id)} />
+              <SimilarStack count={similar} open={open.has(p.id)} label={`Photo ${i + 1}`} onToggle={() => onToggleBurst(p.id)} />
             </div>
           );
         })}
