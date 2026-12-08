@@ -596,7 +596,8 @@ impl Store {
     /// `expect_rev` (then `None` and nothing is written). Faces in no group lose their person.
     /// Unpinned people left without faces are deleted. `merge_pairs` and `families` index into
     /// `groups`. Suggested families are replaced, except a set of members that already exists
-    /// as accepted or dismissed. Returns each group's person id.
+    /// as accepted or dismissed; a suggested set suggested again keeps its row (id and
+    /// `created_at`). Returns each group's person id.
     ///
     /// A group naming a person that is not one of the event's is `NotFound`; an index out of
     /// range is `Invalid("invalid")`. A merge pair marked distinct is not stored; a family of
@@ -708,11 +709,29 @@ impl Store {
                 taken.insert(family_members(&tx, family)?);
             }
         }
-        tx.execute(
-            "DELETE FROM families WHERE event_id = ?1 AND status = 'suggested'",
-            [event],
-        )
-        .db()?;
+        // A set suggested again keeps its row (id and created_at), so a page showing it can
+        // still act on it; the rest of the old suggestions go.
+        let mut suggested: HashMap<Vec<i64>, i64> = HashMap::new();
+        let mut stale: Vec<i64> = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT id FROM families WHERE event_id = ?1 AND status = 'suggested'")
+                .db()?;
+            let ids: Vec<i64> = stmt
+                .query_map([event], |r| r.get(0))
+                .db()?
+                .collect::<rusqlite::Result<_>>()
+                .db()?;
+            for family in ids {
+                let members = family_members(&tx, family)?;
+                if taken.contains(&members) || suggested.contains_key(&members) {
+                    stale.push(family);
+                } else {
+                    suggested.insert(members, family);
+                }
+            }
+        }
+        let mut fresh: Vec<Vec<i64>> = Vec::new();
         for family in families {
             let members: BTreeSet<i64> = family
                 .iter()
@@ -722,6 +741,16 @@ impl Store {
             if members.len() < 2 || !taken.insert(members.clone()) {
                 continue;
             }
+            if suggested.remove(&members).is_none() {
+                fresh.push(members);
+            }
+        }
+        stale.extend(suggested.into_values());
+        for family in stale {
+            tx.execute("DELETE FROM families WHERE id = ?1", [family])
+                .db()?;
+        }
+        for members in fresh {
             tx.execute(
                 "INSERT INTO families (event_id, status, created_at) VALUES (?1, 'suggested', ?2)",
                 params![event, now],
@@ -1524,5 +1553,151 @@ mod tests {
         assert!(!s.link_live(link.id).unwrap());
         assert!(s.link_photo_ids(link.id, 0.33).unwrap().is_empty());
         assert_eq!(s.link_label(link.id).unwrap(), None);
+    }
+
+    /// An event with three people of one face each; returns the store, the event, the faces
+    /// and the people's ids.
+    fn three_people() -> (Store, EventId, Vec<FaceId>, Vec<i64>) {
+        let s = Store::open_in_memory().unwrap();
+        let ev = s
+            .create_event(NewEvent {
+                slug: "f".into(),
+                name: "F".into(),
+                photo_dir: "C:/f".into(),
+                password_hash: "h".into(),
+                created_at: 1,
+            })
+            .unwrap()
+            .id;
+        let face = |x: f32, dim: usize| {
+            let mut embedding = vec![0.0; 3];
+            embedding[dim] = 1.0;
+            NewFace {
+                bbox: BBox {
+                    x,
+                    y: 0.0,
+                    w: 50.0,
+                    h: 50.0,
+                },
+                det_score: 0.9,
+                embedding,
+                signals: None,
+            }
+        };
+        let (_, faces) = s
+            .insert_photo(
+                NewPhoto {
+                    event_id: ev,
+                    rel_path: "abc.jpg".into(),
+                    width: 400,
+                    height: 100,
+                    ..Default::default()
+                },
+                &[face(0.0, 0), face(100.0, 1), face(200.0, 2)],
+            )
+            .unwrap();
+        let ids = regroup(&s, ev, &faces, &[], &[], 1);
+        (s, ev, faces, ids)
+    }
+
+    /// Regroups the three one-face people (kept when `people` is given) with these families.
+    fn regroup(
+        s: &Store,
+        ev: EventId,
+        faces: &[FaceId],
+        people: &[i64],
+        families: &[Vec<usize>],
+        now: i64,
+    ) -> Vec<i64> {
+        let rev = s.get_event(ev).unwrap().unwrap().people_rev;
+        let groups: Vec<GroupWrite> = faces
+            .iter()
+            .enumerate()
+            .map(|(i, &f)| GroupWrite {
+                person: people.get(i).copied(),
+                faces: vec![f],
+            })
+            .collect();
+        s.apply_grouping(ev, rev, faces[2], &groups, &[], families, now)
+            .unwrap()
+            .expect("fresh revision")
+    }
+
+    fn family_row(s: &Store, id: i64) -> Option<(String, i64)> {
+        s.conn()
+            .query_row(
+                "SELECT status, created_at FROM families WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .unwrap()
+    }
+
+    fn member_rows(s: &Store, family: i64) -> i64 {
+        s.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM family_members WHERE family_id = ?1",
+                [family],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// A regroup that suggests the same set again keeps its row, so a page showing it can
+    /// still act on it.
+    #[test]
+    fn a_resuggested_family_keeps_its_id() {
+        let (s, ev, faces, people) = three_people();
+        regroup(&s, ev, &faces, &people, &[vec![0, 1]], 5);
+        let before = s.list_families(ev).unwrap();
+        assert_eq!(before.len(), 1);
+        let id = before[0].id;
+
+        // Same set, given in another order, alongside a new one.
+        regroup(&s, ev, &faces, &people, &[vec![1, 0], vec![1, 2]], 9);
+        let after = s.list_families(ev).unwrap();
+        assert_eq!(after.len(), 2);
+        let kept = after.iter().find(|f| f.id == id).expect("same id");
+        assert_eq!(kept.person_ids, vec![people[0], people[1]]);
+        assert_eq!(kept.status, FamilyStatus::Suggested);
+        assert_eq!(family_row(&s, id), Some(("suggested".into(), 5)));
+        assert_eq!(member_rows(&s, id), 2);
+        let new = after.iter().find(|f| f.id != id).unwrap();
+        assert_eq!(new.person_ids, vec![people[1], people[2]]);
+        assert_eq!(family_row(&s, new.id).unwrap().1, 9);
+    }
+
+    /// A suggested set the regroup no longer suggests goes, members and all.
+    #[test]
+    fn a_family_no_longer_suggested_is_removed() {
+        let (s, ev, faces, people) = three_people();
+        regroup(&s, ev, &faces, &people, &[vec![0, 1], vec![1, 2]], 5);
+        let fams = s.list_families(ev).unwrap();
+        let gone = fams.iter().find(|f| f.person_ids == [people[0], people[1]]);
+        let gone = gone.unwrap().id;
+        let stays = fams.iter().find(|f| f.id != gone).unwrap().id;
+        // A decided set is never suggested again and is not touched.
+        s.patch_family(
+            ev,
+            stays,
+            &FamilyPatch {
+                status: Some(FamilyStatus::Dismissed),
+                name: None,
+            },
+        )
+        .unwrap();
+
+        regroup(&s, ev, &faces, &people, &[vec![1, 2]], 9);
+        assert_eq!(family_row(&s, gone), None);
+        assert_eq!(member_rows(&s, gone), 0);
+        let left = s.list_families(ev).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, stays);
+        assert_eq!(left[0].status, FamilyStatus::Dismissed);
+        assert_eq!(member_rows(&s, stays), 2);
+
+        regroup(&s, ev, &faces, &people, &[], 12);
+        assert!(s.list_families(ev).unwrap().iter().all(|f| f.id == stays));
     }
 }
