@@ -285,6 +285,86 @@ P6  Tunnel budget. Sharing tab: "Start public link". Open the link on four phone
     well under 150 the whole time (each upload holds one request; at most four are received at once).
     Stop the public link.
 
+## Q. Phase 2: people, links, family views, cleanup
+A separate run with its own data folder and a copy of the sample photos, plus three small sets that give each check one
+expected result. The browser tests in `web/e2e/tests/suite-phase2.spec.ts` seed the same sets and cover the same flows;
+this section is the check by eye. These are the Task 26 checkpoint checks.
+
+Facts for this section:
+- App: `target\release\photofinder.exe` (build with `pwsh scripts/build.ps1`).
+- Data folder: C:\Users\arnav\orca\projects\PhotoAI\dist\phase2-data (delete it before starting).
+- Photo folder: C:\Users\arnav\orca\projects\PhotoAI\dist\phase2-photos, a copy of the Sample photos made with
+  `robocopy "<Sample photos>" "<phase2-photos>" /E /COPY:DAT /DCOPY:T`, then, in PowerShell 7 from that folder:
+  - the burst trio (as P4): `New-Item -ItemType Directory 00-burst; 1..3 | % { $f = "00-burst\frame-$_.jpg";
+    Copy-Item George_W_Bush_0002.jpg $f; (Get-Item $f).LastWriteTime = (Get-Date '2021-06-05 14:00').AddSeconds($_) }`.
+    The folder name sorts first, so the burst is the first tile in All photos.
+  - two photos of Tony Blair and Gerhard Schroeder side by side, which make a family once the couple is marked:
+    `Add-Type -AssemblyName System.Drawing; New-Item -ItemType Directory family; foreach ($n in 2, 3) {
+    $a = [Drawing.Image]::FromFile("$PWD\Tony_Blair_000$n.jpg"); $b = [Drawing.Image]::FromFile("$PWD\Gerhard_Schroeder_000$n.jpg");
+    $c = [Drawing.Bitmap]::new($a.Width + $b.Width, [Math]::Max($a.Height, $b.Height)); $g = [Drawing.Graphics]::FromImage($c);
+    $g.DrawImage($a, 0, 0); $g.DrawImage($b, $a.Width, 0); $c.Save("$PWD\family\together-$($n - 1).jpg", [Drawing.Imaging.ImageFormat]::Jpeg);
+    $g.Dispose(); $c.Dispose(); $a.Dispose(); $b.Dispose(); (Get-Item "family\together-$($n - 1).jpg").LastWriteTime = (Get-Date "2020-0$n-01 12:00") }`
+  - one blurred copy, which "Collapse and hide bad shots" hides: open `Ariel_Sharon_0004.jpg` in any editor, apply a
+    Gaussian blur of radius 5, save it as `blurred\Ariel_Sharon_0004.jpg` and set its date apart:
+    `(Get-Item blurred\Ariel_Sharon_0004.jpg).LastWriteTime = Get-Date '2019-01-01 12:00'`. Its Analysis panel should
+    show a Sharpness under 25; blur it more if not.
+  The folder then holds 299 photos.
+- Selfies: the files in `assets\sample-event\selfies` (George_W_Bush.jpg, Colin_Powell.jpg, ...).
+- Guest windows: phone-sized private windows (Ctrl+Shift+N, then Chrome DevTools device toolbar, iPhone 12 Pro, 390 x 844).
+- Reference (browser tests, 2026-12-08, this PC): 8 people, one per sample person; no family until the couple is marked,
+  then exactly one suggestion (Tony Blair and Gerhard Schroeder). Write down what you see if it differs.
+
+Q0  Start: `& target\release\photofinder.exe --data-dir C:\Users\arnav\orca\projects\PhotoAI\dist\phase2-data`.
+    Set the admin password, create an event `Phase Two` with the phase2-photos folder and password `rose-garden`,
+    index it ("Done · 299 photos · …"). If the owner offers their own photos, make a second event for them and repeat
+    Q1, Q2 and Q5 on it.
+Q1  People tab (right after Uploads; at 320 px wide the tab bar scrolls sideways and every tab can be reached). Expect:
+    the grid loads with a face picture and a photo count on every card. Open five people and judge whether each is one
+    person (the photos and the Faces list). Note every wrong merge (two people on one card) and split (one person on
+    several cards). If there are any, set "Grouping strictness" in Event settings to Strict, then Loose; the People tab
+    shows "Grouping faces into people…" and then the new grid. Note at which strictness each mistake goes away. Put it
+    back to Normal.
+Q2  Corrections. Click "Merge people", pick Hugo Chavez then Ariel Sharon, "Merge", confirm. Expect: one card fewer, and
+    the kept card's count is the sum of the two. Open it, tick one face under "Faces", "Not this person", "Someone
+    new", "Move faces". Expect: a new card with that one face. Open Donald Rumsfeld, type the name `Donald` and press
+    Enter. Open another person and click "Hide this person", "Hide": they move to "Hidden people". Open George W Bush
+    and Colin Powell and tick "One of the couple" on each (a "Couple" badge on their cards).
+    Click "Regroup" and wait for "Regroup" to come back. Expect: the merge, the new person, the name, the hidden person
+    and the couple are all still there.
+    Touch one of Donald's files so its size changes: `Add-Content -Encoding Byte -Value 0,0,0,0 "<phase2-photos>\Donald_Rumsfeld_0005.jpg"`
+    (PowerShell 7: `-AsByteStream`). Indexing tab: "Rescan folder", wait for "Done". Expect: every correction above is
+    still there, and Donald's page still lists Donald_Rumsfeld_0005.jpg.
+Q3  Links. People tab, "Families": one suggestion, Tony Blair and Gerhard Schroeder. Click "Accept", name it `The Test
+    Family` (Enter). Expect: it moves to "Accepted" with a "Share link" section. Click "Create link" there, and on
+    Serena Williams's page too. Sharing tab: "Start public link"; the links now read as full addresses with "Copy".
+    Open each link in its own phone-sized private window. Expect: the password page; after a name and the password,
+    the first tab is the person's (or family's) photos, with no selfie asked for. Serena's link shows her photos only;
+    the family link shows both men's photos, the two photos of them together included.
+    Revoke Serena's link ("Revoke", "Revoke"). In her open window tap "All photos", then her tab again. Expect: "This
+    link is no longer active. Ask the hosts for a new one." and her tab goes; the visit goes on in All photos. Open the
+    link in a new private window. Expect: the same sentence and "Continue to the album".
+Q4  Guest. A phone-sized private window on the guest address: enter, upload George_W_Bush.jpg. Album menu, "Add a family
+    member", upload Colin_Powell.jpg. Expect: "Your photos" opens on "My family", which counts more photos than "Me".
+    Switch "Me", "My family" and "All of us together"; each loads its own list. In "Me" open a photo full screen and tap
+    "Not me". Expect: "Removed from your photos." with "Undo", and the count drops by one. Tap "Undo": the photo and the
+    count come back.
+Q5  Cleanup. "All photos": the first tile is the burst, with "+2 similar". Tap it. Expect: the two other frames open in
+    place right after it and the button reads "Show fewer". Event settings, "Cleanup": "Collapse and hide bad shots"
+    ("Cleanup saved."). Photos tab, Show "Hidden": the blurred copy is there. Guest window, reload "All photos". Expect:
+    a "Show hidden (n)" button; tap it and the blurred copy appears, marked "Hidden". Photos tab: "Show to guests" on the
+    blurred copy; after a guest reload it is in "All photos" without "Show hidden".
+    "Hide again" to undo. Set "Cleanup" back to "Collapse similar shots": no "Show hidden" button after a reload.
+    "Your photos" (Me): the burst is one tile with "+2 similar", and its frames open in place. "Select", "Select all"
+    reads the same number as the photo count; "Download" gives a zip with that many photos, all three frames included.
+Q6  Network. DevTools Network panel open on the guest window, "Preserve log" on, filter cleared. Open and close a burst,
+    tap "Show hidden" (with "Collapse and hide bad shots" on). Expect: no request besides `thumbs?ids=` batches (and the
+    `heartbeat`) when a burst opens, and one `photos?…&show_hidden=true` list for Show hidden; no request for single
+    photos. Type `people`, then `faces`, then `crop` in the filter box: no request matches any of them, through the
+    whole visit from Q4 on.
+Q7  Expiry. Event settings, "Link works until": a minute from now. When it passes, the windows opened through the family
+    link and through a new person link show "This album closed on <date>.", like every guest. Click "Clear": the link
+    windows work again after a reload.
+
 ## Clean up
 A15 Press Ctrl+C in the console. Expect: `Get-Process photofinder,cloudflared -ErrorAction SilentlyContinue` prints nothing and
     `Get-NetTCPConnection -LocalPort 8470,8471 -ErrorAction SilentlyContinue` prints nothing.

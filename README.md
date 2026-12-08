@@ -22,6 +22,7 @@ Keepsake you pay nothing and the photos never leave your computer.
 | **Guests** | Their own photos, picked out by a selfie. Password page, "show more / fewer", full album, pick photos and download one or a zip |
 | **You** | Dashboard with events, passwords, choose which photos are shared, live viewers, access log (CSV export), revoke a guest, view-only mode |
 | **Matching** | SCRFD face detector + ArcFace (glintr100), run locally on your graphics card (DirectML) or CPU |
+| **People** | Faces grouped into people for you to correct and name, person and family links, family views for guests, similar shots stacked |
 | **Sharing** | One click starts a Cloudflare quick tunnel. No router setup, no account, HTTPS link |
 | **Size** | One Rust program with the web app built in. Windows exe or Docker |
 
@@ -215,8 +216,8 @@ messaging-app images, use the file's time instead, and count as a burst only whe
 near-exact copies. In the **Photos** tab, **Show** has two more choices, **In a burst** and
 **Hidden**, and each thumbnail has an **Analysis** button. It shows the photo with a box on
 every face (solid for the people the photo is of, dashed for faces in the background), a row
-of measurements per face, and the photo's burst, with its best frame marked "Best". For now
-this is for you to check: guests still see every shared photo.
+of measurements per face, and the photo's burst, with its best frame marked "Best". What guests
+see of bursts and weak shots is up to you: see [Tidying similar and bad shots](#tidying-similar-and-bad-shots).
 
 **Extra photo analysis** (under **Settings**, off by default) adds three small models that
 tell whether eyes are open or closed, how usable each face is, and how much each person is
@@ -237,6 +238,122 @@ rather than "Closed".
   shot must be to be marked hidden.
 - **The thresholds are untuned defaults.** They come from published research, not from
   wedding photos. Check a few photos with the **Analysis** button before relying on them.
+
+## People
+
+After indexing, Keepsake groups the faces it found into people. Open the event's **People** tab
+to see them: one card per person, with a face and the number of photos. The tab is for you
+alone. Guests never get a list of people or faces, and the face pictures are served only on the
+dashboard.
+
+Grouping is a best guess, made from the face models alone. Expect some mistakes: one person
+split over two or three cards, or two look-alikes on one card. Children, whose faces change
+quickly, and people in heavy make-up often end up split into several people. You correct it
+like this:
+
+- **Merge:** click **Merge people**, pick the cards that are one person (the first one you pick
+  is kept) and click **Merge**. Under **Maybe the same person** Keepsake suggests pairs it is
+  unsure about: click **Same person** or **Different people**.
+- **Move wrong faces out:** open a person, tick the faces that are someone else under **Faces**,
+  click **Not this person** and choose **Someone new**, **Nobody** or **Someone else**.
+- **Name, hide and mark the couple:** on a person's page, type a name, click **Hide this
+  person** for anyone you don't want in the list (they move to **Hidden people**), and tick
+  **One of the couple** on the two of you.
+- A person's page lists their photos, with filters for **Alone**, **With others**,
+  **Group (5+)**, **Together with…** someone else, and **Main subject only**.
+
+Your corrections are kept. Keepsake regroups by itself after indexing and when you change a
+grouping setting, and **Regroup** starts one by hand. Merges, moved faces, names, hidden people
+and the couple stay as you set them, also after a rescan, and also when a photo was edited and
+indexed again.
+
+The **People** card in the event's **Event settings** tab holds the settings:
+
+- **People grouping** turns grouping and the People tab on or off for the event.
+- **Grouping strictness:** **Strict** joins two faces only when they look very much alike, so
+  people are split more often. **Loose** joins faces more readily, so different people are
+  merged more often. **Normal** is in between. If you see many split or merged people, try the
+  other settings; the people are regrouped as soon as you change it, and your corrections stay.
+- **Background faces** (in the **Photo analysis** card) also decides who a photo is "of": a face
+  smaller than that share of the largest face in the photo is in the background, and does not
+  count for families, links or the **Main subject only** filter. Faces that only become main
+  subjects after you lower it have no eye, quality or smile readings.
+
+Like the analysis ones, the grouping thresholds are research defaults. They were not tuned on
+wedding photos.
+
+## Sharing a person or a family
+
+A person's page can make a link to that person's photos. Click **Create link** under **Share
+link**. The link is the event's address with a code at the end (`/e/<event>/?k=…`). With the
+public link running, **Copy** puts the full address on the clipboard; without it the page shows
+only the part after the address. Whoever opens the link types their name and the event password,
+and then sees that person's photos straight away, with no selfie. They can still take a selfie
+for their own photos, and browse All photos if you allow it.
+
+Keepsake also suggests **Families**: people who are often in photos together, leaving out the
+couple. Until you tick **One of the couple** on two people, Keepsake takes the two people in the
+most photos to be the couple. **Accept** a suggestion to give the family a name and a link of its
+own, which shows the photos of every member. **Dismiss** the ones that are wrong.
+
+- A link shows the shared photos in which the person, or a member of the family, is a main
+  subject. Photos you mark "Not shared" stay out.
+- The number of visits shows next to each link.
+- **Revoke** stops a link at once. A guest who still has the page open is told "This link is no
+  longer active." the next time the page loads the link's photos, and carries on as an ordinary
+  guest. Anyone who opens the link later sees the same sentence and can go on to the album with
+  the password.
+- Turning off **Person links allowed** (in the **People** card) stops every person and family
+  link of the event until you turn it on again. A link also stops when the event's link closes
+  or the event is closed.
+- A link follows your corrections. A person merged into another keeps working as the merged
+  person.
+
+## Family views and Not me for guests
+
+With **Guests can add a family member** on (the default), a guest who has taken a selfie can
+choose **Add a family member** and take a photo of a partner, a child or a parent, up to six
+people. Their **Your photos** tab then has three views: **Me**, **My family** (photos of the
+guest or any of them) and **All of us together** (photos of all of them at once). **Remove
+family members** forgets them. Like the selfie, these photos are only used for the search and
+never saved to disk.
+
+In the guest's own photos, the full-screen view has a **Not me** button. It takes the photo out
+of their photos (and family views), with **Undo** for a few seconds. The choice is kept for that
+guest, also after a new selfie or a restart. It changes nothing for anyone else, and the photo
+stays in All photos.
+
+## Tidying similar and bad shots
+
+The **Cleanup** setting, in the **Photo analysis** card of **Event settings**, decides what
+guests see of bursts and weak shots:
+
+- **Off:** every shared photo shows on its own.
+- **Collapse similar shots** (the default): a burst shows as one tile, its best frame, with a
+  "+2 similar" button that opens the other frames in place.
+- **Collapse and hide bad shots:** as above, and in All photos and on person and family links
+  the weak shots are hidden. A frame of a burst is hidden when someone the photo is of has
+  closed eyes or a badly blurred face and it scores well below the best frame. A photo on its
+  own is hidden only when every face it is of is badly blurred. A burst never disappears whole.
+
+Things to know:
+
+- **Nothing is deleted.** Hiding only changes what the gallery lists, and never touches your
+  photo folder. A hidden photo still opens and downloads like any other shared photo.
+- **A guest's own photos are never hidden.** In **Your photos** and the family views a burst may
+  be stacked, but every frame is there; **Select all** and the zip include every frame.
+- **Guests can show hidden shots:** when something is hidden, All photos (and a person or family
+  link) has a **Show hidden** button with the number hidden. It lists them too, marked "Hidden".
+- **You can show a hidden photo to everyone:** in the **Photos** tab set **Show** to **Hidden**
+  and click **Show to guests** on the photo (**Hide again** undoes it). The choice follows the
+  file's path, so it survives re-analysis and rescans.
+- **Cleanup strictness** (Strict, Normal, Loose) sets how alike photos must be to stack and how
+  much worse a shot must be to be hidden. Strict stacks and hides the least.
+- The extra models are optional. With **Extra photo analysis** off, closed eyes are not
+  measured, so shots are hidden for blur alone, and the best frame is picked from sharpness,
+  size and pose.
+- The thresholds are research defaults, not tuned on wedding photos. Check the **Hidden**
+  filter before the event.
 
 ---
 
