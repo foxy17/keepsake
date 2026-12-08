@@ -70,6 +70,7 @@ pub fn router() -> Router<AppState> {
         .route("/event", get(event::event_info))
         .route("/cover", get(event::cover))
         .route("/enter", post(enter::enter))
+        .route("/link", post(enter::attach_link))
         .route("/selfie", post(selfie::upload))
         .route("/selfie/{ticket}", get(selfie::status))
         .route("/photos", get(photos::photos))
@@ -120,9 +121,11 @@ fn threshold(event: &EventRow, adjust: i8) -> f32 {
 
 /// Every embedding's matches, from one read of the index.
 struct Searched {
-    /// The union of every embedding's matches at the loosest reachable threshold, plus the
-    /// not-shared photos they would match (see [`refresh_matches`]).
+    /// The first embedding's (the guest's own selfie's) matches at the loosest reachable
+    /// threshold, plus the not-shared photos it would match (see [`refresh_matches`]).
     allowed: HashSet<PhotoId>,
+    /// The same for every later embedding (the family members), together.
+    family_allowed: HashSet<PhotoId>,
     /// Each embedding's matches at `adjust`, best score first, in the order given.
     matches: Vec<Vec<PhotoMatch>>,
 }
@@ -143,8 +146,14 @@ fn search_all(
     let excluded = state.store.list_excluded_photo_ids(event.id)?;
     let loosest_threshold = threshold(event, GUEST_ADJUST_MAX);
     let mut allowed = HashSet::new();
+    let mut family_allowed = HashSet::new();
     let mut matches = Vec::with_capacity(embeddings.len());
-    for embedding in embeddings {
+    for (i, embedding) in embeddings.iter().enumerate() {
+        let allowed = if i == 0 {
+            &mut allowed
+        } else {
+            &mut family_allowed
+        };
         let loosest = index.search_expanded_excluding(embedding, loosest_threshold, &excluded);
         allowed.extend(loosest.iter().map(|m| m.photo_id));
         if !excluded.is_empty() {
@@ -163,7 +172,11 @@ fn search_all(
             index.search_expanded_excluding(embedding, threshold(event, adjust), &excluded)
         });
     }
-    Ok(Searched { allowed, matches })
+    Ok(Searched {
+        allowed,
+        family_allowed,
+        matches,
+    })
 }
 
 /// The family members whose matches count for the guest: none while the owner has "Guests may
@@ -196,7 +209,9 @@ fn refresh_matches(
     let mut embeddings: Vec<&[f32]> = vec![selfie];
     embeddings.extend(members.iter().map(|m| m.as_slice()));
     let mut searched = search_all(state, event, &embeddings, adjust)?;
-    state.guest_mem.set_allowed(guest, searched.allowed);
+    state
+        .guest_mem
+        .set_allowed_with_family(guest, searched.allowed, searched.family_allowed);
     Ok(searched.matches.swap_remove(0))
 }
 
@@ -231,23 +246,29 @@ async fn guest_matches(
 /// What the guest's memory says about opening a photo, before the database is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Grant {
-    /// "All photos" is on, or the photo is in the guest's allowed set.
+    /// "All photos" is on, or the photo is in the guest's own matches, or in their family
+    /// members' matches while "Guests can add a family member" is on.
     Open,
     /// Only the link the guest came in through grants it; the link must still be live.
     Link(i64),
     No,
 }
 
-/// The in-memory half of the access rule. A link grant needs "Person links allowed" on (else
-/// the link's photos are forgotten at once) and still has to be checked live in the database.
+/// The in-memory half of the access rule. Family members' matches count only while "Guests can
+/// add a family member" is on, so turning it off closes them at once. A link grant needs
+/// "Person links allowed" and "People grouping" on (else the link's photos are forgotten at
+/// once) and still has to be checked live in the database.
 fn grant(state: &AppState, session: &GuestSession, id: PhotoId) -> Grant {
     let guest = session.guest.id;
-    if session.event.allow_all_photos || state.guest_mem.allowed(guest, id) {
+    if session.event.allow_all_photos
+        || state.guest_mem.allowed(guest, id)
+        || (session.event.features.guest_family && state.guest_mem.family_allowed(guest, id))
+    {
         return Grant::Open;
     }
     match session.guest.link_id {
         Some(link) if state.guest_mem.link_allowed(guest, id) => {
-            if session.event.features.person_links {
+            if link::links_on(&session.event) {
                 Grant::Link(link)
             } else {
                 state.guest_mem.clear_link_allowed(guest);
@@ -1180,5 +1201,20 @@ mod people_privacy_tests {
             walk(&px, &guest, &token).await,
             Vec::<(String, String)>::new()
         );
+
+        // Taking the link later says no more than entering through it.
+        let resp = px
+            .post(&guest, "link", serde_json::json!({ "link": token }))
+            .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut here = Vec::new();
+        people_in(&body_json(resp).await, "", &mut here);
+        assert_eq!(here, [("link_label".into(), "Greta Green".into())]);
+        for (at, what) in walk(&px, &guest, &token).await {
+            assert!(
+                at.ends_with(": session.link_label") && what == "Greta Green",
+                "{at} names {what}"
+            );
+        }
     }
 }

@@ -42,6 +42,7 @@ export type * from './generated/IndexErrorItem';
 export type * from './generated/IndexErrorKind';
 export type * from './generated/IndexState';
 export type * from './generated/IndexStatus';
+export type * from './generated/LinkAttachRequest';
 export type * from './generated/LinkCreate';
 export type * from './generated/LinkKind';
 export type * from './generated/LiveGuest';

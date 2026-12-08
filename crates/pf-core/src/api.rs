@@ -134,6 +134,16 @@ pub struct EnterRequest {
     pub link: Option<String>,
 }
 
+/// `POST /link`: a signed-in guest opened a person or family link (`?k=`). While the link is
+/// live it becomes the guest's link, replacing any other; the answer is the session with the
+/// link's label. 410 `link_gone` when it is not live.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct LinkAttachRequest {
+    /// The link's token.
+    pub link: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct SelfieTicket {

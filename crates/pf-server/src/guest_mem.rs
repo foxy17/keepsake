@@ -31,6 +31,9 @@ struct LinkSet {
 struct Entry {
     selfie: Option<Arc<Vec<f32>>>,
     allowed: Option<Arc<HashSet<PhotoId>>>,
+    /// The family members' matches, kept apart from the guest's own so that turning "Guests can
+    /// add a family member" off closes them at once.
+    family_allowed: Option<Arc<HashSet<PhotoId>>>,
     /// Family members' embeddings, in the order they were added.
     family: Vec<Arc<Vec<f32>>>,
     link_allowed: Option<LinkSet>,
@@ -60,16 +63,38 @@ impl GuestMemory {
         self.lock().get(&g).and_then(|e| e.selfie.clone())
     }
 
-    /// Replaces the set of photos the guest may open (used when "All photos" is off).
+    /// Replaces the set of photos the guest may open through their own selfie (used when "All
+    /// photos" is off). The family members' set is left as it is.
     pub fn set_allowed(&self, g: GuestId, ids: HashSet<PhotoId>) {
         self.lock().entry(g).or_default().allowed = Some(Arc::new(ids));
     }
 
-    /// False when the guest has no allowed set yet.
+    /// Replaces both sets: the guest's own matches and their family members' matches.
+    pub fn set_allowed_with_family(
+        &self,
+        g: GuestId,
+        own: HashSet<PhotoId>,
+        family: HashSet<PhotoId>,
+    ) {
+        let mut guests = self.lock();
+        let e = guests.entry(g).or_default();
+        e.allowed = Some(Arc::new(own));
+        e.family_allowed = Some(Arc::new(family));
+    }
+
+    /// The photo is in the guest's own matches. False when the guest has no allowed set yet.
     pub fn allowed(&self, g: GuestId, photo: PhotoId) -> bool {
         self.lock()
             .get(&g)
             .and_then(|e| e.allowed.as_ref())
+            .is_some_and(|ids| ids.contains(&photo))
+    }
+
+    /// The photo is in the matches of a family member the guest added.
+    pub fn family_allowed(&self, g: GuestId, photo: PhotoId) -> bool {
+        self.lock()
+            .get(&g)
+            .and_then(|e| e.family_allowed.as_ref())
             .is_some_and(|ids| ids.contains(&photo))
     }
 
