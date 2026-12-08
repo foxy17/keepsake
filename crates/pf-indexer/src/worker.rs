@@ -287,8 +287,8 @@ fn attach(ctx: &RunCtx, photo: PhotoId, ids: &[FaceId], faces: &[NewFace]) -> Re
     }
     let index = ensure_index_loaded(&ctx.store, &ctx.registry, ctx.event)?;
     let pairs: Vec<(FaceId, &NewFace)> = ids.iter().copied().zip(faces).collect();
+    // `attach_new` read-locks the index only while it looks for neighbours.
     let mut known = ctx.people.lock();
-    let index = index.read();
     people::attach_new(&ctx.store, &index, &event, photo, &pairs, &mut known)
 }
 

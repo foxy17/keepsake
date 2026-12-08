@@ -14,11 +14,10 @@
 //!
 //! Both do nothing while the event's `features.people_enabled` is off.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use pf_analysis::{is_main, rel_sizes};
 use pf_core::config::PEOPLE_COS;
 use pf_core::types::{EventId, FaceId, PhotoId};
@@ -40,19 +39,37 @@ const ATTACH_NEIGHBOURS: usize = 8;
 /// event at a time already; this also keeps any other caller from interleaving with it.
 static REGROUP: Mutex<()> = Mutex::new(());
 
-/// Goes up after every regroup that wrote its result (any event): a [`KnownPeople`] read
-/// before it is stale.
-static REGROUP_WRITES: AtomicU64 = AtomicU64::new(0);
+/// Per event, goes up after every regroup that wrote its result: a [`KnownPeople`] read
+/// before it is stale. (Regroups do not move `people_rev`.) Keyed by event id alone, so two
+/// stores in one process (tests) can only cause an extra reload, never a missed one.
+static REGROUP_WRITES: Mutex<BTreeMap<EventId, u64>> = Mutex::new(BTreeMap::new());
+
+fn regroup_writes(event: EventId) -> u64 {
+    REGROUP_WRITES.lock().get(&event).copied().unwrap_or(0)
+}
 
 /// One regroup, blocking. `Ok(false)` when people grouping is off for the event.
 pub(crate) fn regroup_once(store: &Store, event: EventId, threads: usize) -> Result<bool> {
+    regroup_reading(store, event, threads, &mut |s: &Store| {
+        s.people_inputs(event)
+    })
+}
+
+/// [`regroup_once`] with the step-1 read supplied (a test seam): `read` is called once per
+/// attempt, at most `1 + RETRIES` times.
+fn regroup_reading(
+    store: &Store,
+    event: EventId,
+    threads: usize,
+    read: &mut dyn FnMut(&Store) -> Result<PeopleInputs>,
+) -> Result<bool> {
     let _one_at_a_time = REGROUP.lock();
     for _ in 0..=RETRIES {
         let row = store.get_event(event)?.ok_or(Error::NotFound)?;
         if !row.features.people_enabled {
             return Ok(false);
         }
-        let inputs = store.people_inputs(event)?;
+        let inputs = read(store)?;
         if regroup_with(store, event, threads, inputs)? {
             return Ok(true);
         }
@@ -224,7 +241,7 @@ pub(crate) fn regroup_with(
         unix_secs(),
     )?;
     if written.is_some() {
-        REGROUP_WRITES.fetch_add(1, Ordering::SeqCst);
+        *REGROUP_WRITES.lock().entry(event).or_default() += 1;
     }
     Ok(written.is_some())
 }
@@ -369,10 +386,10 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 /// Who the event's grouped faces belong to, as live attaching sees them. The store has no
 /// lookup from a face to its person, so the map is read once and kept up to date with the
 /// faces attached through it; it is read again after a correction (`people_rev` moved) or a
-/// regroup wrote people.
+/// regroup of this event wrote people.
 #[derive(Debug, Default)]
 pub(crate) struct KnownPeople {
-    /// `(people_rev, REGROUP_WRITES)` when the map was read.
+    /// `(people_rev, regroup writes of the event)` when the map was read.
     stamp: Option<(i64, u64)>,
     of: HashMap<FaceId, PersonKey>,
 }
@@ -380,7 +397,7 @@ pub(crate) struct KnownPeople {
 impl KnownPeople {
     fn refresh(&mut self, store: &Store, event: &EventRow) -> Result<()> {
         // Read the stamp first: a regroup that writes while the map is read makes it stale.
-        let stamp = (event.people_rev, REGROUP_WRITES.load(Ordering::SeqCst));
+        let stamp = (event.people_rev, regroup_writes(event.id));
         if self.stamp == Some(stamp) {
             return Ok(());
         }
@@ -401,10 +418,12 @@ impl KnownPeople {
 /// Each new face that is not `Skip` looks at its [`ATTACH_NEIGHBOURS`] nearest faces of other
 /// photos and takes the person of the nearest grouped one at or above the event's threshold,
 /// unless an earlier face of this photo already took that person. `event` is read after the
-/// photo was stored; `known` is the run's map of grouped faces.
+/// photo was stored; `known` is the run's map of grouped faces. The index is read-locked only
+/// while the neighbours are found: the map's reload and the write happen without it, so other
+/// workers can push their faces meanwhile.
 pub(crate) fn attach_new(
     store: &Store,
-    index: &EventIndex,
+    index: &RwLock<EventIndex>,
     event: &EventRow,
     photo: PhotoId,
     faces: &[(FaceId, &NewFace)],
@@ -415,24 +434,36 @@ pub(crate) fn attach_new(
     }
     let cos_min = PEOPLE_COS[event.features.people_strictness.idx()];
     known.refresh(store, event)?;
+    let wanted: Vec<(FaceId, &NewFace)> = faces
+        .iter()
+        .copied()
+        .filter(|(_, face)| {
+            grade(
+                face.det_score,
+                face.bbox.w.min(face.bbox.h),
+                face.signals.as_ref(),
+            ) != Grade::Skip
+        })
+        .collect();
+    let neighbours: Vec<(FaceId, Vec<(FaceId, f32)>)> = {
+        let index = index.read();
+        wanted
+            .iter()
+            .map(|&(id, face)| {
+                let near = index
+                    .nearest_faces(&face.embedding, ATTACH_NEIGHBOURS + faces.len())
+                    .into_iter()
+                    .filter(|&(_, p, _)| p != photo)
+                    .take(ATTACH_NEIGHBOURS)
+                    .map(|(f, _, c)| (f, c))
+                    .collect();
+                (id, near)
+            })
+            .collect()
+    };
     let mut taken: HashSet<PersonKey> = HashSet::new();
     let mut pairs: Vec<(FaceId, PersonKey)> = Vec::new();
-    for &(id, face) in faces {
-        if grade(
-            face.det_score,
-            face.bbox.w.min(face.bbox.h),
-            face.signals.as_ref(),
-        ) == Grade::Skip
-        {
-            continue;
-        }
-        let near: Vec<(FaceId, f32)> = index
-            .nearest_faces(&face.embedding, ATTACH_NEIGHBOURS + faces.len())
-            .into_iter()
-            .filter(|&(_, p, _)| p != photo)
-            .take(ATTACH_NEIGHBOURS)
-            .map(|(f, _, c)| (f, c))
-            .collect();
+    for (id, near) in neighbours {
         let person_of = |f: FaceId| known.of.get(&f).copied();
         if let Some(p) = attach_one(&near, &person_of, &taken, cos_min) {
             taken.insert(p);
@@ -608,16 +639,47 @@ mod tests {
     }
 
     #[test]
-    fn a_regroup_that_keeps_being_refused_gives_up_and_writes_nothing() {
-        // Refused every time: inputs read at a revision the store has already left.
+    fn a_refused_regroup_retries_a_bounded_number_of_times_and_then_gives_up() {
         let (store, event) = store_with_event();
-        for i in 0..3 {
-            photo(&store, event, &format!("a{i}.jpg"), &[1]);
-        }
-        let mut stale = store.people_inputs(event).unwrap();
-        stale.rev -= 1;
-        assert!(!regroup_with(&store, event, 1, stale).unwrap());
-        assert!(people(&store, event).is_empty());
+        let a: Vec<FaceId> = (0..3)
+            .flat_map(|i| photo(&store, event, &format!("a{i}.jpg"), &[1]))
+            .collect();
+        assert!(regroup_once(&store, event, 1).unwrap());
+        let pa = person_of(&people(&store, event), a[0]).unwrap();
+        // A new face no regroup has seen yet: a refused write leaves it ungrouped.
+        let late = photo(&store, event, "a3.jpg", &[1])[0];
+        let before = people(&store, event);
+
+        // The owner corrects someone after every read: every write is refused.
+        let mut reads = 0;
+        let mut always = |s: &Store| {
+            reads += 1;
+            let inputs = s.people_inputs(event)?;
+            s.patch_person(event, pa, &Default::default())?;
+            Ok(inputs)
+        };
+        assert!(regroup_reading(&store, event, 1, &mut always).unwrap());
+        assert_eq!(reads, 1 + RETRIES);
+        assert_eq!(
+            people(&store, event),
+            before,
+            "a refused regroup wrote people"
+        );
+        assert_eq!(person_of(&people(&store, event), late), None);
+
+        // Corrected only during the first read: the second attempt writes.
+        let mut reads = 0;
+        let mut once = |s: &Store| {
+            reads += 1;
+            let inputs = s.people_inputs(event)?;
+            if reads == 1 {
+                s.patch_person(event, pa, &Default::default())?;
+            }
+            Ok(inputs)
+        };
+        assert!(regroup_reading(&store, event, 1, &mut once).unwrap());
+        assert_eq!(reads, 2);
+        assert_eq!(person_of(&people(&store, event), late), Some(pa));
     }
 
     #[test]
