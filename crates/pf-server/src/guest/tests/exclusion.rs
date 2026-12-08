@@ -294,6 +294,7 @@ async fn heartbeat_reports_the_exclusion_revision() {
     assert_eq!(rev(&fx, "alpha", &ann).await, "2");
 }
 
+/// `list_shared_cleanup` and `shared_cleanup_by_ids` (the cleanup lists) are shared queries too.
 #[test]
 fn guest_code_uses_only_shared_photo_queries() {
     for (file, src) in [
@@ -306,6 +307,8 @@ fn guest_code_uses_only_shared_photo_queries() {
         ("enter.rs", include_str!("../enter.rs")),
         ("heartbeat.rs", include_str!("../heartbeat.rs")),
         ("thumbs.rs", include_str!("../thumbs.rs")),
+        ("collapse.rs", include_str!("../collapse.rs")),
+        ("uploads.rs", include_str!("../uploads.rs")),
     ] {
         for banned in [
             ".get_photo(",
