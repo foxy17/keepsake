@@ -1,12 +1,17 @@
 //! Face crops for the owner's People tab: a square JPEG cut around a face's box from the
 //! photo's cached preview, stored once at `<cache>/<event>/face/<photo>_<face>.jpg`. Owner
 //! only: no guest route serves a crop.
+//!
+//! A preview written before the colour fix is one our decoder misreads
+//! (`pf_imaging::decodes_correctly` is false); its crops are cut from the photo itself instead
+//! (the JPEG copy of a HEIC, else the source file). The preview is left for "Rebuild thumbnails"
+//! to make again.
 
 use std::path::{Path, PathBuf};
 
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use pf_core::config::PREVIEW_LONG_EDGE;
+use pf_core::config::{MAX_DECODE_PIXELS, PREVIEW_LONG_EDGE};
 use pf_core::types::{BBox, EventId, FaceId, PhotoId};
 use pf_imaging::RgbImage;
 
@@ -28,6 +33,22 @@ pub fn crop_path(cache: &Path, event: EventId, photo: PhotoId, face: FaceId) -> 
         .join(format!("{photo}_{face}.jpg"))
 }
 
+/// Everything a crop is cut from.
+struct CropJob {
+    cache: PathBuf,
+    uploads: PathBuf,
+    photo_dir: PathBuf,
+    event: EventId,
+    photo: PhotoId,
+    face: FaceId,
+    rel_path: String,
+    converted: bool,
+    bbox: BBox,
+    /// The photo's size as indexed: the box is in these pixels.
+    width: u32,
+    height: u32,
+}
+
 /// The face as a 160 px square JPEG, cut once and then served from the cache. A face of another
 /// event, or a face whose preview is missing and was never cut, is 404.
 pub(crate) async fn face_crop(
@@ -35,15 +56,33 @@ pub(crate) async fn face_crop(
     event: EventId,
     face: FaceId,
 ) -> ApiResult<Response> {
-    let (photo, bbox, width, height) = db(state, move |s| s.face_box(event, face))
-        .await?
-        .ok_or_else(ApiError::not_found)?;
-    let cache = state.cache_dir();
-    let bytes = tokio::task::spawn_blocking(move || {
-        cached_or_cut(&cache, event, photo, face, &bbox, width, height)
+    let found = db(state, move |s| {
+        let Some((photo, bbox, width, height)) = s.face_box(event, face)? else {
+            return Ok(None);
+        };
+        let (Some(ev), Some(row)) = (s.get_event(event)?, s.get_photo(event, photo)?) else {
+            return Ok(None);
+        };
+        Ok(Some((ev.photo_dir, row, bbox, width, height)))
     })
-    .await
-    .map_err(ApiError::internal)??;
+    .await?;
+    let (photo_dir, row, bbox, width, height) = found.ok_or_else(ApiError::not_found)?;
+    let job = CropJob {
+        cache: state.cache_dir(),
+        uploads: state.uploads_dir(),
+        photo_dir: PathBuf::from(photo_dir),
+        event,
+        photo: row.id,
+        face,
+        rel_path: row.rel_path,
+        converted: row.converted,
+        bbox,
+        width,
+        height,
+    };
+    let bytes = tokio::task::spawn_blocking(move || cached_or_cut(&job))
+        .await
+        .map_err(ApiError::internal)??;
     Ok((
         [
             (header::CONTENT_TYPE, "image/jpeg"),
@@ -62,37 +101,66 @@ fn preview_missing() -> ApiError {
     )
 }
 
-/// The stored crop, or a new one cut from the preview and stored (a failed write is logged and
-/// the crop is still served).
-fn cached_or_cut(
-    cache: &Path,
-    event: EventId,
-    photo: PhotoId,
-    face: FaceId,
-    bbox: &BBox,
-    width: u32,
-    height: u32,
-) -> ApiResult<Vec<u8>> {
-    let path = crop_path(cache, event, photo, face);
+fn photo_missing() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "file_missing",
+        "The photo is missing. Rescan the event.",
+    )
+}
+
+/// The stored crop, or a new one cut and stored (a failed write is logged and the crop is
+/// still served).
+fn cached_or_cut(job: &CropJob) -> ApiResult<Vec<u8>> {
+    let path = crop_path(&job.cache, job.event, job.photo, job.face);
     match std::fs::read(&path) {
         Ok(bytes) => return Ok(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(ApiError::internal(e)),
     }
-    let (_, preview_path) = pf_indexer::cache_paths(cache, event, photo);
+    let (_, preview_path) = pf_indexer::cache_paths(&job.cache, job.event, job.photo);
     let preview = match std::fs::read(&preview_path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(preview_missing()),
         Err(e) => return Err(ApiError::internal(e)),
     };
-    let max_pixels = u64::from(PREVIEW_LONG_EDGE) * u64::from(PREVIEW_LONG_EDGE);
-    let preview = pf_imaging::decode_oriented(&preview, max_pixels).map_err(ApiError::internal)?;
-    let crop = cut(&preview, bbox, width, height).ok_or_else(preview_missing)?;
+    let image = if pf_imaging::decodes_correctly(&preview) {
+        let max_pixels = u64::from(PREVIEW_LONG_EDGE) * u64::from(PREVIEW_LONG_EDGE);
+        pf_imaging::decode_oriented(&preview, max_pixels).map_err(ApiError::internal)?
+    } else {
+        photo_image(job)?
+    };
+    let crop = cut(&image, &job.bbox, job.width, job.height).ok_or_else(preview_missing)?;
     let jpeg = pf_imaging::encode_derivative(&crop, CROP_QUALITY).map_err(ApiError::internal)?;
     if let Err(e) = store(&path, &jpeg) {
         tracing::warn!("could not store the face crop {}: {e}", path.display());
     }
     Ok(jpeg)
+}
+
+/// The photo itself, upright, for a preview our decoder would misread: the JPEG copy of a
+/// converted (HEIC) photo when it reads correctly, else the source file (the owner's photo
+/// folder or the approved uploads). A missing source is 404.
+fn photo_image(job: &CropJob) -> ApiResult<RgbImage> {
+    if job.converted {
+        let full = pf_indexer::full_copy_path(&job.cache, job.event, job.photo);
+        if let Ok(bytes) = std::fs::read(&full)
+            && pf_imaging::decodes_correctly(&bytes)
+            && let Ok(photo) = pf_imaging::decode_photo(&bytes, MAX_DECODE_PIXELS)
+        {
+            return Ok(photo.image);
+        }
+    }
+    let (dir, rel) =
+        pf_core::sources::resolve(&job.photo_dir, &job.uploads, job.event, &job.rel_path);
+    let bytes = match std::fs::read(dir.join(rel)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(photo_missing()),
+        Err(e) => return Err(ApiError::internal(e)),
+    };
+    pf_imaging::decode_photo(&bytes, MAX_DECODE_PIXELS)
+        .map(|p| p.image)
+        .map_err(ApiError::internal)
 }
 
 /// Writes `bytes` to a temporary file next to `path`, then renames it into place, so a reader
@@ -120,7 +188,7 @@ fn square(b: &BBox, width: u32, height: u32) -> (f32, f32, f32) {
     (x, y, side)
 }
 
-/// The face's square cut from `preview` (the photo scaled down) and resized to [`CROP_PX`].
+/// The face's square cut from `preview` (the photo at any scale) and resized to [`CROP_PX`].
 /// `None` for an empty photo or preview.
 fn cut(preview: &RgbImage, b: &BBox, width: u32, height: u32) -> Option<RgbImage> {
     let (pw, ph) = preview.dimensions();
@@ -170,6 +238,8 @@ fn upscale(img: &RgbImage, size: u32) -> RgbImage {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
     use axum::response::Response;
@@ -284,6 +354,97 @@ mod tests {
         assert_eq!(img.get_pixel(159, 80).0, GREEN);
         assert_eq!(img.get_pixel(0, 80).0, RED);
         assert!(super::cut(&preview, &green, 0, 0).is_none());
+    }
+
+    /// A preview as `encode_derivative` wrote it before the colour fix: baseline, one scan per
+    /// component, which our decoder misreads.
+    fn old_format_preview(colour: [u8; 3]) -> Vec<u8> {
+        let img = pf_imaging::RgbImage::from_raw(300, 200, colour.repeat(300 * 200)).unwrap();
+        let mut old = Vec::new();
+        let mut enc = jpeg_encoder::Encoder::new(&mut old, 85);
+        enc.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
+        enc.set_optimized_huffman_tables(true);
+        enc.encode(img.as_raw(), 300, 200, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        assert!(!pf_imaging::decodes_correctly(&old));
+        old
+    }
+
+    fn write_preview(app: &TestApp, ev: EventId, photo: PhotoId, bytes: &[u8]) {
+        let (_, preview) = pf_indexer::cache_paths(&app.state.cache_dir(), ev, photo);
+        std::fs::write(preview, bytes).unwrap();
+    }
+
+    async fn crop_image(
+        app: &TestApp,
+        cookie: &str,
+        ev: EventId,
+        face: FaceId,
+    ) -> pf_imaging::RgbImage {
+        let resp = crop(app, cookie, ev, face).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let img = pf_imaging::decode_oriented(&body_bytes(resp).await, u64::MAX).unwrap();
+        assert_eq!(img.dimensions(), (160, 160));
+        img
+    }
+
+    /// A preview from before the colour fix is not decoded: the crop is cut from the photo
+    /// itself (the source file, or the JPEG copy of a HEIC). The old preview here is all blue,
+    /// so a crop cut from it could not be red.
+    #[tokio::test]
+    async fn an_old_preview_is_not_used_for_the_crop() {
+        let app = test_app().await;
+        let cookie = app.admin_cookie().await;
+        let (ev, (red, photo), (green, _)) = alpha(&app).await;
+        const BLUE: [u8; 3] = [0, 0, 255];
+        write_preview(&app, ev, photo, &old_format_preview(BLUE));
+
+        let img = crop_image(&app, &cookie, ev, red).await;
+        let centre = img.get_pixel(80, 80).0;
+        assert!(close(centre, RED), "centre is {centre:?}");
+        let img = crop_image(&app, &cookie, ev, green).await;
+        let (right, left) = (img.get_pixel(150, 80).0, img.get_pixel(10, 80).0);
+        assert!(
+            close(right, GREEN) && close(left, RED),
+            "{left:?} {right:?}"
+        );
+
+        // A converted photo: its source is HEIC (not readable here), so the JPEG copy is used.
+        let event = app.state.store.get_event(ev).unwrap().unwrap();
+        let heic = SeedPhoto {
+            rel_path: "IMG_1.HEIC",
+            left: GREEN,
+            right: GREEN,
+        };
+        let converted = app.seed_photo(&event, heic, true);
+        write_preview(&app, ev, converted, &old_format_preview(BLUE));
+        let face = faces(&app, ev)
+            .into_iter()
+            .find(|f| f.1 == converted)
+            .unwrap()
+            .0;
+        let centre = crop_image(&app, &cookie, ev, face)
+            .await
+            .get_pixel(80, 80)
+            .0;
+        assert!(close(centre, GREEN), "centre is {centre:?}");
+
+        // An old preview and no source file: 404, and nothing is stored.
+        let gone = SeedPhoto {
+            rel_path: "gone.png",
+            left: RED,
+            right: RED,
+        };
+        let gone = app.seed_photo(&event, gone, false);
+        write_preview(&app, ev, gone, &old_format_preview(BLUE));
+        std::fs::remove_file(Path::new(&event.photo_dir).join("gone.png")).unwrap();
+        let face = faces(&app, ev).into_iter().find(|f| f.1 == gone).unwrap().0;
+        assert_eq!(
+            crop(&app, &cookie, ev, face).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        let stored = super::crop_path(&app.state.cache_dir(), ev, gone, face);
+        assert!(!stored.exists());
     }
 
     #[tokio::test]
