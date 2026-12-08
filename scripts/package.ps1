@@ -21,6 +21,8 @@
         CRT (api-ms-win-crt-*).
       - licenses\libheif.txt and licenses\libde265.txt (the vcpkg copyright files),
         THIRD-PARTY-NOTICES.md and README.md
+      - the user guide the README links to, docs\guide\*.md, and the README's banner,
+        docs\images\keepsake-banner.png
     Then it checks that:
       - every DLL a shipped binary needs is either shipped or part of Windows,
       - no shipped file is named like x265, x264 or aom (GPL or unneeded codecs),
@@ -132,6 +134,16 @@ foreach ($dll in $crtNeeded | Sort-Object -Unique) {
 
 Copy-Item (Join-Path $root 'README.md') $out
 Write-Host '  README.md'
+# The README links to the user guide in docs\guide and shows the banner from docs\images; keep
+# the same folders so those relative links work in the unzipped folder.
+$guide = Join-Path $out 'docs\guide'
+New-Item -ItemType Directory -Force $guide | Out-Null
+Copy-Item (Join-Path $root 'docs\guide\*.md') $guide
+Write-Host '  docs\guide\*.md'
+$images = Join-Path $out 'docs\images'
+New-Item -ItemType Directory -Force $images | Out-Null
+Copy-Item (Join-Path $root 'docs\images\keepsake-banner.png') $images
+Write-Host '  docs\images\keepsake-banner.png'
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $out
 Write-Host '  THIRD-PARTY-NOTICES.md'
 if (-not $NoHeic) {

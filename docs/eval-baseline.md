@@ -162,6 +162,6 @@ other people.
 
 **Before the event, run `photofinder eval folder` on a few hundred of your own photos**, with
 5 or more labelled people including at least two relatives (siblings, or a parent and child).
-The README section "Check the matching on your own photos" gives the exact steps. Set the
-event's **Matching strictness** from that table: the highest value whose recall you are happy
-with. If wrong people show up during the event, raise it a little.
+[Check the matching on your own photos](guide/tuning-matching.md#check-the-matching-on-your-own-photos)
+gives the exact steps. Set the event's **Matching strictness** from that table: the highest
+value whose recall you are happy with. If wrong people show up during the event, raise it a little.

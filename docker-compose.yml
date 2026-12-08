@@ -1,8 +1,10 @@
 # Keepsake on a VPS or any Docker host. From this folder:
 #   mkdir -p photos data && sudo chown -R 1000:1000 data
-#   docker compose up -d --build --wait
+#   docker compose pull && docker compose up -d --wait
+# That runs the prebuilt image (linux/amd64). To build it from this source instead (the whole
+# project folder is needed then): docker compose up -d --build --wait
 # Put the event photos in ./photos. Everything Keepsake creates goes in ./data.
-# See README.md, "Running on a VPS with Docker".
+# See docs/guide/docker-and-vps.md, "Running on a VPS with Docker".
 #
 # Compose, not the dashboard, decides the ports. Inside the container the app always listens
 # on 8470 (dashboard) and 8471 (guests); the Port setting in the dashboard has no effect here.
@@ -10,7 +12,7 @@
 # KEEPSAKE_ADMIN_PORT / KEEPSAKE_GUEST_PORT in the shell or in a .env file next to this file.
 services:
   photofinder:
-    image: photofinder:dev
+    image: ghcr.io/foxy17/keepsake:latest
     build:
       context: .
       dockerfile: docker/Dockerfile

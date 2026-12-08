@@ -148,8 +148,8 @@ personal use.
 
 Face detection and recognition run on ONNX Runtime (MIT, Microsoft), linked into the program.
 The face models it runs are licensed for non-commercial use only. The Windows download also
-includes Microsoft's `DirectML.dll` and the Visual C++ runtime files. See the "Model licence"
-section of [README.md](README.md) for the details.
+includes Microsoft's `DirectML.dll` and the Visual C++ runtime files. See
+[docs/guide/model-licence.md](docs/guide/model-licence.md) for the details.
 
 ## Photo analysis models (optional download)
 
