@@ -1,3 +1,129 @@
 //! Guest lists with their cleanup columns (bursts, best frames, hidden shots) and the owner's
-//! un-hidden photos (migration 010). Filled by a later task; everything public is re-exported
-//! at the crate root.
+//! un-hidden photos (`photo_unhide`, migration 010).
+//!
+//! A photo is hidden from guests when the regroup marked it `auto_hidden` and the owner has not
+//! shown it again. Showing again is stored by path, so it survives re-analysis and re-indexing
+//! (a changed file gets a new id at the same path). Neither changes which photos a guest may
+//! open: these are list queries only.
+
+use std::collections::HashSet;
+
+use pf_core::Result;
+use pf_core::types::{EventId, PhotoId};
+use rusqlite::{Row, params};
+
+use crate::photos::{PHOTO_COLS, photo_from_row};
+use crate::{DbResultExt, PhotoRow, Store};
+
+/// One photo of a guest list with its cleanup columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListRow {
+    pub photo: PhotoRow,
+    /// The smallest photo id of this photo's burst; `None` when it is in none.
+    pub burst_id: Option<PhotoId>,
+    /// The burst's best frame.
+    pub burst_best: bool,
+    pub score: Option<f32>,
+    /// `auto_hidden` and not shown again by the owner.
+    pub hidden: bool,
+}
+
+/// [`PHOTO_COLS`] (columns 0..=10) followed by `burst_best`, `photo_score` and the hidden flag.
+fn list_cols() -> String {
+    format!(
+        "{PHOTO_COLS}, burst_best, photo_score, auto_hidden AND NOT EXISTS (SELECT 1 FROM \
+         photo_unhide u WHERE u.event_id = photos.event_id AND u.rel_path = photos.rel_path)"
+    )
+}
+
+/// The photo is shared with guests (no exclusion row matches its event and path).
+const SHARED: &str = "NOT EXISTS (SELECT 1 FROM photo_exclusions x \
+     WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
+
+fn list_row(r: &Row<'_>) -> rusqlite::Result<ListRow> {
+    let photo = photo_from_row(r)?;
+    Ok(ListRow {
+        burst_id: photo.burst_id,
+        burst_best: r.get(11)?,
+        score: r.get::<_, Option<f64>>(12)?.map(|v| v as f32),
+        hidden: r.get(13)?,
+        photo,
+    })
+}
+
+impl Store {
+    /// The event's shared photos with their cleanup columns, by `rel_path`.
+    pub fn list_shared_cleanup(&self, event: EventId) -> Result<Vec<ListRow>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {} FROM photos WHERE event_id = ?1 AND {SHARED} ORDER BY rel_path",
+                list_cols()
+            ))
+            .db()?;
+        let rows = stmt.query_map([event], list_row).db()?;
+        rows.collect::<rusqlite::Result<_>>().db()
+    }
+
+    /// The same for the listed ids, in the order given; ids that are not shared are left out
+    /// (as are unknown ids and photos of another event).
+    pub fn shared_cleanup_by_ids(&self, event: EventId, ids: &[PhotoId]) -> Result<Vec<ListRow>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT {} FROM photos WHERE event_id = ?1 AND id = ?2 AND {SHARED}",
+                list_cols()
+            ))
+            .db()?;
+        let mut out = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let mut rows = stmt.query(params![event, id]).db()?;
+            if let Some(r) = rows.next().db()? {
+                out.push(list_row(r).db()?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Shows hidden photos again (`unhidden: true`) or undoes that, by the photos' paths. Ids
+    /// that are not photos of this event are ignored. Returns how many photos changed and bumps
+    /// `exclusion_rev` once when any did, so open guest pages reload their lists.
+    pub fn set_unhidden(&self, event: EventId, ids: &[PhotoId], unhidden: bool) -> Result<u32> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        let mut changed = 0;
+        {
+            let mut stmt = tx
+                .prepare(if unhidden {
+                    "INSERT OR IGNORE INTO photo_unhide (event_id, rel_path)
+                     SELECT event_id, rel_path FROM photos WHERE event_id = ?1 AND id = ?2"
+                } else {
+                    "DELETE FROM photo_unhide WHERE event_id = ?1 AND rel_path =
+                         (SELECT rel_path FROM photos WHERE event_id = ?1 AND id = ?2)"
+                })
+                .db()?;
+            for &id in ids {
+                changed += stmt.execute(params![event, id]).db()? as u32;
+            }
+        }
+        if changed > 0 {
+            tx.execute(
+                "UPDATE events SET exclusion_rev = exclusion_rev + 1 WHERE id = ?1",
+                [event],
+            )
+            .db()?;
+        }
+        tx.commit().db()?;
+        Ok(changed)
+    }
+
+    /// The paths of the event's photos the owner showed again (also paths not indexed now).
+    pub fn unhidden_paths(&self, event: EventId) -> Result<HashSet<String>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT rel_path FROM photo_unhide WHERE event_id = ?1")
+            .db()?;
+        let rows = stmt.query_map([event], |r| r.get(0)).db()?;
+        rows.collect::<rusqlite::Result<_>>().db()
+    }
+}

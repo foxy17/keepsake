@@ -17,6 +17,7 @@ use pf_core::types::{EventId, PhotoId};
 use pf_store::{EventRow, EventUpdate, NewEvent};
 use serde::Deserialize;
 
+use super::cleanup::fill_unhidden;
 use super::exclusion::check_folder_param;
 use super::{ApiJson, ApiPath, ApiQuery, drop_event_op_lock, event_op_lock, invalid, load_event};
 use crate::auth::{AdminSession, hash_password};
@@ -344,7 +345,8 @@ pub(crate) struct PageQuery {
 
 /// `GET /events/{id}/photos?offset&limit&filter&folder`: ordered by `rel_path`. `filter` is
 /// `all` (default), `shared` or `excluded`; `folder` keeps the photos under that subfolder (at
-/// any depth). `total` counts the filtered set.
+/// any depth). `total` counts the filtered set. `unhidden` marks hidden shots the owner shows
+/// again ([`fill_unhidden`]).
 pub(crate) async fn photos(
     _: AdminSession,
     State(state): State<AppState>,
@@ -365,19 +367,21 @@ pub(crate) async fn photos(
     })
     .await?;
     let end = offset.saturating_add(rows.len() as u32);
+    let mut items: Vec<AdminPhoto> = rows
+        .into_iter()
+        .map(|p| AdminPhoto {
+            id: p.id,
+            rel_path: p.rel_path,
+            face_count: p.face_count,
+            excluded: p.excluded,
+            burst_id: p.burst_id,
+            hidden: p.auto_hidden.then_some(true),
+            unhidden: None,
+        })
+        .collect();
+    fill_unhidden(&state, id, &mut items).await?;
     Ok(Json(AdminPhotoPage {
-        items: rows
-            .into_iter()
-            .map(|p| AdminPhoto {
-                id: p.id,
-                rel_path: p.rel_path,
-                face_count: p.face_count,
-                excluded: p.excluded,
-                burst_id: p.burst_id,
-                hidden: p.auto_hidden.then_some(true),
-                unhidden: None,
-            })
-            .collect(),
+        items,
         total,
         next_offset: (end < total).then_some(end),
     }))

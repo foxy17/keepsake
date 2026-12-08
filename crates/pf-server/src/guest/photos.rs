@@ -2,8 +2,14 @@
 //!
 //! `scope=mine`: the guest's matches, best score first; recomputing them also refreshes the
 //! guest's allowed set. `scope=all`: the whole event by `rel_path`, only when the owner allows it.
-//! Both list only photos shared with guests; the totals count only those. `scope=family`,
-//! `together` and `link` are not built yet (501); `show_hidden` is accepted and not used yet.
+//! Both list only photos shared with guests. `scope=family`, `together` and `link` are not built
+//! yet (501).
+//!
+//! The event's `features.cleanup` shapes both lists ([`collapse`]): a burst becomes one tile
+//! with its other frames under `similar`, and with `collapse_hide` hidden shots leave `all`
+//! unless `show_hidden` (then they are listed, marked). A guest's own matches never hide a
+//! frame. Pages are cut over tiles: `total` and `next_offset` count tiles, `all_count` every
+//! frame. None of this changes which photos a guest may open.
 
 use std::collections::HashMap;
 
@@ -11,10 +17,11 @@ use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use pf_core::api::{PhotoIds, PhotoItem, PhotoPage, PhotosQuery, Scope};
+use pf_core::api::{CleanupMode, PhotoIds, PhotoItem, PhotoPage, PhotosQuery, Scope};
 use pf_core::config::{PAGE_DEFAULT, PAGE_MAX};
 use serde::Deserialize;
 
+use super::collapse::{Collapsed, collapse, to_item};
 use super::{guest_matches, invalid};
 use crate::auth::GuestSession;
 use crate::error::{ApiError, ApiResult, db};
@@ -44,75 +51,67 @@ fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+/// The event's whole shared list, collapsed (403 when "All photos" is off).
+async fn all_tiles(
+    state: &AppState,
+    session: &GuestSession,
+    show_hidden: bool,
+) -> ApiResult<Collapsed> {
+    if !session.event.allow_all_photos {
+        return Err(all_photos_disabled());
+    }
+    let event = session.event.id;
+    let rows = db(state, move |s| s.list_shared_cleanup(event)).await?;
+    Ok(collapse(
+        rows,
+        session.event.features.cleanup,
+        false,
+        show_hidden,
+    ))
+}
+
 pub(super) async fn photos(
     State(state): State<AppState>,
     session: GuestSession,
     query: Result<Query<PhotosQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoPage>> {
     let Query(q) = query.map_err(bad_query)?;
-    let _show_hidden = q.show_hidden;
+    let show_hidden = q.show_hidden.unwrap_or(false);
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
     let event = session.event.id;
-    let (items, total, end) = match q.scope {
-        Scope::All => {
-            if !session.event.allow_all_photos {
-                return Err(all_photos_disabled());
-            }
-            let (rows, total) = db(&state, move |s| {
-                Ok((
-                    s.list_shared_photos(event, offset, limit)?,
-                    s.count_shared_photos(event)?,
-                ))
-            })
-            .await?;
-            let end = offset.saturating_add(to_u32(rows.len()));
-            let items = rows
-                .into_iter()
-                .map(|p| PhotoItem {
-                    id: p.id,
-                    width: p.width,
-                    height: p.height,
-                    score: None,
-                    similar: None,
-                    hidden: None,
-                })
-                .collect();
-            (items, total, end)
-        }
+    let mode = session.event.features.cleanup;
+    let (list, scores) = match q.scope {
+        Scope::All => (
+            all_tiles(&state, &session, show_hidden).await?,
+            HashMap::new(),
+        ),
         Scope::Mine => {
             let matches = guest_matches(&state, &session, q.adjust).await?;
-            let total = to_u32(matches.len());
-            let page: Vec<_> = matches
-                .iter()
-                .skip(offset as usize)
-                .take(limit as usize)
-                .collect();
-            let end = offset.saturating_add(to_u32(page.len()));
-            let scores: HashMap<i64, f32> = page.iter().map(|m| (m.photo_id, m.score)).collect();
-            let ids: Vec<i64> = page.iter().map(|m| m.photo_id).collect();
-            let rows = db(&state, move |s| s.get_shared_photos_by_ids(event, &ids)).await?;
-            let items = rows
-                .into_iter()
-                .map(|p| PhotoItem {
-                    score: scores.get(&p.id).copied(),
-                    id: p.id,
-                    width: p.width,
-                    height: p.height,
-                    similar: None,
-                    hidden: None,
-                })
-                .collect();
-            (items, total, end)
+            let scores: HashMap<i64, f32> = matches.iter().map(|m| (m.photo_id, m.score)).collect();
+            let ids: Vec<i64> = matches.iter().map(|m| m.photo_id).collect();
+            let rows = db(&state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?;
+            (collapse(rows, mode, true, show_hidden), scores)
         }
         Scope::Family | Scope::Together | Scope::Link => return Err(not_built()),
     };
+    let total = to_u32(list.tiles.len());
+    let score_of = |id: i64| scores.get(&id).copied();
+    let items: Vec<PhotoItem> = list
+        .tiles
+        .iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .map(|t| to_item(t, &score_of))
+        .collect();
+    let end = offset.saturating_add(to_u32(items.len()));
+    let counted = mode != CleanupMode::Off;
     Ok(Json(PhotoPage {
         items,
         total,
         next_offset: (end < total).then_some(end),
-        hidden_count: None,
-        all_count: None,
+        hidden_count: counted.then_some(list.hidden_count),
+        all_count: counted.then_some(list.all_count),
     }))
 }
 
@@ -123,21 +122,21 @@ pub(super) struct IdsQuery {
     show_hidden: Option<bool>,
 }
 
+/// `all`: the ids of the tiles' leads under the same `show_hidden`, what browsing shows.
+/// `mine`: every matched id, collapsed frames included.
 pub(super) async fn photo_ids(
     State(state): State<AppState>,
     session: GuestSession,
     query: Result<Query<IdsQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoIds>> {
     let Query(q) = query.map_err(bad_query)?;
-    let _show_hidden = q.show_hidden;
     let ids = match q.scope {
-        Scope::All => {
-            if !session.event.allow_all_photos {
-                return Err(all_photos_disabled());
-            }
-            let event = session.event.id;
-            db(&state, move |s| s.list_shared_photo_ids(event)).await?
-        }
+        Scope::All => all_tiles(&state, &session, q.show_hidden.unwrap_or(false))
+            .await?
+            .tiles
+            .into_iter()
+            .map(|t| t.lead.photo.id)
+            .collect(),
         Scope::Mine => guest_matches(&state, &session, q.adjust)
             .await?
             .into_iter()
@@ -146,4 +145,469 @@ pub(super) async fn photo_ids(
         Scope::Family | Scope::Together | Scope::Link => return Err(not_built()),
     };
     Ok(Json(PhotoIds { ids }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::io::{Cursor, Read};
+
+    use axum::body::Body;
+    use axum::http::{Request, header};
+    use axum::response::Response;
+    use pf_core::api::{CleanupMode, EventFeaturesPatch};
+    use pf_core::fake::FakeAnalyzer;
+    use pf_core::traits::FaceAnalyzer;
+    use pf_core::types::AnalyzeOpts;
+    use pf_store::{CleanupUpdate, EventRow, EventUpdate};
+    use serde_json::Value;
+
+    use super::*;
+    use crate::testing::{SeedPhoto, TestApp, body_bytes, body_json, call, test_app};
+
+    const RED: [u8; 3] = [255, 0, 0];
+    const GREEN: [u8; 3] = [0, 255, 0];
+
+    /// Event "alpha": burst `a1`, `a2`, `a3` (RED, best `a2`), burst `b1`, `b2` (GREEN, best
+    /// `b1`) and the lone `c` (RED), in that path order. `a3` and `c` are hidden shots.
+    struct Fx {
+        app: TestApp,
+        ev: EventRow,
+    }
+
+    const RELS: [&str; 6] = ["a1.png", "a2.png", "a3.png", "b1.png", "b2.png", "c.png"];
+
+    async fn fixture(mode: CleanupMode) -> Fx {
+        let app = test_app().await;
+        let photo = |rel_path, colour| SeedPhoto {
+            rel_path,
+            left: colour,
+            right: colour,
+        };
+        let ev = app
+            .seed_event(
+                "Alpha",
+                "alpha",
+                &RELS.map(|rel| photo(rel, if rel.starts_with('b') { GREEN } else { RED })),
+            )
+            .await;
+        let fx = Fx { app, ev };
+        let [a1, a2, a3, b1, b2, c] = RELS.map(|r| fx.id(r));
+        let row = |id, burst, best, score, hidden| CleanupUpdate {
+            id,
+            burst_id: burst,
+            burst_best: best,
+            score: Some(score),
+            auto_hidden: hidden,
+        };
+        fx.app
+            .state
+            .store
+            .apply_cleanup(
+                fx.ev.id,
+                &[
+                    row(a1, Some(a1), false, 0.6, false),
+                    row(a2, Some(a1), true, 0.9, false),
+                    row(a3, Some(a1), false, 0.2, true),
+                    row(b1, Some(b1), true, 0.8, false),
+                    row(b2, Some(b1), false, 0.7, false),
+                    row(c, None, false, 0.1, true),
+                ],
+            )
+            .unwrap();
+        fx.set_mode(mode);
+        fx
+    }
+
+    impl Fx {
+        fn id(&self, rel: &str) -> i64 {
+            self.app
+                .state
+                .store
+                .list_photo_files(self.ev.id)
+                .unwrap()
+                .into_iter()
+                .find(|p| p.rel_path == rel)
+                .unwrap_or_else(|| panic!("no photo {rel}"))
+                .id
+        }
+
+        fn update(&self, u: EventUpdate) {
+            self.app.state.store.update_event(self.ev.id, u).unwrap();
+        }
+
+        fn set_mode(&self, mode: CleanupMode) {
+            self.update(EventUpdate {
+                features: Some(EventFeaturesPatch {
+                    cleanup: Some(mode),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+
+        /// A guest of alpha; with `selfie`, one whose selfie is a RED face.
+        async fn guest(&self, name: &str, selfie: bool) -> String {
+            let cookie = self.app.guest_cookie("alpha", name).await;
+            if selfie {
+                let guest = self
+                    .app
+                    .state
+                    .store
+                    .list_guests(Some(self.ev.id))
+                    .unwrap()
+                    .into_iter()
+                    .find(|g| g.guest.name == name)
+                    .unwrap()
+                    .guest
+                    .id;
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("selfie.png");
+                pf_core::testing::write_color_png(&path, 300, 200, RED, RED);
+                let img = pf_imaging::load_oriented(&path).unwrap();
+                let face = FakeAnalyzer
+                    .analyze(&img, &AnalyzeOpts::SELFIE)
+                    .unwrap()
+                    .remove(0);
+                self.app.state.guest_mem.set_selfie(guest, face.embedding);
+            }
+            cookie
+        }
+
+        async fn get(&self, cookie: &str, uri: &str) -> Response {
+            let req = Request::builder()
+                .uri(format!("/e/alpha/api/{uri}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap();
+            call(&self.app.public, req).await
+        }
+
+        async fn json(&self, cookie: &str, uri: &str) -> Value {
+            let resp = self.get(cookie, uri).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            body_json(resp).await
+        }
+
+        async fn page(&self, cookie: &str, query: &str) -> PhotoPage {
+            serde_json::from_value(self.json(cookie, &format!("photos?{query}")).await).unwrap()
+        }
+
+        async fn ids(&self, cookie: &str, query: &str) -> Vec<i64> {
+            serde_json::from_value::<PhotoIds>(
+                self.json(cookie, &format!("photo-ids?{query}")).await,
+            )
+            .unwrap()
+            .ids
+        }
+    }
+
+    /// `(lead, lead marked, [(frame, marked)])` of one item.
+    type Shape = (i64, bool, Vec<(i64, bool)>);
+
+    fn shape(items: &[PhotoItem]) -> Vec<Shape> {
+        items
+            .iter()
+            .map(|i| {
+                (
+                    i.id,
+                    i.hidden == Some(true),
+                    i.similar
+                        .iter()
+                        .flatten()
+                        .map(|s| (s.id, s.hidden == Some(true)))
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn all_photos_collapse_and_page_over_tiles() {
+        let fx = fixture(CleanupMode::Collapse).await;
+        let [a1, a2, a3, b1, b2, c] = RELS.map(|r| fx.id(r));
+        let cookie = fx.guest("Ann", false).await;
+        let one = fx.page(&cookie, "scope=all&limit=2").await;
+        assert_eq!(
+            shape(&one.items),
+            [
+                (a2, false, vec![(a1, false), (a3, false)]),
+                (b1, false, vec![(b2, false)])
+            ]
+        );
+        assert_eq!(
+            (one.total, one.next_offset, one.hidden_count, one.all_count),
+            (3, Some(2), Some(0), Some(6))
+        );
+        let two = fx.page(&cookie, "scope=all&limit=2&offset=2").await;
+        assert_eq!(shape(&two.items), [(c, false, vec![])]);
+        assert_eq!((two.total, two.next_offset), (3, None));
+
+        let similar = one.items[0].similar.as_ref().unwrap();
+        for s in similar {
+            assert_eq!((s.width, s.height), (300, 200));
+            assert!(s.similar.is_none(), "no nested similar");
+            assert!(s.score.is_none());
+        }
+        let json = fx.json(&cookie, "photos?scope=all&limit=1").await;
+        assert_eq!(
+            json["items"][0]["similar"][0],
+            serde_json::json!({"id": a1, "width": 300, "height": 200, "score": null})
+        );
+    }
+
+    #[tokio::test]
+    async fn show_hidden_lists_hidden_shots_marked() {
+        let fx = fixture(CleanupMode::CollapseHide).await;
+        let [a1, a2, a3, b1, b2, c] = RELS.map(|r| fx.id(r));
+        let cookie = fx.guest("Ann", false).await;
+        let p = fx.page(&cookie, "scope=all&limit=100").await;
+        assert_eq!(
+            shape(&p.items),
+            [
+                (a2, false, vec![(a1, false)]),
+                (b1, false, vec![(b2, false)])
+            ]
+        );
+        assert_eq!((p.total, p.next_offset), (2, None));
+        let p = fx
+            .page(&cookie, "scope=all&limit=100&show_hidden=true")
+            .await;
+        assert_eq!(
+            shape(&p.items),
+            [
+                (a2, false, vec![(a1, false), (a3, true)]),
+                (b1, false, vec![(b2, false)]),
+                (c, true, vec![]),
+            ]
+        );
+        assert_eq!((p.total, p.next_offset), (3, None));
+        let json = fx
+            .json(&cookie, "photos?scope=all&limit=100&show_hidden=true")
+            .await;
+        assert_eq!(json["items"][2]["hidden"], true);
+        assert_eq!(json["items"][0]["similar"][1]["hidden"], true);
+        assert!(json["items"][0].get("hidden").is_none());
+        assert!(json["items"][0]["similar"][0].get("hidden").is_none());
+    }
+
+    #[tokio::test]
+    async fn hidden_count_is_sent_either_way() {
+        let fx = fixture(CleanupMode::CollapseHide).await;
+        let cookie = fx.guest("Ann", false).await;
+        for query in [
+            "scope=all",
+            "scope=all&show_hidden=false",
+            "scope=all&show_hidden=true",
+        ] {
+            let p = fx.page(&cookie, query).await;
+            assert_eq!((p.hidden_count, p.all_count), (Some(2), Some(6)), "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn my_photos_never_lose_a_frame() {
+        let fx = fixture(CleanupMode::CollapseHide).await;
+        let [a1, a2, a3, _, _, c] = RELS.map(|r| fx.id(r));
+        let mine: HashSet<i64> = [a1, a2, a3, c].into();
+        let cookie = fx.guest("Ann", true).await;
+        for show_hidden in [false, true] {
+            let p = fx
+                .page(
+                    &cookie,
+                    &format!("scope=mine&limit=100&show_hidden={show_hidden}"),
+                )
+                .await;
+            let listed: Vec<Shape> = shape(&p.items);
+            let every: Vec<i64> = listed
+                .iter()
+                .flat_map(|(lead, _, similar)| {
+                    std::iter::once(*lead).chain(similar.iter().map(|s| s.0))
+                })
+                .collect();
+            assert_eq!(every.len(), 4, "no repeats");
+            assert_eq!(every.into_iter().collect::<HashSet<_>>(), mine);
+            assert!(
+                listed
+                    .iter()
+                    .all(|(_, marked, similar)| !marked && similar.iter().all(|s| !s.1)),
+                "nothing marked: {listed:?}"
+            );
+            // The burst is one tile led by its best frame; the hidden lone photo stands alone.
+            let burst = listed.iter().find(|t| t.0 == a2).expect("a2 leads a tile");
+            assert_eq!(
+                burst.2.iter().map(|s| s.0).collect::<HashSet<_>>(),
+                [a1, a3].into()
+            );
+            assert!(listed.contains(&(c, false, vec![])));
+            assert_eq!(
+                (p.total, p.hidden_count, p.all_count),
+                (2, Some(0), Some(4))
+            );
+            assert!(p.items.iter().all(|i| i.score.is_some()));
+            assert!(
+                p.items
+                    .iter()
+                    .flat_map(|i| i.similar.iter().flatten())
+                    .all(|s| s.score.is_some())
+            );
+        }
+        let ids = fx.ids(&cookie, "scope=mine").await;
+        assert_eq!(ids.len(), 4);
+        assert_eq!(ids.into_iter().collect::<HashSet<_>>(), mine);
+    }
+
+    #[tokio::test]
+    async fn select_all_in_browse_is_what_is_visible() {
+        let fx = fixture(CleanupMode::CollapseHide).await;
+        let [_, a2, _, b1, _, c] = RELS.map(|r| fx.id(r));
+        let cookie = fx.guest("Ann", false).await;
+        for (query, want) in [("", vec![a2, b1]), ("&show_hidden=true", vec![a2, b1, c])] {
+            let leads: Vec<i64> = fx
+                .page(&cookie, &format!("scope=all&limit=100{query}"))
+                .await
+                .items
+                .iter()
+                .map(|i| i.id)
+                .collect();
+            assert_eq!(leads, want, "{query}");
+            assert_eq!(fx.ids(&cookie, &format!("scope=all{query}")).await, want);
+        }
+        // Collapsing without hiding: the leads, every tile.
+        fx.set_mode(CleanupMode::Collapse);
+        assert_eq!(fx.ids(&cookie, "scope=all").await, [a2, b1, c]);
+        // Off: every photo, as today.
+        fx.set_mode(CleanupMode::Off);
+        assert_eq!(fx.ids(&cookie, "scope=all").await, RELS.map(|r| fx.id(r)));
+    }
+
+    /// `(status, cache-control, content-type, body)` of a guest GET.
+    async fn answer(fx: &Fx, cookie: &str, uri: &str) -> (StatusCode, Vec<String>, Vec<u8>) {
+        let resp = fx.get(cookie, uri).await;
+        let headers = [
+            header::CACHE_CONTROL,
+            header::CONTENT_TYPE,
+            header::CONTENT_DISPOSITION,
+        ]
+        .map(|h| {
+            resp.headers()
+                .get(h)
+                .map(|v| v.to_str().unwrap().to_string())
+                .unwrap_or_default()
+        })
+        .to_vec();
+        (resp.status(), headers, body_bytes(resp).await.to_vec())
+    }
+
+    /// `(name, bytes)` of every entry of the zip of `ids`.
+    async fn zip_of(fx: &Fx, cookie: &str, ids: &[i64]) -> Vec<(String, Vec<u8>)> {
+        let csv = ids
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("%2C");
+        let req = Request::builder()
+            .method("POST")
+            .uri("/e/alpha/api/zip")
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("ids={csv}")))
+            .unwrap();
+        let resp = call(&fx.app.public, req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = body_bytes(resp).await;
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        (0..archive.len())
+            .map(|i| {
+                let mut f = archive.by_index(i).unwrap();
+                let name = f.name().unwrap().to_string();
+                let mut data = Vec::new();
+                f.read_to_end(&mut data).unwrap();
+                (name, data)
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn hidden_photos_still_open_by_id() {
+        let fx = fixture(CleanupMode::Off).await;
+        let (a3, c) = (fx.id("a3.png"), fx.id("c.png"));
+        let browse = fx.guest("Ann", false).await;
+        // A guest of an event without "All photos" who may open them through their matches.
+        let own = fx.guest("Bob", true).await;
+        let routes = ["thumb", "preview", "download"];
+
+        let mut before = Vec::new();
+        for id in [a3, c] {
+            for route in routes {
+                before.push(answer(&fx, &browse, &format!("photos/{id}/{route}")).await);
+            }
+        }
+        let zip_before = zip_of(&fx, &browse, &[a3, c]).await;
+        assert_eq!(zip_before.len(), 2);
+        assert!(before.iter().all(|a| a.0 == StatusCode::OK));
+
+        fx.set_mode(CleanupMode::CollapseHide);
+        let listed: Vec<i64> = fx
+            .page(&browse, "scope=all&limit=100")
+            .await
+            .items
+            .iter()
+            .flat_map(|i| std::iter::once(i.id).chain(i.similar.iter().flatten().map(|s| s.id)))
+            .collect();
+        assert!(!listed.contains(&a3) && !listed.contains(&c), "both hidden");
+
+        let mut after = Vec::new();
+        for id in [a3, c] {
+            for route in routes {
+                after.push(answer(&fx, &browse, &format!("photos/{id}/{route}")).await);
+            }
+        }
+        assert_eq!(after, before);
+        assert_eq!(zip_of(&fx, &browse, &[a3, c]).await, zip_before);
+
+        fx.update(EventUpdate {
+            allow_all_photos: Some(false),
+            ..Default::default()
+        });
+        fx.page(&own, "scope=mine&limit=1").await; // fills Bob's allowed set
+        let mut own_after = Vec::new();
+        for id in [a3, c] {
+            for route in routes {
+                own_after.push(answer(&fx, &own, &format!("photos/{id}/{route}")).await);
+            }
+        }
+        assert_eq!(own_after, before);
+        assert_eq!(zip_of(&fx, &own, &[a3, c]).await, zip_before);
+    }
+
+    #[tokio::test]
+    async fn cleanup_off_is_todays_payload() {
+        let fx = fixture(CleanupMode::Off).await;
+        let browse = fx.guest("Ann", false).await;
+        let own = fx.guest("Bob", true).await;
+        let keys = |v: &Value| {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        for (cookie, query, n) in [
+            (&browse, "scope=all&limit=100", 6),
+            (&browse, "scope=all&limit=100&show_hidden=true", 6),
+            (&own, "scope=mine&limit=100", 4),
+        ] {
+            let json = fx.json(cookie, &format!("photos?{query}")).await;
+            assert_eq!(keys(&json), ["items", "next_offset", "total"], "{query}");
+            assert_eq!(json["total"], n, "{query}");
+            let items = json["items"].as_array().unwrap();
+            assert_eq!(items.len(), n, "{query}");
+            for item in items {
+                assert_eq!(keys(item), ["height", "id", "score", "width"], "{query}");
+            }
+        }
+        assert_eq!(
+            fx.ids(&browse, "scope=all&show_hidden=false").await,
+            RELS.map(|r| fx.id(r))
+        );
+    }
 }
