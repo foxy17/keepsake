@@ -1,9 +1,10 @@
-import type { SelfieFailure } from '@photofinder/shared';
+import type { FamilyInfo, SelfieFailure } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, RETAKE, errorMessage, isTransient, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
 import { fileToJpeg, videoFrameToJpeg } from '../lib/selfie';
 import './Selfie.css';
+import './Selfie.people.css';
 
 export const POLL_MS = 1000;
 /** Longest wait between polls after failures (doubling from POLL_MS). */
@@ -19,6 +20,7 @@ export function pollDelay(misses: number, e?: unknown): number {
 }
 
 const FINDING = 'Finding your photos…';
+const FINDING_MEMBER = 'Finding their photos…';
 
 const FAILURES: Record<SelfieFailure, string> = {
   no_face: "We couldn't find a face. Try again in good light.",
@@ -33,11 +35,22 @@ interface Props {
   onBack?: () => void;
   /** The event's name, shown above the heading so the guest knows where they are. */
   eventName?: string;
+  /** The photo is of a family member, not the guest: sent with `member`, worded for them. */
+  member?: boolean;
+  /** A sentence to show above the photo (why the guest is here, such as a dead link). */
+  notice?: string | null;
+  /** Member mode: what the server said about the family before the camera starts. */
+  onFamily?(info: FamilyInfo): void;
+  /** Member mode: the owner turned family members off. */
+  onFamilyOff?(): void;
 }
 
 type Camera = 'starting' | 'live' | 'off';
 
-export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props) {
+export const MEMBER_TITLE = 'Take a photo of your family member';
+export const FAMILY_FULL = 'You have added as many family members as this album allows.';
+
+export function Selfie({ api, onSessionError, onDone, onBack, eventName, member = false, notice, onFamily, onFamilyOff }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const [camera, setCamera] = useState<Camera>('starting');
   const [status, setStatus] = useState<string | null>(null);
@@ -45,8 +58,34 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
   const [still, setStill] = useState<string | null>(null);
   const alive = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Member mode asks the server first whether the album takes another member: null until it answers.
+  const [full, setFull] = useState<boolean | null>(member ? null : false);
+  const latest = useRef({ onFamily, onSessionError });
+  latest.current = { onFamily, onSessionError };
 
   useEffect(() => {
+    if (!member) return;
+    let mounted = true;
+    api.family().then(
+      (info) => {
+        if (!mounted) return;
+        latest.current.onFamily?.(info);
+        setFull(info.count >= info.max);
+      },
+      (e) => {
+        // Not known: let the guest try; the upload is refused if the album is full.
+        if (mounted && !latest.current.onSessionError(e)) setFull(false);
+      },
+    );
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // The camera starts only once the guest may take the photo.
+  const cameraWanted = full === false;
+  useEffect(() => {
+    if (!cameraWanted) return;
     alive.current = true;
     let stream: MediaStream | null = null;
     const media = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
@@ -54,7 +93,8 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
       setCamera('off');
     } else {
       media
-        .getUserMedia({ video: { facingMode: 'user' }, audio: false })
+        // A family member is usually photographed with the back camera (a hint: phones without one use the front).
+        .getUserMedia({ video: { facingMode: member ? 'environment' : 'user' }, audio: false })
         .then((s) => {
           if (!alive.current) {
             s.getTracks().forEach((t) => t.stop());
@@ -75,7 +115,7 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
       clearTimeout(timer.current);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, []);
+  }, [cameraWanted]);
 
   useEffect(() => () => void (still && URL.revokeObjectURL(still)), [still]);
 
@@ -103,7 +143,7 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
             setStatus(`You're #${s.position} in line`);
             break;
           case 'processing':
-            setStatus(FINDING);
+            setStatus(member ? FINDING_MEMBER : FINDING);
             break;
           case 'done':
             onDone();
@@ -136,12 +176,19 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
   async function send(jpeg: Blob) {
     setError(null);
     setStill(typeof URL.createObjectURL === 'function' ? URL.createObjectURL(jpeg) : null);
-    setStatus(FINDING);
+    setStatus(member ? FINDING_MEMBER : FINDING);
     try {
-      const { ticket } = await api.uploadSelfie(jpeg);
+      const { ticket } = await (member ? api.uploadSelfie(jpeg, { member: true }) : api.uploadSelfie(jpeg));
       if (alive.current) poll(ticket);
     } catch (e) {
       if (!alive.current || onSessionError(e)) return;
+      if (e instanceof ApiError && e.code === 'family_full') {
+        setStatus(null);
+        setStill(null);
+        setFull(true);
+        return;
+      }
+      if (e instanceof ApiError && e.code === 'family_off') onFamilyOff?.();
       fail(e instanceof ApiError && e.code === 'models_not_ready' ? FAILURES.not_ready : errorMessage(e));
     }
   }
@@ -193,16 +240,41 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
     </p>
   );
 
+  const noticeLine = notice && (
+    <p class="alert" role="status" data-testid="selfie-notice">
+      {notice}
+    </p>
+  );
+
+  // The album has all the family members it allows: say so, with the way back, and no camera.
+  if (full === true) {
+    return (
+      <main class="selfie is-no-camera is-member">
+        <div class="selfie-top">{onBack && backButton(onBack, false)}</div>
+        <div class="selfie-body">
+          {eventLine}
+          <h1 class="selfie-title">{MEMBER_TITLE}</h1>
+          <p class="alert selfie-error" role="alert" data-testid="family-full">
+            {FAMILY_FULL}
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   // No camera: a photo from the device is the only way in, so lead with it instead of an empty frame.
   if (noCamera) {
     return (
-      <main class="selfie is-no-camera">
+      <main class={`selfie is-no-camera${member ? ' is-member' : ''}`}>
         <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
         <div class="selfie-body">
           {eventLine}
-          <h1 class="selfie-title">Choose a photo of yourself</h1>
+          {noticeLine}
+          <h1 class="selfie-title">{member ? MEMBER_TITLE : 'Choose a photo of yourself'}</h1>
           <p class="selfie-sub">
-            Choose a clear photo with just your face. Your selfie is only used to find you and is never stored.
+            {member
+              ? 'Choose a clear photo with just their face. It is only used to find them and is never stored.'
+              : 'Choose a clear photo with just your face. Your selfie is only used to find you and is never stored.'}
           </p>
           <div class="selfie-actions is-first">{chooseButton}</div>
           {errorAlert}
@@ -218,11 +290,16 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
   }
 
   return (
-    <main class="selfie">
+    <main class={`selfie${member ? ' is-member' : ''}`}>
       <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
       {eventLine}
-      <h1 class="selfie-title">Take a selfie to find your photos</h1>
-      <p class="selfie-sub">Face the camera in good light. Your selfie is only used to find you and is never stored.</p>
+      {noticeLine}
+      <h1 class="selfie-title">{member ? MEMBER_TITLE : 'Take a selfie to find your photos'}</h1>
+      <p class="selfie-sub">
+        {member
+          ? 'Ask them to face the camera in good light. Their photo is only used to find them and is never stored.'
+          : 'Face the camera in good light. Your selfie is only used to find you and is never stored.'}
+      </p>
 
       <div class={`frame${live && !still ? ' is-live' : ''}${working ? ' is-working' : ''}`}>
         <video ref={video} class="frame-video" autoPlay muted playsInline aria-hidden="true" />
@@ -251,7 +328,7 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName }: Props
               />
               <circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="1.8" />
             </svg>
-            Take selfie
+            {member ? 'Take photo' : 'Take selfie'}
           </button>
         )}
         {chooseButton}

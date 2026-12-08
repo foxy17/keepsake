@@ -13,6 +13,7 @@ import { flatten, Selection } from '../lib/selection';
 import type { ThumbStore } from '../lib/thumbStore';
 import './Gallery.css';
 import './Gallery.cleanup.css';
+import './Gallery.people.css';
 
 export const PAGE_SIZE = 60;
 /** The most tiles one `GET /photos` returns (the server's `PAGE_MAX`). */
@@ -20,6 +21,65 @@ export const PAGE_MAX = 200;
 export const ADJUST_MAX = 2;
 
 const EMPTY_MINE = 'No photos of you yet. Try "Show more", or check back later if photos are still being added.';
+const EMPTY_FAMILY = 'No photos of your family yet. Try "Show more", or check back later if photos are still being added.';
+const EMPTY_TOGETHER = 'No photos of all of you together yet. Try "Show more", or check back later if photos are still being added.';
+const EMPTY_LINK = 'No photos here yet. Check back soon.';
+const EMPTY_ALL = 'No photos have been added yet. Check back soon.';
+export const NOT_ME_DONE = 'Removed from your photos.';
+/** How long a toast with Undo stays; others go after TOAST_MS. */
+const TOAST_MS = 4000;
+const UNDO_MS = 6000;
+
+/** The tabs: a link's photos, the guest's own (one of three views when they added family), and All photos. */
+type Tab = 'link' | 'mine' | 'all';
+/** The three views of "Your photos" once the guest added a family member. */
+type Who = 'mine' | 'family' | 'together';
+const WHO: [Who, string][] = [
+  ['mine', 'Me'],
+  ['family', 'My family'],
+  ['together', 'All of us together'],
+];
+
+/** The guest's own lists: nothing in them is hidden, "Not me" applies, and Show more / fewer. */
+const own = (scope: Scope) => scope === 'mine' || scope === 'family' || scope === 'together';
+
+/**
+ * What the couple's Live page says the guest is looking at. It knows two lists, All photos and
+ * the guest's own; a link's photos and the family views are the guest's own.
+ */
+function pageOf(scope: Scope): GuestPage {
+  switch (scope) {
+    case 'all':
+      return 'all';
+    case 'mine':
+    case 'family':
+    case 'together':
+    case 'link':
+      return 'mine';
+  }
+}
+
+function emptyText(scope: Scope): string {
+  switch (scope) {
+    case 'mine':
+      return EMPTY_MINE;
+    case 'family':
+      return EMPTY_FAMILY;
+    case 'together':
+      return EMPTY_TOGETHER;
+    case 'link':
+      return EMPTY_LINK;
+    case 'all':
+      return EMPTY_ALL;
+  }
+}
+
+/** The tab a gallery opens on. */
+function firstTab(initialScope: Scope | undefined, linkLabel: string | null): Tab {
+  if (initialScope === 'all' || initialScope === 'link') return initialScope;
+  if (initialScope !== undefined) return 'mine';
+  return linkLabel ? 'link' : 'mine';
+}
 
 /** One heartbeat's exclusion revision. A new object every beat, so a repeated revision still re-runs the check. */
 export interface PhotosRev {
@@ -36,6 +96,34 @@ interface Props {
   photosRev: PhotosRev | null;
   /** Loads and keeps thumbnails in batches; null when the API has no batch route. */
   store?: ThumbStore | null;
+  /** The label of the person or family link the guest came in through: its photos are the first tab. */
+  linkLabel?: string | null;
+  /** Whether the guest has taken a selfie (a link visitor may not have yet). */
+  hasSelfie?: boolean;
+  /** Family members the guest added. */
+  familyCount?: number;
+  /** Opens the selfie screen for a family member's photo. */
+  onAddMember?(): void;
+  /** The number of family members changed here (cleared, or forgotten by the server); `max` when the server said. */
+  onFamilyCount?(count: number, max?: number): void;
+  /** How many family members the album allows, once known: at that many, "Add a family member" goes. */
+  familyMax?: number | null;
+  /** The owner turned family members off (the server refused a family view). */
+  onFamilyOff?(): void;
+  /** The server said family members are off; the app keeps it across galleries. */
+  familyGone?: boolean;
+  /** A sentence to show once as a toast when the gallery opens (a dead link, for one). */
+  notice?: string | null;
+  onNoticeShown?(): void;
+  /** The list to open on (a family view right after adding a member); else the first tab. */
+  initialScope?: Scope;
+}
+
+/** A short message at the foot of the screen; `undo` adds an Undo button. `key` makes each one a new element. */
+interface Toast {
+  text: string;
+  undo?: () => void;
+  key: number;
 }
 
 interface ListState {
@@ -58,6 +146,53 @@ const leadsOnly = (scope: Scope) => scope === 'all' || scope === 'link';
 
 /** The ids of every frame a tile stands for. */
 const framesOf = (p: PhotoItem) => [p.id, ...(p.similar ?? []).map((f) => f.id)];
+
+/**
+ * The tiles without photo `id`. A burst whose shown frame goes is led by its next frame (and stays
+ * open if it was); a burst left with one frame becomes a plain tile. `tileGone` when a whole tile went.
+ */
+export function dropPhoto(items: PhotoItem[], open: ReadonlySet<number>, id: number) {
+  let found = false;
+  let tileGone = false;
+  let nextOpen = open;
+  const out: PhotoItem[] = [];
+  for (const p of items) {
+    if (p.id === id) {
+      found = true;
+      const [first, ...rest] = p.similar ?? [];
+      if (!first) {
+        tileGone = true;
+        continue;
+      }
+      out.push(rest.length > 0 ? { ...first, similar: rest } : first);
+      if (open.has(p.id)) {
+        const changed = new Set(nextOpen);
+        changed.delete(p.id);
+        if (rest.length > 0) changed.add(first.id);
+        nextOpen = changed;
+      }
+      continue;
+    }
+    if (p.similar?.some((f) => f.id === id)) {
+      found = true;
+      const similar = p.similar.filter((f) => f.id !== id);
+      if (similar.length > 0) {
+        out.push({ ...p, similar });
+      } else {
+        const { similar: _gone, ...lead } = p;
+        out.push(lead);
+        if (nextOpen.has(p.id)) {
+          const changed = new Set(nextOpen);
+          changed.delete(p.id);
+          nextOpen = changed;
+        }
+      }
+      continue;
+    }
+    out.push(p);
+  }
+  return { items: out, open: nextOpen, found, tileGone };
+}
 
 const clampAdjust = (n: number) => Math.max(-ADJUST_MAX, Math.min(ADJUST_MAX, Math.round(n)));
 const adjustKey = (slug: string) => `pf-adjust:${slug}`;
@@ -95,9 +230,23 @@ function postZip(action: string, ids: number[]) {
   form.remove();
 }
 
-export function Gallery({ api, event: given, onSessionError, onRetake, onPage, photosRev, store = null }: Props) {
+export function Gallery(props: Props) {
+  const { api, event: given, onSessionError, onRetake, onPage, photosRev, store = null } = props;
+  const { linkLabel = null, hasSelfie = true, familyCount = 0, onAddMember, onFamilyCount, initialScope } = props;
+  const { familyMax = null, onFamilyOff, familyGone = false, notice = null, onNoticeShown } = props;
   const phone = usePhoneLayout();
   const [menu, setMenu] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const notMeButton = useRef<HTMLButtonElement>(null);
+  const countRef = useRef<HTMLSpanElement>(null);
+  // Focus goes to the count once the screen has settled (the viewer or a dialog closed, the list
+  // changed): after Not me emptied the list, and after the family members were removed.
+  const focusCount = useRef(false);
+  const [focusTick, setFocusTick] = useState(0);
+  const focusCountSoon = () => {
+    focusCount.current = true;
+    setFocusTick((n) => n + 1);
+  };
   const [adding, setAdding] = useState(false);
   // The guest's photos on their way: kept while the sheet is closed, so they keep going and a
   // reopened sheet shows them. Leaving the gallery lets the one being sent finish and drops the rest.
@@ -108,7 +257,8 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   useEffect(() => setReread(null), [given]);
   const event = reread ?? given;
   useEffect(() => { if (!phone) setMenu(false); }, [phone]);
-  const [tab, setTab] = useState<Scope>('mine');
+  const [tab, setTab] = useState<Tab>(() => firstTab(initialScope, linkLabel));
+  const [who, setWho] = useState<Who>(initialScope === 'family' || initialScope === 'together' ? initialScope : 'mine');
   const [adjust, setAdjust] = useState(() => readAdjust(event.slug));
   const [list, setList] = useState<ListState>(EMPTY_LIST);
   const [loading, setLoading] = useState(false);
@@ -126,7 +276,9 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   /** "Show hidden" in All photos: hidden shots are listed too, marked. */
   const [showHidden, setShowHidden] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastKey = useRef(0);
+  const notMeBusy = useRef(false);
   const request = useRef(0);
   const busy = useRef(false);
   // The first revision seen is the baseline. A later, different one marks the list stale until a refresh
@@ -144,9 +296,20 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   // Downloads that have closed hide the same controls as downloads turned off, with a line saying why.
   const downloadsClosed = event.download_mode !== 'none' && event.downloads_closed === true;
   const canDownload = event.download_mode !== 'none' && !downloadsClosed;
-  const scope: Scope = allOff ? 'mine' : tab;
-  // Hidden shots are only ever left out of All photos, so only there can they be asked for.
-  const hiddenOn = scope === 'all' && showHidden;
+  // A link visitor without a selfie has no photos of their own yet.
+  const shownTabs: Tab[] = [...(linkLabel ? (['link'] as const) : []), ...(hasSelfie ? (['mine'] as const) : []), ...(allOff ? [] : (['all'] as const))];
+  // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
+  const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
+  const current: Tab = tabs.includes(tab) ? tab : tabs[0];
+  const single = tabs.length === 1;
+  // Adding family members needs the owner's setting and the guest's own selfie.
+  const familyOn = event.guest_family === true && !familyGone && hasSelfie;
+  const hasFamily = familyOn && familyCount > 0;
+  const familyFull = familyMax !== null && familyCount >= familyMax;
+  const canAddMember = familyOn && !familyFull;
+  const scope: Scope = current === 'mine' ? (hasFamily ? who : 'mine') : current;
+  // Hidden shots are only ever left out of the lists that are not the guest's own, so only there can they be asked for.
+  const hiddenOn = leadsOnly(scope) && showHidden;
 
   // Read after an await, so the answer is applied to what is on screen by then.
   const latest = useRef({ list, viewer, scope, adjust, selecting, open, hiddenOn });
@@ -158,18 +321,29 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
     if (!(e instanceof ApiError)) return false;
     if (e.code === 'all_photos_disabled') {
       setAllOff(true);
-      setTab('mine');
+      setTab(linkLabel ? 'link' : 'mine');
       setList(EMPTY_LIST);
       setViewer(null);
       stopSelecting();
-      setToast(ALL_PHOTOS_OFF);
+      say(ALL_PHOTOS_OFF);
+      return true;
+    }
+    if (e.code === 'family_off' || e.code === 'no_family') {
+      // The owner turned family members off, or the server forgot them (a restart): back to "Me".
+      if (e.code === 'family_off') onFamilyOff?.();
+      else onFamilyCount?.(0);
+      setWho('mine');
+      setList(EMPTY_LIST);
+      setViewer(null);
+      stopSelecting();
+      say(errorMessage(e));
       return true;
     }
     if (e.code === 'downloads_closed') {
       // Downloads closed while the link still works: hide the controls now, then read the event again.
       setReread((ev) => ({ ...(ev ?? given), downloads_closed: true }));
       stopSelecting();
-      setToast(DOWNLOADS_CLOSED);
+      say(DOWNLOADS_CLOSED);
       api.event().then(
         (fresh) => setReread({ ...fresh, downloads_closed: fresh.downloads_closed ?? false }),
         () => {},
@@ -282,9 +456,11 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
     void fetchPage(0);
   }, [fetchPage]);
 
+  const reloadRef = useRef(reloadInPlace);
+  reloadRef.current = reloadInPlace;
+
   useEffect(() => {
-    // Live now knows two lists; the family and link views (Phase 2) count as the guest's own.
-    onPage(viewer !== null ? 'viewer' : scope === 'all' ? 'all' : 'mine');
+    onPage(viewer !== null ? 'viewer' : pageOf(scope));
   }, [viewer, scope, onPage]);
 
   useEffect(() => {
@@ -390,22 +566,144 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.undo ? UNDO_MS : TOAST_MS);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // A sentence from the app (a dead link) is shown once, as the gallery opens.
+  useEffect(() => {
+    if (!notice) return;
+    say(notice);
+    onNoticeShown?.();
+  }, [notice]);
+
+  useEffect(() => {
+    if (focusCount.current && viewer === null) {
+      focusCount.current = false;
+      countRef.current?.focus();
+    }
+  }, [viewer, list, focusTick]);
+
+  function say(text: string, undo?: () => void) {
+    toastKey.current += 1;
+    setToast({ text, undo, key: toastKey.current });
+  }
 
   const loadMore = useCallback(() => {
     if (busy.current || list.next === null) return;
     void fetchPage(list.next);
   }, [fetchPage, list.next]);
 
-  function switchTab(next: Scope) {
-    if (next === tab) return;
-    setTab(next);
+  /** A different list is coming: start it from the top. */
+  function resetList() {
     setList(EMPTY_LIST);
     setOpen(new Set());
     stopSelecting();
     (document.scrollingElement ?? document.documentElement).scrollTop = 0;
+  }
+
+  function switchTab(next: Tab) {
+    if (next === current) return;
+    setTab(next);
+    resetList();
+  }
+
+  function switchWho(next: Who) {
+    if (next === scope) return;
+    setWho(next);
+    resetList();
+  }
+
+  function addMember() {
+    setMenu(false);
+    onAddMember?.();
+  }
+
+  /** "Remove family members" asks first: the photos would have to be taken again. */
+  function askClearFamily() {
+    setMenu(false);
+    setConfirmClear(true);
+  }
+
+  async function clearFamily() {
+    setConfirmClear(false);
+    try {
+      const info = await api.clearFamily();
+      onFamilyCount?.(info.count, info.max);
+      if (scope !== 'mine') resetList();
+      setWho('mine');
+      // The button that opened the question is gone with the members.
+      focusCountSoon();
+    } catch (e) {
+      if (!recoverRef.current(e)) say(errorMessage(e));
+    }
+  }
+
+  /**
+   * "Not me" in the viewer: the photo leaves the guest's own lists. It goes from the list on screen
+   * at once, the viewer moves on to the next photo (or closes when none is left), and the toast
+   * offers Undo.
+   */
+  async function notMe(id: number) {
+    if (notMeBusy.current) return;
+    notMeBusy.current = true;
+    const asked = latest.current.scope;
+    try {
+      await api.notMe(id, true);
+    } catch (e) {
+      if (!recoverRef.current(e)) say(errorMessage(e));
+      return;
+    } finally {
+      notMeBusy.current = false;
+    }
+    const now = latest.current;
+    if (now.scope === asked) {
+      const before = flatten(now.list.items, now.open);
+      const at = before.findIndex((p) => p.id === id);
+      const shownId = now.viewer !== null ? before[now.viewer]?.id : undefined;
+      const dropped = dropPhoto(now.list.items, now.open, id);
+      if (dropped.found) {
+        const { list: was } = now;
+        const pruned: ListState = {
+          ...was,
+          items: dropped.items,
+          total: dropped.tileGone ? was.total - 1 : was.total,
+          // The server's list is one tile shorter too: the next page starts one earlier.
+          next: dropped.tileGone && was.next !== null ? was.next - 1 : was.next,
+          allCount: was.allCount === undefined ? undefined : was.allCount - 1,
+        };
+        const after = flatten(dropped.items, dropped.open);
+        let viewerAt = now.viewer;
+        if (shownId === id) viewerAt = after.length > 0 ? Math.min(at, after.length - 1) : null;
+        else if (shownId !== undefined) {
+          const i = after.findIndex((p) => p.id === shownId);
+          viewerAt = i >= 0 ? i : null;
+        }
+        setList(pruned);
+        setOpen(dropped.open);
+        setViewer(viewerAt);
+        if (viewerAt === null && after.length === 0) focusCountSoon();
+        setSelection((sel) => sel.keepOnly(dropped.items.flatMap(framesOf)));
+        latest.current = { ...now, list: pruned, open: dropped.open, viewer: viewerAt };
+      }
+    }
+    say(NOT_ME_DONE, () => void undoNotMe(id));
+  }
+
+  /** Undo of "Not me": the photo comes back, and the list is read again in place to show it. */
+  async function undoNotMe(id: number) {
+    // Undo lives in the toast, which goes now: focus moves to the Not me it undoes in the viewer,
+    // or to the count in the grid.
+    if (latest.current.viewer !== null) notMeButton.current?.focus();
+    else countRef.current?.focus();
+    setToast(null);
+    try {
+      await api.notMe(id, false);
+    } catch (e) {
+      if (!recoverRef.current(e)) say(errorMessage(e));
+      return;
+    }
+    await reloadRef.current(latest.current.list.items.length + 1);
   }
 
   function changeAdjust(delta: number) {
@@ -462,7 +760,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       }
       setSelection((s) => s.selectAll(ids));
     } catch (e) {
-      if (!recover(e)) setToast(errorMessage(e));
+      if (!recover(e)) say(errorMessage(e));
     } finally {
       setSelectingAll(false);
     }
@@ -471,7 +769,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   function download() {
     if (selection.count === 0) return;
     postZip(api.zipUrl(), selection.ids);
-    setToast(`Preparing ${selection.count === 1 ? '1 photo' : `${selection.count} photos`}. Your download will start shortly.`);
+    say(`Preparing ${selection.count === 1 ? '1 photo' : `${selection.count} photos`}. Your download will start shortly.`);
     stopSelecting();
   }
 
@@ -480,7 +778,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
   const countText = list.loaded ? (photoCount === 1 ? '1 photo' : `${photoCount} photos`) : ' ';
   const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;
-  const dock = phone && !allOff;
+  const dock = phone && !single;
   const select = canDownload && (
     <button type="button" class={dock ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
       aria-pressed={selecting} disabled={!list.items.length && !selecting}
@@ -493,12 +791,24 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       {DOWNLOADS_CLOSED}
     </p>
   );
-  const tabs = !allOff && (
+  const tabLabel = (t: Tab) => (t === 'link' ? linkLabel : t === 'mine' ? 'Your photos' : 'All photos');
+  const tabList = !single && (
     <div class={phone ? 'dock-tabs' : 'tabs'} role="tablist" aria-label="Photo collections">
-      {(['mine', 'all'] as const).map((id) =>
+      {tabs.map((id) =>
         <button key={id} type="button" role="tab" class={phone ? 'dock-item' : 'tab'} data-testid={`tab-${id}`}
-          aria-selected={scope === id} aria-current={scope === id ? 'page' : undefined} onClick={() => switchTab(id)}>
-          {phone && <Icon name={id === 'mine' ? 'mine' : 'photos'} />}{id === 'mine' ? 'Your photos' : 'All photos'}
+          aria-selected={current === id} aria-current={current === id ? 'page' : undefined} onClick={() => switchTab(id)}>
+          {phone && <Icon name={id === 'link' ? 'people' : id === 'mine' ? 'mine' : 'photos'} />}{tabLabel(id)}
+        </button>
+      )}
+    </div>
+  );
+  const viewerOpen = viewer !== null && shown[viewer] !== undefined;
+  const toastEl = toast && (
+    <div key={toast.key} class="toast" role="status">
+      {toast.text}
+      {toast.undo && (
+        <button type="button" class="toast-undo" data-testid="undo" onClick={toast.undo}>
+          Undo
         </button>
       )}
     </div>
@@ -523,48 +833,98 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
       <header class="topbar">
         <div class="topbar-row">
           <span class="topbar-title">{event.name}</span>
-          {!phone && uploadsOpen && (
-            <button type="button" class="link-btn topbar-action" data-testid="add-photos" style={{ marginLeft: 'auto' }}
-              onClick={openUploads}>
-              Add your photos
-            </button>
-          )}
-          {(!phone || (allOff && !selecting)) && select}
-          {!phone && closedNote}
-          {phone && (
-            <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
-              onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
-              <Icon name="more" />
-            </button>
-          )}
+          <div class="topbar-actions">
+            {/* The phone's album menu has the same entries; a wide screen has no menu. */}
+            {!phone && uploadsOpen && (
+              <button type="button" class="link-btn topbar-action" data-testid="add-photos" onClick={openUploads}>
+                Add your photos
+              </button>
+            )}
+            {!phone && canAddMember && (
+              <button type="button" class="link-btn topbar-action" data-testid="add-family" onClick={addMember}>
+                Add a family member
+              </button>
+            )}
+            {!phone && hasFamily && (
+              <button type="button" class="link-btn topbar-action" data-testid="clear-family" onClick={askClearFamily}>
+                Remove family members
+              </button>
+            )}
+            {!phone && !hasSelfie && (
+              <button type="button" class="link-btn topbar-action" data-testid="find-me" onClick={onRetake}>
+                Find my photos
+              </button>
+            )}
+            {(!phone || (single && !selecting)) && select}
+            {!phone && closedNote}
+            {phone && (
+              <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
+                onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
+                <Icon name="more" />
+              </button>
+            )}
+          </div>
         </div>
-        {!phone && tabs}
+        {!phone && tabList}
       </header>
       {phone && menu && <Dialog sheet title="Album menu" onClose={() => setMenu(false)}>
         {uploadsOpen && (
           <button type="button" class="sheet-action" data-testid="add-photos" onClick={openUploads}><Icon name="sharing" />Add your photos</button>
         )}
-        <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
+        {canAddMember && (
+          <button type="button" class="sheet-action" data-testid="add-family" onClick={addMember}><Icon name="guests" />Add a family member</button>
+        )}
+        {hasFamily && (
+          <button type="button" class="sheet-action" data-testid="clear-family" onClick={askClearFamily}><Icon name="close" />Remove family members</button>
+        )}
+        {hasSelfie ? (
+          <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
+        ) : (
+          <button type="button" class="sheet-action" data-testid="find-me" onClick={onRetake}><Icon name="camera" />Find my photos</button>
+        )}
       </Dialog>}
+      {confirmClear && (
+        <Dialog title="Remove all family members?" onClose={() => setConfirmClear(false)}>
+          <p>You will need to take their photos again.</p>
+          <div class="confirm-actions">
+            <button type="button" class="btn btn-ghost" data-testid="clear-family-cancel" data-autofocus onClick={() => setConfirmClear(false)}>
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" data-testid="clear-family-confirm" onClick={() => void clearFamily()}>
+              Remove
+            </button>
+          </div>
+        </Dialog>
+      )}
       {adding && <UploadSheet api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
-        {(allOff || phone) && (
-          <h1 class="gallery-heading" data-testid={allOff ? 'mine-heading' : undefined}>
-            {scope === 'mine' ? 'Your photos' : 'All photos'}
+        {(single || phone) && (
+          <h1 class="gallery-heading" data-testid={single ? `${current}-heading` : undefined}>
+            {tabLabel(current)}
           </h1>
         )}
+        {hasFamily && current === 'mine' && (
+          <div class="who-switch" role="group" aria-label="Whose photos">
+            {WHO.map(([id, label]) => (
+              <button key={id} type="button" class="chip who-option" data-testid={`who-${id}`} aria-pressed={scope === id}
+                onClick={() => switchWho(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <div class="toolbar-row">
-          <span class="photo-count" data-testid="photo-count">
+          <span class="photo-count" data-testid="photo-count" ref={countRef} tabIndex={-1}>
             {countText}
           </span>
           {phone && closedNote}
-          {scope === 'all' && (list.hiddenCount ?? 0) > 0 && (
+          {leadsOnly(scope) && (list.hiddenCount ?? 0) > 0 && (
             <button type="button" class="chip show-hidden" data-testid="show-hidden" aria-pressed={showHidden} onClick={toggleHidden}>
               Show hidden ({list.hiddenCount})
             </button>
           )}
-          {scope === 'mine' && (
+          {current === 'mine' && (
             <div class="adjust" role="group" aria-label="How many matches to show">
               <button
                 type="button"
@@ -587,7 +947,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
             </div>
           )}
         </div>
-        {!phone && scope === 'mine' && (
+        {!phone && current === 'mine' && (
           <button type="button" class="link-btn retake" data-testid="retake" onClick={onRetake}>
             Not you? Retake selfie
           </button>
@@ -618,7 +978,7 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
               <path d="M17 11l2.5-4h9L31 11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
             </svg>
           </div>
-          <p>{scope === 'mine' ? EMPTY_MINE : 'No photos have been added yet. Check back soon.'}</p>
+          <p>{emptyText(scope)}</p>
         </div>
       ) : (
         <div class={refreshing ? 'is-refreshing' : undefined}>
@@ -638,18 +998,15 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
         </div>
       )}
 
-      {dock && !selecting && viewer === null && <nav class="dock" aria-label="Gallery">{tabs}{select}</nav>}
+      {dock && !selecting && viewer === null && <nav class="dock" aria-label="Gallery">{tabList}{select}</nav>}
       {selecting && (
         <SelectBar count={selection.count} busy={selectingAll} onSelectAll={selectAll} onDownload={download} onCancel={phone ? stopSelecting : undefined} />
       )}
 
-      {toast && (
-        <div class="toast" role="status">
-          {toast}
-        </div>
-      )}
+      {/* While the viewer is open the toast sits inside it, where its Undo can be reached. */}
+      {!viewerOpen && toastEl}
 
-      {viewer !== null && shown[viewer] && (
+      {viewerOpen && (
         <Viewer
           items={shown}
           index={viewer}
@@ -662,6 +1019,9 @@ export function Gallery({ api, event: given, onSessionError, onRetake, onPage, p
           onIndex={setViewer}
           onClose={() => setViewer(null)}
           onNeedMore={loadMore}
+          onNotMe={own(scope) ? (id) => void notMe(id) : undefined}
+          notMeRef={notMeButton}
+          toast={toastEl}
         />
       )}
     </div>

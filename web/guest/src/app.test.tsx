@@ -1,9 +1,9 @@
 import type { EventPublic, PhotoPage, SelfieStatus } from '@photofinder/shared';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { App, CLOSED_POLL_MS, HEARTBEAT_MS } from './app';
-import { ApiError, type GuestApi } from './api';
+import { ApiError, LINK_GONE, type GuestApi } from './api';
 import { closedText } from './lib/closed';
-import { mockGuestApi } from './mock';
+import { MOCK_LINK, mockGuestApi } from './mock';
 
 // jsdom has no canvas: skip the real re-encode.
 vi.mock('./lib/selfie', async (importOriginal) => {
@@ -1112,5 +1112,192 @@ describe('photos withdrawn by the owner', () => {
     await ownerChangesSharing();
     expect(heartbeat.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(photoIds).not.toHaveBeenCalled();
+  });
+});
+
+describe('person links', () => {
+  /** Opens the page at the event's address with `?k=token`, as a shared person link does. */
+  function openWithLink(token: string) {
+    window.history.replaceState(null, '', `/e/asha-rohan/?k=${token}`);
+  }
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  async function signIn(password = 'rose') {
+    await screen.findByTestId('enter-name');
+    fill('enter-name', 'Mia');
+    fill('enter-password', password);
+    fireEvent.click(screen.getByTestId('enter-submit'));
+  }
+
+  it('a link in the address is sent with event and enter', async () => {
+    openWithLink('tok-1');
+    const event = vi.fn(async () => ({ ...baseEvent, link_ok: true }));
+    const enter = vi.fn(async () => ({ name: 'Mia', has_selfie: false, link_label: 'Photos picked for you' }));
+    render(<App api={mockGuestApi({ event, enter, photos: async () => page([1]) })} />);
+    await screen.findByTestId('enter-name');
+    expect(event).toHaveBeenCalledWith('tok-1');
+    // The token read when the page opened is the one used, whatever the address says later.
+    window.history.replaceState(null, '', '/e/asha-rohan/');
+    await signIn();
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: 'rose', link: 'tok-1' }));
+  });
+
+  it('a dead link shows its message', async () => {
+    // Dead when the page opens, before the guest is in: the message, and a way on to the album.
+    openWithLink('gone');
+    const enter = vi.fn(async () => ({ name: 'Mia', has_selfie: false }));
+    const first = render(<App api={mockGuestApi({ enter })} />);
+    expect(await screen.findByText(LINK_GONE)).toBeTruthy();
+    expect(screen.queryByTestId('enter-name')).toBeNull();
+    // The address keeps the token until the guest moves on.
+    expect(window.location.search).toBe('?k=gone');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to the album' }));
+    // The usual sign-in, password and all, with the link forgotten.
+    await signIn('demo');
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: 'demo' }));
+    expect(window.location.search).toBe('');
+    first.unmount();
+
+    // Revoked between opening the page and entering: the same message and the same way on.
+    openWithLink(MOCK_LINK);
+    const refused = vi.fn(async () => {
+      throw new ApiError(410, 'link_gone', LINK_GONE);
+    });
+    render(<App api={mockGuestApi({ enter: refused })} />);
+    await signIn('demo');
+    expect(await screen.findByText(LINK_GONE)).toBeTruthy();
+    expect(screen.queryByTestId('enter-name')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to the album' }));
+    expect(await screen.findByTestId('enter-name')).toBeTruthy();
+    expect(window.location.search).toBe('');
+  });
+
+  it('a dead link does not stop a guest who is already in', async () => {
+    // With a selfie: the gallery, the sentence once as a toast, and the token gone from the address.
+    openWithLink('gone');
+    const event = vi.fn(async (k?: string) => ({ ...baseEvent, ...signedIn, ...(k ? { link_ok: false } : {}) }));
+    const first = render(<App api={mockGuestApi({ event, photos: async () => page([1, 2]) })} />);
+    expect(await screen.findAllByTestId('photo-tile')).toHaveLength(2);
+    expect(screen.getByRole('status').textContent).toBe(LINK_GONE);
+    expect(window.location.search).toBe('');
+    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true');
+    first.unmount();
+
+    // Without a selfie: the selfie screen, saying why.
+    openWithLink('gone');
+    render(<App api={mockGuestApi(withEvent({ session: { name: 'Mia', has_selfie: false }, link_ok: false }))} />);
+    expect(await screen.findByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
+    expect(screen.getByTestId('selfie-notice').textContent).toBe(LINK_GONE);
+    expect(window.location.search).toBe('');
+  });
+
+  it('a link that dies mid-visit leaves the guest what else they may see', async () => {
+    const label = { link_label: 'Photos picked for you' };
+    const photos = vi.fn(async (q: { scope: string }): Promise<PhotoPage> => {
+      if (q.scope === 'link') throw new ApiError(410, 'link_gone', LINK_GONE);
+      return q.scope === 'all' ? page([7, 8, 9]) : page([1, 2]);
+    });
+
+    // With a selfie: their own photos, and the link's tab gone.
+    const withSelfie = render(<App api={mockGuestApi({ ...withEvent({ session: { name: 'Mia', has_selfie: true, ...label } }), photos })} />);
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
+    expect(screen.queryByTestId('tab-link')).toBeNull();
+    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('status').textContent).toBe(LINK_GONE);
+    withSelfie.unmount();
+
+    // Without a selfie, All photos on: All photos, with "Find my photos".
+    const browsing = render(<App api={mockGuestApi({ ...withEvent({ session: { name: 'Mia', has_selfie: false, ...label } }), photos })} />);
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(3));
+    expect(screen.getByRole('heading', { name: 'All photos' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe(LINK_GONE);
+    fireEvent.click(screen.getByTestId('find-me'));
+    // The selfie screen has a way back to the album.
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to photos' }));
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(3));
+    browsing.unmount();
+
+    // Without a selfie, All photos off: the selfie screen, saying why.
+    render(
+      <App api={mockGuestApi({ ...withEvent({ allow_all_photos: false, session: { name: 'Mia', has_selfie: false, ...label } }), photos })} />,
+    );
+    expect(await screen.findByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
+    expect(screen.getByTestId('selfie-notice').textContent).toBe(LINK_GONE);
+    expect(screen.queryByRole('button', { name: 'Back to photos' })).toBeNull();
+  });
+
+  it('a dead link is handled once, however many answers say so', async () => {
+    const gone = () => new ApiError(410, 'link_gone', LINK_GONE);
+    const photos = vi.fn(async (q: { scope: string }): Promise<PhotoPage> => {
+      if (q.scope === 'link') throw gone();
+      return page([1, 2]);
+    });
+    // The heartbeat brings a second 410 just after the first was dealt with.
+    const heartbeat = vi.fn(() => new Promise<number | null>((_, reject) => setTimeout(() => reject(gone()), 30)));
+    render(
+      <App
+        api={mockGuestApi({
+          ...withEvent({ session: { name: 'Mia', has_selfie: true, link_label: 'Photos picked for you' } }),
+          photos,
+          heartbeat,
+        })}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
+    await waitFor(() => expect(heartbeat).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    // One new gallery: its own photos are asked for once.
+    expect(photos.mock.calls.filter(([q]) => q.scope === 'mine')).toHaveLength(1);
+  });
+
+  it('a selfie screen reached through no_selfie offers no way back', async () => {
+    // A guest without a selfie, browsing All photos after their link died.
+    const photos = vi.fn(async (q: { scope: string }): Promise<PhotoPage> => {
+      if (q.scope === 'link') throw new ApiError(410, 'link_gone', LINK_GONE);
+      return page([7, 8]);
+    });
+    render(
+      <App api={mockGuestApi({ ...withEvent({ session: { name: 'Mia', has_selfie: false, link_label: 'Photos picked for you' } }), photos })} />,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
+    // The server then asks for a selfie: Back would only come straight back here.
+    photos.mockRejectedValueOnce(new ApiError(409, 'no_selfie', 'Take a selfie to find your photos.'));
+    // Any list call can say it; coming back to the album makes one.
+    fireEvent.click(screen.getByTestId('find-me'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to photos' }));
+    expect(await screen.findByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back to photos' })).toBeNull();
+  });
+
+  it("a link visitor lands on the link's photos without a selfie", async () => {
+    openWithLink(MOCK_LINK);
+    const api = mockGuestApi();
+    const photos = vi.spyOn(api, 'photos');
+    render(<App api={api} />);
+    // The token stays in the address until the guest is in through it.
+    await screen.findByTestId('enter-name');
+    expect(window.location.search).toBe(`?k=${MOCK_LINK}`);
+    await signIn('demo');
+    const tab = await screen.findByTestId('tab-link');
+    expect(window.location.search).toBe('');
+    expect(tab.textContent).toBe('Photos picked for you');
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(screen.getAllByTestId('photo-tile').length).toBeGreaterThan(0));
+    expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'link' }));
+    expect(photos).not.toHaveBeenCalledWith(expect.objectContaining({ scope: 'mine' }));
+    // No selfie yet: no "Your photos" to show, and no selfie step on the way in.
+    expect(screen.queryByTestId('tab-mine')).toBeNull();
+    expect(screen.queryByTestId('selfie-file')).toBeNull();
+
+    // "Find my photos" leads to the selfie screen as usual, and back.
+    fireEvent.click(screen.getByTestId('find-me'));
+    expect(await screen.findByRole('heading', { name: 'Choose a photo of yourself' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to photos' }));
+    expect((await screen.findByTestId('tab-link')).getAttribute('aria-selected')).toBe('true');
   });
 });

@@ -18,6 +18,10 @@ interface Props {
   onEntered(session: GuestSessionInfo): void;
   /** The link expired before the guest got in: the page shows the closed album instead. */
   onExpired?(): void;
+  /** The token of the person or family link the page was opened with; sent with the entry. */
+  link?: string;
+  /** That link stopped working before the guest got in: the page says so instead. */
+  onLinkGone?(): void;
 }
 
 type Field = 'name' | 'contact' | 'password';
@@ -31,7 +35,7 @@ const BLOCKED: Partial<Record<EventPublic['status'], string>> = {
   closed: 'This event is closed.',
 };
 
-export function Landing({ api, event, initialName, notice, onEntered, onExpired }: Props) {
+export function Landing({ api, event, initialName, notice, onEntered, onExpired, link, onLinkGone }: Props) {
   const [name, setName] = useState(initialName);
   const [contact, setContact] = useState('');
   const [password, setPassword] = useState(() => passwordFromHash(location.hash) ?? '');
@@ -80,12 +84,17 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired 
     setError(null);
     setBusy(true);
     try {
-      const session = await api.enter({ name: name.trim(), contact: contact.trim() || null, password });
+      // A link visitor fills in the same form; the link only rides along.
+      const session = await api.enter({ name: name.trim(), contact: contact.trim() || null, password, ...(link ? { link } : {}) });
       onEntered(session);
     } catch (err) {
       setBusy(false);
       if (onExpired && err instanceof ApiError && err.code === 'event_expired') {
         onExpired();
+        return;
+      }
+      if (onLinkGone && err instanceof ApiError && err.code === 'link_gone') {
+        onLinkGone();
         return;
       }
       setError(closedErrorMessage(err) ?? enterErrorMessage(err));
