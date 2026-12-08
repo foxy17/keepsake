@@ -145,7 +145,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
           <FaceCrop eventId={event.id} faceId={p.cover_face_id} />
           {selecting && at >= 0 && <span class="person-pick">{at === 0 ? 'Kept' : at + 1}</span>}
           <span class="person-name">
-            {personName(p)}
+            <span class="person-name-text">{personName(p)}</span>
             {p.is_couple && <span class="badge">Couple</span>}
           </span>
           <span class="muted small">{plural(p.photo_count, 'photo')}</span>

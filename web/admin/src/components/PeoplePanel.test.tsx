@@ -44,6 +44,24 @@ describe('PeoplePanel', () => {
     expect(hidden.textContent).toContain('Photographer');
   });
 
+  it("keeps a card's name and its Couple badge apart, so neither breaks mid-word", async () => {
+    const api = mockAdminApi();
+    const list = await api.people(1);
+    await show(api);
+    await waitFor(() => expect(cards()).toHaveLength(9));
+    const asha = list.people.find((p) => p.name === 'Asha')!;
+    const row = card(asha.id).querySelector('.person-name')!;
+    const text = row.querySelector('.person-name-text');
+    const badge = row.querySelector('.badge');
+    expect(text?.textContent).toBe('Asha');
+    expect(badge?.textContent).toBe('Couple');
+    expect(text?.contains(badge!)).toBe(false);
+    expect(badge?.parentElement).toBe(row);
+    // Without the badge, the name still has its own element.
+    expect(card(5).querySelector('.person-name .person-name-text')?.textContent).toBe('Unnamed');
+    expect(card(5).querySelector('.person-name .badge')).toBeNull();
+  });
+
   it('draws a placeholder for a person with no faces left', async () => {
     const base = mockAdminApi();
     const list = await base.people(1);
