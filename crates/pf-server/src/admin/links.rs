@@ -144,10 +144,12 @@ mod tests {
     use std::collections::HashSet;
 
     use axum::http::StatusCode;
-    use pf_core::api::EventFeaturesPatch;
+    use pf_core::api::{EventFeaturesPatch, FamilyPatch, FamilyStatus};
     use serde_json::{Value, json};
 
-    use super::super::people::tests::{fixture, ok, refused, set_features};
+    use super::super::people::tests::{
+        GREEN, RED, fixture, group_by_colour, ok, refused, seed, set_features,
+    };
 
     fn token(link: &Value, slug: &str) -> String {
         let path = link["path"].as_str().unwrap();
@@ -429,6 +431,49 @@ mod tests {
         .await;
         let list = ok(&f.app, "GET", &links, &f.cookie, None).await;
         assert_eq!(revoked_flags(&list), [true, false], "{list}");
+    }
+
+    /// Beta's real person and accepted family can't be shared through Alpha.
+    #[tokio::test]
+    async fn another_events_person_or_family_cannot_be_shared() {
+        let f = fixture().await;
+        let beta = f
+            .app
+            .seed_event("Beta", "pw", &[seed("x.png", RED, GREEN)])
+            .await;
+        let theirs = group_by_colour(&f.app, beta.id, &[RED, GREEN], &[], &[vec![0, 1]]);
+        let store = &f.app.state.store;
+        let their_family = store.list_families(beta.id).unwrap()[0].id;
+        let accept = FamilyPatch {
+            status: Some(FamilyStatus::Accepted),
+            ..Default::default()
+        };
+        store.patch_family(beta.id, their_family, &accept).unwrap();
+        let before = (
+            store.list_people(beta.id, 0.33).unwrap(),
+            store.people_inputs(beta.id).unwrap().rev,
+        );
+
+        let links = format!("{}/links", f.base());
+        for body in [
+            json!({"kind": "person", "target_id": theirs[0]}),
+            json!({"kind": "family", "target_id": their_family}),
+        ] {
+            let (status, code) =
+                refused(&f.app, "POST", &links, &f.cookie, Some(body.clone())).await;
+            assert_eq!(
+                (status, code.as_str()),
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid"),
+                "{body}"
+            );
+        }
+        assert!(store.list_links(f.ev.id).unwrap().is_empty());
+        assert!(store.list_links(beta.id).unwrap().is_empty());
+        let after = (
+            store.list_people(beta.id, 0.33).unwrap(),
+            store.people_inputs(beta.id).unwrap().rev,
+        );
+        assert_eq!(after, before, "Beta unchanged (nobody pinned, no revision)");
     }
 
     #[tokio::test]

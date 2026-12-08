@@ -668,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn grouping_settings_are_people_strictness_and_the_background_ratio() {
+    fn grouping_settings_are_people_enabled_strictness_and_the_background_ratio() {
         use pf_core::api::{EventFeaturesPatch, Strictness};
         let current = EventFeatures::default();
         let grouping = |p: EventFeaturesPatch| super::changes_grouping(&current, &p);

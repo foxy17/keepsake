@@ -134,11 +134,11 @@ pub(crate) async fn patch(
     ApiPath((id, pid)): ApiPath<(EventId, i64)>,
     ApiJson(p): ApiJson<PersonPatch>,
 ) -> ApiResult<Json<PersonSummary>> {
+    load_event(&state, id).await?;
     let p = PersonPatch {
         name: check_name(p.name)?,
         ..p
     };
-    load_event(&state, id).await?;
     db(&state, move |s| s.patch_person(id, pid, &p)).await?;
     Ok(Json(summary(&state, id, pid).await?))
 }
@@ -286,11 +286,11 @@ pub(crate) async fn patch_family(
     ApiPath((id, fid)): ApiPath<(EventId, i64)>,
     ApiJson(p): ApiJson<FamilyPatch>,
 ) -> ApiResult<Json<FamilySummary>> {
+    load_event(&state, id).await?;
     let p = FamilyPatch {
         name: check_name(p.name)?,
         ..p
     };
-    load_event(&state, id).await?;
     Ok(Json(
         db(&state, move |s| s.patch_family(id, fid, &p)).await?,
     ))
@@ -1013,13 +1013,57 @@ pub(super) mod tests {
         assert_eq!(fam.status, pf_core::api::FamilyStatus::Suggested);
     }
 
+    /// A pinned person whose faces were all taken away stays listed, with no faces and no
+    /// cover, and can still be renamed.
+    #[tokio::test]
+    async fn a_person_with_no_faces() {
+        let f = fixture().await;
+        let red = faces_of(&f.app, f.ev.id, RED);
+        ok(
+            &f.app,
+            "POST",
+            &format!("{}/people/split", f.base()),
+            &f.cookie,
+            Some(json!({"face_ids": red, "to": "nobody"})),
+        )
+        .await;
+        let list = f.people().await;
+        let p = Fixture::person(&list, f.red);
+        assert_eq!(
+            (&p["face_count"], &p["photo_count"], &p["cover_face_id"]),
+            (&json!(0), &json!(0), &Value::Null),
+            "{p}"
+        );
+        let uri = format!("{}/people/{}", f.base(), f.red);
+        let p = ok(
+            &f.app,
+            "PATCH",
+            &uri,
+            &f.cookie,
+            Some(json!({"name": "Asha"})),
+        )
+        .await;
+        assert_eq!(
+            (&p["name"], &p["face_count"], &p["cover_face_id"]),
+            (&json!("Asha"), &json!(0), &Value::Null),
+            "{p}"
+        );
+        let photos = ok(&f.app, "GET", &format!("{uri}/photos"), &f.cookie, None).await;
+        assert_eq!(
+            photos,
+            json!({"items": [], "total": 0, "next_offset": null})
+        );
+        let faces = ok(&f.app, "GET", &format!("{uri}/faces"), &f.cookie, None).await;
+        assert_eq!(faces, json!({"items": [], "total": 0, "next_offset": null}));
+    }
+
     #[tokio::test]
     async fn regroup_is_refused_when_people_are_off() {
         let f = fixture().await;
         let uri = format!("{}/people/regroup", f.base());
+        // The regroup itself runs in the background; only the answer is checked here.
         let list = ok(&f.app, "POST", &uri, &f.cookie, None).await;
         assert_eq!(list["regrouping"], true);
-        assert_eq!(ids(&list), HashSet::from([f.red, f.green, f.blue]));
 
         set_features(
             &f.app,
