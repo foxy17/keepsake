@@ -240,7 +240,8 @@ enum Made {
     Cover,
     /// The preview is no wider than [`COVER_PHONE_WIDTH`]; phones get it as it is.
     Nothing,
-    /// The preview cannot be decoded; phones get it as it is.
+    /// The preview cannot be decoded, or our decoder would misread its colours
+    /// ([`pf_imaging::decodes_correctly`]); phones get it as it is.
     Undecodable(pf_core::Error),
 }
 
@@ -248,6 +249,13 @@ enum Made {
 /// in `dir` (best effort). Errors are I/O failures worth trying again on a later request.
 fn make_phone_cover(preview: &FsPath, dir: &FsPath, dest: &FsPath) -> std::io::Result<Made> {
     let bytes = std::fs::read(preview)?;
+    if !pf_imaging::decodes_correctly(&bytes) {
+        // Browsers read the preview fine; a cover made from our decode of it would not be.
+        return Ok(Made::Undecodable(pf_core::Error::Image(
+            "written before the colour fix, or not a complete JPEG (Rebuild thumbnails makes it again)"
+                .into(),
+        )));
+    }
     let img = match pf_imaging::decode_oriented(&bytes, MAX_DECODE_PIXELS) {
         Ok(img) => img,
         Err(e) => return Ok(Made::Undecodable(e)),
@@ -590,6 +598,49 @@ mod tests {
         }
     }
 
+    /// A cover stored under the name used before the colour fix (`<photo>.jpg`) has wrong
+    /// colours: it is not served, a new one is made, and the old file is deleted.
+    #[tokio::test]
+    async fn a_cover_from_before_the_colour_fix_is_made_again() {
+        let (app, ev, a, _) = setup().await;
+        big_preview(&app, &ev, a, 1500, 1000);
+        set_cover(&app, &ev, a);
+        let old = cover_folder(&app, &ev).join(format!("{a}.jpg"));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        let old_bytes = pf_imaging::encode_jpeg(&pf_imaging::RgbImage::new(720, 480), 85).unwrap();
+        std::fs::write(&old, &old_bytes).unwrap();
+
+        let body = phone_ok(&app).await;
+        assert_ne!(body, old_bytes);
+        assert_eq!(dimensions(&body), (720, 480));
+        assert_eq!(std::fs::read(cover_file(&app, &ev, a)).unwrap(), body);
+        assert_eq!(
+            files_in(&cover_folder(&app, &ev)),
+            vec![format!("{a}.v2.jpg")]
+        );
+    }
+
+    /// A preview written before the colour fix (one baseline scan per component, which our
+    /// decoder misreads): phones get it as it is rather than a cover with wrong colours.
+    #[tokio::test]
+    async fn a_preview_from_before_the_colour_fix_is_served_as_is() {
+        let (app, ev, a, _) = setup().await;
+        set_cover(&app, &ev, a);
+        let red = [230u8, 20, 20].repeat(1500 * 1000);
+        let img = pf_imaging::RgbImage::from_raw(1500, 1000, red).unwrap();
+        let mut old = Vec::new();
+        let mut enc = jpeg_encoder::Encoder::new(&mut old, 85);
+        enc.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
+        enc.set_optimized_huffman_tables(true);
+        enc.encode(img.as_raw(), 1500, 1000, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        assert!(!pf_imaging::decodes_correctly(&old));
+        std::fs::write(preview_path(&app, &ev, a), &old).unwrap();
+
+        assert_eq!(phone_ok(&app).await, old);
+        assert!(!cover_folder(&app, &ev).exists());
+    }
+
     #[tokio::test]
     async fn changing_the_cover_replaces_the_stored_file() {
         let (app, ev, a, b) = setup().await;
@@ -599,7 +650,10 @@ mod tests {
         phone_ok(&app).await;
         set_cover(&app, &ev, b);
         phone_ok(&app).await;
-        assert_eq!(files_in(&cover_folder(&app, &ev)), vec![format!("{b}.jpg")]);
+        assert_eq!(
+            files_in(&cover_folder(&app, &ev)),
+            vec![format!("{b}.v2.jpg")]
+        );
     }
 
     #[tokio::test]
@@ -647,7 +701,10 @@ mod tests {
         let bodies = set.join_all().await;
         assert!(bodies.iter().all(|b| *b == bodies[0]));
         assert_eq!(dimensions(&bodies[0]), (720, 480));
-        assert_eq!(files_in(&cover_folder(&app, &ev)), vec![format!("{a}.jpg")]);
+        assert_eq!(
+            files_in(&cover_folder(&app, &ev)),
+            vec![format!("{a}.v2.jpg")]
+        );
     }
 
     /// A rebuild replacing the preview while a phone cover is made from the old one.

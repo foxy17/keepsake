@@ -99,7 +99,9 @@ A few days before:
   [permanent link](#a-permanent-link-optional-manual) (Option 1).
 - **Rebuild thumbnails if you indexed the event with an earlier version of Keepsake.** Open
   the event's **Indexing** tab and click **Rebuild thumbnails** once. The button stays greyed
-  out until indexing has finished. Guests then get the new, smaller thumbnails and previews. It leaves
+  out until indexing has finished. Guests then get the new, smaller thumbnails and previews,
+  and the cover photo on phones gets its right colours back (some earlier versions showed it
+  with wrong, greenish colours). It leaves
   your original photos alone, and guests can keep browsing while it runs. Do it before you
   share the link: after a rebuild every phone downloads the photos again.
 - **Do a dress rehearsal**: index all the photos, start the link, and have 5 to 10 phones on

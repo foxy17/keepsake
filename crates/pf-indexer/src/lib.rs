@@ -150,9 +150,11 @@ pub fn cover_dir(cache_dir: &Path, event: EventId) -> PathBuf {
     cache_dir.join(event.to_string()).join("cover")
 }
 
-/// `<cache>/<event>/cover/<photo>.jpg`.
+/// `<cache>/<event>/cover/<photo>.v2.jpg`. The `v2` is the cover format: a cover stored under
+/// an older name (`<photo>.jpg`, made from a preview the decoder misread, so its colours are
+/// wrong) is never served, and is deleted when the new one is made.
 pub fn cover_path(cache_dir: &Path, event: EventId, photo: PhotoId) -> PathBuf {
-    cover_dir(cache_dir, event).join(format!("{photo}.jpg"))
+    cover_dir(cache_dir, event).join(format!("{photo}.v2.jpg"))
 }
 
 #[cfg(test)]
@@ -219,7 +221,7 @@ mod tests {
         let cache = Path::new("cache");
         assert_eq!(
             cover_path(cache, 7, 42),
-            cache.join("7").join("cover").join("42.jpg")
+            cache.join("7").join("cover").join("42.v2.jpg")
         );
         assert_eq!(cover_dir(cache, 7), cache.join("7").join("cover"));
     }
