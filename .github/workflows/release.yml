@@ -75,7 +75,7 @@ jobs:
       - name: Build web
         run: npm --prefix web run build
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
 
@@ -92,7 +92,7 @@ jobs:
         shell: pwsh
         run: ./scripts/setup-libheif.ps1 -Root "$env:RUNNER_TEMP\vcpkg"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-directories: ${{ runner.temp }}/ort-cache
 
