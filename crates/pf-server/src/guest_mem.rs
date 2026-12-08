@@ -8,13 +8,29 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use pf_core::config::FAMILY_MEMBERS_MAX;
 use pf_core::types::{GuestId, PhotoId};
 
+/// What a link's photo set was computed from. When any of it changes (an owner correction, a
+/// sharing change, the background-face slider), the set must be computed again before it
+/// grants anything.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinkStamp {
+    pub people_rev: i64,
+    pub exclusion_rev: i64,
+    pub bg_face_ratio: f32,
+}
+
+struct LinkSet {
+    ids: Arc<HashSet<PhotoId>>,
+    /// `None`: not known to be current; checked again before it grants anything.
+    stamp: Option<LinkStamp>,
+}
+
 #[derive(Default)]
 struct Entry {
     selfie: Option<Arc<Vec<f32>>>,
     allowed: Option<Arc<HashSet<PhotoId>>>,
     /// Family members' embeddings, in the order they were added.
     family: Vec<Arc<Vec<f32>>>,
-    link_allowed: Option<Arc<HashSet<PhotoId>>>,
+    link_allowed: Option<LinkSet>,
 }
 
 /// Selfie and family embeddings and allowed-photo sets, keyed by guest.
@@ -82,17 +98,39 @@ impl GuestMemory {
         }
     }
 
-    /// The photos the guest's link grants (replaced whenever the link's list is read).
+    /// The photos the guest's link grants (replaced whenever the link's list is read), with no
+    /// stamp: it is computed again before it grants anything.
     pub fn set_link_allowed(&self, g: GuestId, ids: HashSet<PhotoId>) {
-        self.lock().entry(g).or_default().link_allowed = Some(Arc::new(ids));
+        self.put_link_set(g, ids, None);
+    }
+
+    /// [`Self::set_link_allowed`] for a set computed at `stamp`.
+    pub fn set_link_allowed_at(&self, g: GuestId, ids: HashSet<PhotoId>, stamp: LinkStamp) {
+        self.put_link_set(g, ids, Some(stamp));
+    }
+
+    fn put_link_set(&self, g: GuestId, ids: HashSet<PhotoId>, stamp: Option<LinkStamp>) {
+        self.lock().entry(g).or_default().link_allowed = Some(LinkSet {
+            ids: Arc::new(ids),
+            stamp,
+        });
     }
 
     /// False when the guest has no link set (none read since entering or since a restart).
+    /// The set may be out of date: see [`Self::link_stamp`].
     pub fn link_allowed(&self, g: GuestId, photo: PhotoId) -> bool {
         self.lock()
             .get(&g)
             .and_then(|e| e.link_allowed.as_ref())
-            .is_some_and(|ids| ids.contains(&photo))
+            .is_some_and(|set| set.ids.contains(&photo))
+    }
+
+    /// What the guest's link set was computed from; `None` when unknown or there is no set.
+    pub fn link_stamp(&self, g: GuestId) -> Option<LinkStamp> {
+        self.lock()
+            .get(&g)
+            .and_then(|e| e.link_allowed.as_ref())
+            .and_then(|set| set.stamp)
     }
 
     /// Drops the photos the guest's link granted (the link is no longer live).
@@ -173,7 +211,17 @@ mod tests {
         assert!(!mem.link_allowed(1, 10));
         assert!(mem.allowed(1, 11), "clearing the link keeps the matches");
         mem.set_link_allowed(1, HashSet::from([10]));
+        assert_eq!(mem.link_stamp(1), None, "unstamped");
+        let stamp = LinkStamp {
+            people_rev: 3,
+            exclusion_rev: 4,
+            bg_face_ratio: 0.33,
+        };
+        mem.set_link_allowed_at(1, HashSet::from([10]), stamp);
+        assert_eq!(mem.link_stamp(1), Some(stamp));
+        assert!(mem.link_allowed(1, 10));
         mem.forget(1);
         assert!(!mem.link_allowed(1, 10));
+        assert_eq!(mem.link_stamp(1), None);
     }
 }

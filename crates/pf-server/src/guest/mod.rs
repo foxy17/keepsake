@@ -261,8 +261,9 @@ fn grant(state: &AppState, session: &GuestSession, id: PhotoId) -> Grant {
 /// The access rule for one photo: it belongs to the session's event, it is shared with guests
 /// (checked on every request, not only when the allowed set was built) and, when "All photos"
 /// is off, it is in the guest's allowed set or granted by the guest's link. A photo granted by
-/// the link alone is read together with the link's state: a link that is no longer live grants
-/// nothing, and its photos are forgotten. Anything else is 404 `not_found`.
+/// the link alone is read together with the link's state ([`link::check`]): a link that is no
+/// longer live grants nothing and its photos are forgotten, and a set computed before the
+/// event's people or sharing changed is computed again first. Anything else is 404 `not_found`.
 async fn accessible_photo(
     state: &AppState,
     session: &GuestSession,
@@ -275,25 +276,27 @@ async fn accessible_photo(
             .await?
             .ok_or_else(ApiError::not_found),
         Grant::Link(link) => {
-            let photo = db(state, move |s| {
-                if s.link_live(link)? {
-                    Ok(Some(s.get_shared_photo(event, id)?))
+            let (guest, ev) = (session.guest.id, session.event.clone());
+            let held = state.guest_mem.link_stamp(guest);
+            let (check, photo) = db(state, move |s| {
+                let check = link::check(s, &ev, link, held)?;
+                let photo = if check.grants(id) {
+                    s.get_shared_photo(event, id)?
                 } else {
-                    Ok(None)
-                }
+                    None
+                };
+                Ok((check, photo))
             })
             .await?;
-            let Some(photo) = photo else {
-                state.guest_mem.clear_link_allowed(session.guest.id);
-                return Err(ApiError::not_found());
-            };
+            check.remember(state, guest);
             photo.ok_or_else(ApiError::not_found)
         }
     }
 }
 
-/// [`accessible_photo`] for many ids in one database call: the photos the guest may open, in
-/// the order of `ids`. An id that fails the rule is left out, with nothing to say why.
+/// [`accessible_photo`] for many ids in one database call (one link check for the whole
+/// batch): the photos the guest may open, in the order of `ids`. An id that fails the rule is
+/// left out, with nothing to say why.
 async fn accessible_photos(
     state: &AppState,
     session: &GuestSession,
@@ -317,46 +320,27 @@ async fn accessible_photos(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let event = session.event.id;
-    let (live, photos) = db(state, move |s| {
-        let live = match link {
-            Some(link) => s.link_live(link)?,
-            None => true,
+    let (event, guest, ev) = (session.event.id, session.guest.id, session.event.clone());
+    let held = state.guest_mem.link_stamp(guest);
+    let (check, photos) = db(state, move |s| {
+        let check = match link {
+            Some(link) => Some(link::check(s, &ev, link, held)?),
+            None => None,
         };
-        let ids: Vec<PhotoId> = if live {
-            ids
-        } else {
-            ids.into_iter().filter(|id| !by_link.contains(id)).collect()
+        let ids: Vec<PhotoId> = match &check {
+            Some(check) => ids
+                .into_iter()
+                .filter(|id| !by_link.contains(id) || check.grants(*id))
+                .collect(),
+            None => ids,
         };
-        Ok((live, s.get_shared_photos_by_ids(event, &ids)?))
+        Ok((check, s.get_shared_photos_by_ids(event, &ids)?))
     })
     .await?;
-    if !live {
-        state.guest_mem.clear_link_allowed(session.guest.id);
+    if let Some(check) = check {
+        check.remember(state, guest);
     }
     Ok(photos)
-}
-
-/// The allowed-set half of the access rule (the event and shared halves are checked by the
-/// caller's query), for a caller that has already read the photos. A photo granted by the link
-/// alone costs one small database read here, to see the link is still live; once it is not, the
-/// link's photos are forgotten and later calls answer from memory.
-fn may_open(state: &AppState, session: &GuestSession, id: PhotoId) -> bool {
-    match grant(state, session, id) {
-        Grant::Open => true,
-        Grant::No => false,
-        Grant::Link(link) => match state.store.link_live(link) {
-            Ok(true) => true,
-            Ok(false) => {
-                state.guest_mem.clear_link_allowed(session.guest.id);
-                false
-            }
-            Err(e) => {
-                tracing::warn!("link check for guest {} failed: {e}", session.guest.id);
-                false
-            }
-        },
-    }
 }
 
 fn log_entry(

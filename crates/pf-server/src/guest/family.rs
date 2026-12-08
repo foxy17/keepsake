@@ -2,7 +2,7 @@
 //! they open: `scope=family` (photos with the guest or any member) and `scope=together` (photos
 //! with all of them). The members' embeddings live only in `GuestMemory`, like the guest's own
 //! selfie; nothing about them is written to disk. `GET /family` and `POST /family/clear` report
-//! and forget them. Clearing narrows the guest's allowed set at their next list call.
+//! and forget them. Clearing narrows the guest's allowed set to their own matches at once.
 
 use std::collections::HashMap;
 
@@ -13,7 +13,7 @@ use pf_core::config::FAMILY_MEMBERS_MAX;
 use pf_core::types::PhotoId;
 use pf_search::PhotoMatch;
 
-use super::{no_selfie, search_all};
+use super::{no_selfie, refresh_matches, search_all};
 use crate::auth::GuestSession;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -60,12 +60,21 @@ pub(super) async fn info(
     Ok(Json(info_of(&state, &session)))
 }
 
-/// `POST /family/clear`: forgets every family member the guest added.
+/// `POST /family/clear`: forgets every family member the guest added, and narrows the guest's
+/// allowed set to their own matches at once.
 pub(super) async fn clear(
     State(state): State<AppState>,
     session: GuestSession,
 ) -> ApiResult<Json<FamilyInfo>> {
-    state.guest_mem.clear_family(session.guest.id);
+    let guest = session.guest.id;
+    state.guest_mem.clear_family(guest);
+    if let Some(selfie) = state.guest_mem.selfie(guest) {
+        let (st, event) = (state.clone(), session.event.clone());
+        tokio::task::spawn_blocking(move || refresh_matches(&st, &event, guest, &selfie, 0))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::from)?;
+    }
     Ok(Json(info_of(&state, &session)))
 }
 
@@ -307,7 +316,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn member_photos_open_when_all_photos_is_off() {
+    async fn member_photos_open_when_all_photos_is_off_and_close_on_clear() {
         let px = fixture().await;
         let cookie = px.enter("Ann", None).await;
         px.selfie(&cookie, RED, RED, false).await;
@@ -320,8 +329,8 @@ mod tests {
         px.selfie(&cookie, RED, RED, false).await;
         assert!(px.opens(&cookie, b1).await);
 
+        // Clearing narrows the allowed set at once, without a list call.
         px.post(&cookie, "family/clear", json!(null)).await;
-        px.listed(&cookie, "mine").await;
         assert_eq!(px.routes(&cookie, b1).await, [StatusCode::NOT_FOUND; 3]);
         assert!(px.opens(&cookie, px.id("r1.png")).await);
     }

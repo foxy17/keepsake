@@ -159,14 +159,12 @@ pub(super) async fn enter(
     let link_label = match link {
         Some(link) => {
             let event = ev.clone();
-            let (label, ids) = db(&state, move |s| {
-                let ids = s.link_photo_ids(link, event.features.bg_face_ratio)?;
-                Ok((super::link::live_label(s, &event, Some(link))?, ids))
+            let (label, (ids, stamp)) = db(&state, move |s| {
+                let set = super::link::photo_set(s, &event, link)?;
+                Ok((super::link::live_label(s, &event, Some(link))?, set))
             })
             .await?;
-            state
-                .guest_mem
-                .set_link_allowed(guest.id, ids.into_iter().collect());
+            state.guest_mem.set_link_allowed_at(guest.id, ids, stamp);
             label
         }
         None => None,

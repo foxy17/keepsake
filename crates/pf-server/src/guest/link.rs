@@ -9,15 +9,23 @@
 //! are checked for every guest request and every entry anyway. A link that is not live grants
 //! nothing from the next request on: `scope=link` is 410 `link_gone` and the link's photos are
 //! dropped from the guest's memory.
+//!
+//! The guest's memory holds the link's photo set with what it was computed from
+//! ([`LinkStamp`]). A photo opened on the strength of that set alone is checked against the
+//! link in the same database call that reads it ([`check`]): a dead link grants nothing, and a
+//! set computed before an owner correction, a sharing change or a new background-face ratio is
+//! computed again first.
 
 use std::collections::HashSet;
 
 use axum::http::StatusCode;
+use pf_core::types::GuestId;
 use pf_core::types::PhotoId;
 use pf_store::{EventRow, LinkRow, Store};
 
 use crate::auth::GuestSession;
 use crate::error::{ApiError, ApiResult, db};
+use crate::guest_mem::LinkStamp;
 use crate::state::AppState;
 
 /// 410 `link_gone`.
@@ -61,6 +69,80 @@ pub(super) fn live_label(
     }
 }
 
+/// Blocking: what a link's photo set computed now would be computed from. `event` is the row
+/// the request loaded, and the stamp is read before the set, so a change landing in between
+/// makes the stored stamp stale rather than the set.
+fn stamp_now(store: &Store, event: &EventRow) -> pf_core::Result<LinkStamp> {
+    Ok(LinkStamp {
+        people_rev: event.people_rev,
+        exclusion_rev: store.exclusion_rev(event.id)?,
+        bg_face_ratio: event.features.bg_face_ratio,
+    })
+}
+
+/// Blocking: the link's photo set now, with its stamp.
+pub(super) fn photo_set(
+    store: &Store,
+    event: &EventRow,
+    link: i64,
+) -> pf_core::Result<(HashSet<PhotoId>, LinkStamp)> {
+    let stamp = stamp_now(store, event)?;
+    let ids = store.link_photo_ids(link, stamp.bg_face_ratio)?;
+    Ok((ids.into_iter().collect(), stamp))
+}
+
+/// What the database says about the guest's link, for a photo the guest's memory says the link
+/// grants.
+pub(super) enum LinkCheck {
+    /// Not live: grants nothing.
+    Dead,
+    /// Live, and the memory's set is current.
+    Current,
+    /// Live, but the memory's set was stale: the set now.
+    Recomputed(HashSet<PhotoId>, LinkStamp),
+}
+
+impl LinkCheck {
+    /// Whether the link grants `photo` (which the memory's set holds).
+    pub(super) fn grants(&self, photo: PhotoId) -> bool {
+        match self {
+            LinkCheck::Dead => false,
+            LinkCheck::Current => true,
+            LinkCheck::Recomputed(ids, _) => ids.contains(&photo),
+        }
+    }
+
+    /// Brings the guest's memory in line: forgets a dead link's set, stores a recomputed one.
+    pub(super) fn remember(self, state: &AppState, guest: GuestId) {
+        match self {
+            LinkCheck::Dead => state.guest_mem.clear_link_allowed(guest),
+            LinkCheck::Current => {}
+            LinkCheck::Recomputed(ids, stamp) => {
+                state.guest_mem.set_link_allowed_at(guest, ids, stamp);
+            }
+        }
+    }
+}
+
+/// Blocking: checks the link (`held` is the stamp of the guest's set) before the set grants a
+/// photo: live, and computed from the current people, sharing and background-face ratio.
+pub(super) fn check(
+    store: &Store,
+    event: &EventRow,
+    link: i64,
+    held: Option<LinkStamp>,
+) -> pf_core::Result<LinkCheck> {
+    if !live(store, event, link)? {
+        return Ok(LinkCheck::Dead);
+    }
+    let stamp = stamp_now(store, event)?;
+    if held == Some(stamp) {
+        return Ok(LinkCheck::Current);
+    }
+    let ids = store.link_photo_ids(link, stamp.bg_face_ratio)?;
+    Ok(LinkCheck::Recomputed(ids.into_iter().collect(), stamp))
+}
+
 /// The photos the session's link grants, by `rel_path`; they replace the guest's link set.
 /// 404 `not_found` for a guest who did not come in through a link; 410 `link_gone`, and the
 /// link set is dropped, when the link is no longer live.
@@ -70,20 +152,23 @@ pub(super) async fn link_photos(
 ) -> ApiResult<Vec<PhotoId>> {
     let link = session.guest.link_id.ok_or_else(ApiError::not_found)?;
     let event = session.event.clone();
-    let ids = db(state, move |s| {
+    let found = db(state, move |s| {
         if live(s, &event, link)? {
-            Ok(Some(s.link_photo_ids(link, event.features.bg_face_ratio)?))
+            let stamp = stamp_now(s, &event)?;
+            Ok(Some((s.link_photo_ids(link, stamp.bg_face_ratio)?, stamp)))
         } else {
             Ok(None)
         }
     })
     .await?;
     let guest = session.guest.id;
-    match ids {
-        Some(ids) => {
-            state
-                .guest_mem
-                .set_link_allowed(guest, ids.iter().copied().collect::<HashSet<_>>());
+    match found {
+        Some((ids, stamp)) => {
+            state.guest_mem.set_link_allowed_at(
+                guest,
+                ids.iter().copied().collect::<HashSet<_>>(),
+                stamp,
+            );
             Ok(ids)
         }
         None => {
@@ -348,6 +433,72 @@ mod tests {
         px.features(links(true));
         assert!(px.listed(&cookie, "link").await.contains(&g1));
         assert!(px.opens(&cookie, g1).await);
+    }
+
+    #[tokio::test]
+    async fn a_correction_closes_a_photo_at_once() {
+        let px = fixture().await;
+        let (link, _, cookie) = green_visitor(&px).await;
+        let guest = px.guest_id("Lena");
+        let (g1, rg) = (px.id("g1.png"), px.id("rg.png"));
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::OK; 3]);
+        assert_eq!(px.zip_count(&cookie, &[g1]).await, 1);
+        let held = px
+            .app
+            .state
+            .guest_mem
+            .link_stamp(guest)
+            .expect("stamped at entry");
+
+        // The owner takes g1's face off the person: g1 leaves the link.
+        let store = &px.app.state.store;
+        let face = store
+            .people_inputs(px.ev.id)
+            .unwrap()
+            .faces
+            .into_iter()
+            .find(|f| f.photo_id == g1)
+            .unwrap()
+            .id;
+        store
+            .split_faces(
+                px.ev.id,
+                &[face],
+                pf_core::api::SplitTo::Nobody,
+                None,
+                now(),
+            )
+            .unwrap();
+        assert!(!px.link_photos(link).contains(&g1));
+
+        // No list call in between: every route reads the link afresh.
+        for route in ["thumb", "preview", "download"] {
+            px.app
+                .state
+                .guest_mem
+                .set_link_allowed_at(guest, HashSet::from([g1, rg]), held);
+            let (status, _) = px.refused(&cookie, &format!("photos/{g1}/{route}")).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{route}");
+            assert!(!px.app.state.guest_mem.link_allowed(guest, g1), "{route}");
+        }
+        px.app
+            .state
+            .guest_mem
+            .set_link_allowed_at(guest, HashSet::from([g1, rg]), held);
+        assert!(px.batch(&cookie, &[g1]).await.is_empty(), "batch");
+        px.app
+            .state
+            .guest_mem
+            .set_link_allowed_at(guest, HashSet::from([g1, rg]), held);
+        assert_eq!(
+            px.zip_count(&cookie, &[g1, rg]).await,
+            1,
+            "zip keeps rg only"
+        );
+        // The rest of the link still opens, and the fresh set is used from memory.
+        assert_eq!(px.routes(&cookie, rg).await, [StatusCode::OK; 3]);
+        assert_ne!(px.app.state.guest_mem.link_stamp(guest), Some(held));
+        assert!(!px.opens(&cookie, g1).await);
     }
 
     #[tokio::test]
