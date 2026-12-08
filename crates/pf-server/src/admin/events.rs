@@ -14,7 +14,7 @@ use pf_core::config::{
     UPLOAD_MAX_COUNT_LIMIT, UPLOAD_MAX_MB_LIMIT,
 };
 use pf_core::types::{EventId, PhotoId};
-use pf_store::{EventRow, EventUpdate, NewEvent};
+use pf_store::{EventRow, EventUpdate, NewEvent, PhotoRow};
 use serde::Deserialize;
 
 use super::cleanup::fill_unhidden;
@@ -120,6 +120,16 @@ fn check_features(current: &EventFeatures, p: &EventFeaturesPatch) -> ApiResult<
     Ok(())
 }
 
+/// Whether the patch changes a setting that people are grouped by: people on or off, the
+/// grouping strictness, or the background ratio (which decides the main subjects).
+fn changes_grouping(current: &EventFeatures, p: &EventFeaturesPatch) -> bool {
+    p.people_enabled
+        .is_some_and(|v| v != current.people_enabled)
+        || p.people_strictness
+            .is_some_and(|s| s != current.people_strictness)
+        || p.bg_face_ratio.is_some_and(|r| r != current.bg_face_ratio)
+}
+
 /// Whether the patch changes a setting that bursts and hidden flags are computed from.
 fn changes_cleanup(current: &EventFeatures, p: &EventFeaturesPatch) -> bool {
     p.bg_face_ratio.is_some_and(|r| r != current.bg_face_ratio)
@@ -220,12 +230,12 @@ pub(crate) async fn patch(
 ) -> ApiResult<Json<EventAdmin>> {
     let op = event_op_lock(&state, id).await;
     let current = load_event(&state, id).await?.features;
-    let regroup = match &p.features {
+    let (recompute, regroup) = match &p.features {
         Some(f) => {
             check_features(&current, f)?;
-            changes_cleanup(&current, f)
+            (changes_cleanup(&current, f), changes_grouping(&current, f))
         }
-        None => false,
+        None => (false, false),
     };
     let name = p.name.as_deref().map(check_name).transpose()?;
     let photo_dir = match p.photo_dir.as_deref() {
@@ -273,7 +283,7 @@ pub(crate) async fn patch(
             "cover_excluded" => invalid(COVER_EXCLUDED),
             _ => e,
         })?;
-    if regroup {
+    if recompute {
         // Bursts and hidden flags follow the new settings before the reply; a failure leaves
         // the old ones in place and does not undo the save. Once they are in place, open guest
         // pages reload their lists on their next heartbeat (the store already bumped the
@@ -288,6 +298,11 @@ pub(crate) async fn patch(
         }
     }
     drop(op);
+    if regroup {
+        // People follow the new settings in the background (the People tab shows
+        // `regrouping` meanwhile).
+        state.indexer.regroup(id);
+    }
     if password_changed {
         // The version bump already ends old guest sessions; drop them from Live too, and
         // forget their selfie embeddings (as delete and revoke do).
@@ -367,24 +382,26 @@ pub(crate) async fn photos(
     })
     .await?;
     let end = offset.saturating_add(rows.len() as u32);
-    let mut items: Vec<AdminPhoto> = rows
-        .into_iter()
-        .map(|p| AdminPhoto {
-            id: p.id,
-            rel_path: p.rel_path,
-            face_count: p.face_count,
-            excluded: p.excluded,
-            burst_id: p.burst_id,
-            hidden: p.auto_hidden.then_some(true),
-            unhidden: None,
-        })
-        .collect();
+    let mut items: Vec<AdminPhoto> = rows.into_iter().map(admin_photo).collect();
     fill_unhidden(&state, id, &mut items).await?;
     Ok(Json(AdminPhotoPage {
         items,
         total,
         next_offset: (end < total).then_some(end),
     }))
+}
+
+/// A photo row as the owner's photo lists show it; `unhidden` is left to [`fill_unhidden`].
+pub(crate) fn admin_photo(p: PhotoRow) -> AdminPhoto {
+    AdminPhoto {
+        id: p.id,
+        rel_path: p.rel_path,
+        face_count: p.face_count,
+        excluded: p.excluded,
+        burst_id: p.burst_id,
+        hidden: p.auto_hidden.then_some(true),
+        unhidden: None,
+    }
 }
 
 /// `GET /events/{id}/photos/{pid}/thumb`: the cached thumbnail (only photos of this event).
@@ -648,6 +665,38 @@ mod tests {
         // flags are in place, so a page that reloaded in between reloads again.
         assert_accepted(&app, &cookie, id, json!({"cleanup_strictness": "loose"})).await;
         assert_eq!(rev(), start + 3, "the cleanup strictness changed");
+    }
+
+    #[test]
+    fn grouping_settings_are_people_enabled_strictness_and_the_background_ratio() {
+        use pf_core::api::{EventFeaturesPatch, Strictness};
+        let current = EventFeatures::default();
+        let grouping = |p: EventFeaturesPatch| super::changes_grouping(&current, &p);
+        assert!(grouping(EventFeaturesPatch {
+            people_enabled: Some(!current.people_enabled),
+            ..Default::default()
+        }));
+        assert!(grouping(EventFeaturesPatch {
+            people_strictness: Some(Strictness::Loose),
+            ..Default::default()
+        }));
+        assert!(grouping(EventFeaturesPatch {
+            bg_face_ratio: Some(0.5),
+            ..Default::default()
+        }));
+        // The same values again, or other settings, change nothing.
+        assert!(!grouping(EventFeaturesPatch {
+            people_enabled: Some(current.people_enabled),
+            people_strictness: Some(current.people_strictness),
+            bg_face_ratio: Some(current.bg_face_ratio),
+            ..Default::default()
+        }));
+        assert!(!grouping(EventFeaturesPatch {
+            cleanup_strictness: Some(Strictness::Loose),
+            person_links: Some(false),
+            guest_family: Some(false),
+            ..Default::default()
+        }));
     }
 
     async fn delete_event(app: &TestApp, cookie: &str, id: i64) -> StatusCode {
