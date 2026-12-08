@@ -7,13 +7,14 @@
 //! (`pf_core::sources`).
 //!
 //! After every pass that added or removed a photo, however it ended, the event's bursts are
-//! regrouped ([`crate::recompute_cleanup`]).
+//! regrouped ([`crate::recompute_cleanup`]), then its people ([`IndexManager::regroup`]). A
+//! backfill that analysed a photo regroups both too.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -26,6 +27,7 @@ use pf_store::{IndexErrorRow, PhotoFile};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::analyse;
+use crate::people;
 use crate::progress::Progress;
 use crate::rebuild::{self, Rebuild, RebuildCell};
 use crate::scan::{self, Scanned};
@@ -51,6 +53,15 @@ pub(crate) type JobCell = Arc<Mutex<Job>>;
 /// How often a waiter of `start_when_free` tries to start indexing again.
 const WAIT_RETRY: Duration = Duration::from_secs(2);
 
+/// The regroup task of one event (`IndexManager::regroup`).
+struct RegroupRun {
+    /// Tells this task from a later one of the same event (after `forget`).
+    id: u64,
+    /// `regroup` was called while this one ran: run once more.
+    again: bool,
+    handle: JoinHandle<()>,
+}
+
 /// How one pass over the folder ended.
 enum Outcome {
     Done,
@@ -72,6 +83,12 @@ pub struct IndexManager {
     analyses: Mutex<HashMap<EventId, RebuildCell>>,
     /// At most one task per event waiting to start indexing (`start_when_free`).
     waiters: Mutex<HashMap<EventId, JoinHandle<()>>>,
+    /// The people regroup task of each event that has one. Taken on its own, never with
+    /// another lock.
+    regroups: Mutex<HashMap<EventId, RegroupRun>>,
+    next_regroup: AtomicU64,
+    /// Regroups run so far (for tests).
+    regroups_run: AtomicU64,
 }
 
 impl IndexManager {
@@ -82,6 +99,9 @@ impl IndexManager {
             rebuilds: Mutex::new(HashMap::new()),
             analyses: Mutex::new(HashMap::new()),
             waiters: Mutex::new(HashMap::new()),
+            regroups: Mutex::new(HashMap::new()),
+            next_regroup: AtomicU64::new(0),
+            regroups_run: AtomicU64::new(0),
         })
     }
 
@@ -230,8 +250,9 @@ impl IndexManager {
         }
     }
 
-    /// Stops the event's indexing job, thumbnail rebuild and backfill and waits for them to
-    /// finish; call before deleting an event.
+    /// Stops the event's indexing job, thumbnail rebuild and backfill, waits for them to
+    /// finish, then waits for its people regroup (a run asked for after it is dropped); call
+    /// before deleting an event.
     pub async fn forget(&self, event: EventId) {
         // The waiter first: once it is gone no new job can appear.
         let waiter = self.waiters.lock().remove(&event);
@@ -269,6 +290,13 @@ impl IndexManager {
             {
                 tracing::warn!("{what} for event {event} ended abnormally: {err}");
             }
+        }
+        // Last: the jobs above may have asked for a regroup as they ended.
+        let regroup = self.regroups.lock().remove(&event).map(|r| r.handle);
+        if let Some(handle) = regroup
+            && let Err(err) = handle.await
+        {
+            tracing::warn!("people regroup for event {event} ended abnormally: {err}");
         }
     }
 
@@ -337,7 +365,17 @@ impl IndexManager {
         );
         let mut current = cell.lock();
         if !current.running {
-            analyse::start(&mut current, &cell, &self.deps, event, analyzer, grader);
+            let mgr = Arc::clone(self);
+            let regroup = Box::new(move || mgr.regroup(event));
+            analyse::start(
+                &mut current,
+                &cell,
+                &self.deps,
+                event,
+                analyzer,
+                grader,
+                regroup,
+            );
         }
         drop(current);
         drop(rebuilds);
@@ -378,15 +416,66 @@ impl IndexManager {
     }
 
     /// Regroups the event's people in the background. While one runs, another call asks for one
-    /// more run after it. A no-op for now; the regroup job fills it.
+    /// more run after it. One regroup per event at a time, on the blocking pool; nothing is
+    /// written while the event's people grouping is off. A failure is logged; the next call
+    /// tries again.
     pub fn regroup(self: &Arc<Self>, event: EventId) {
-        let _ = event;
+        let mut regroups = self.regroups.lock();
+        match regroups.entry(event) {
+            Entry::Occupied(mut run) => run.get_mut().again = true,
+            Entry::Vacant(slot) => {
+                let id = self.next_regroup.fetch_add(1, Ordering::SeqCst);
+                let mgr = Arc::clone(self);
+                slot.insert(RegroupRun {
+                    id,
+                    again: false,
+                    handle: tokio::spawn(mgr.run_regroups(event, id)),
+                });
+            }
+        }
     }
 
     /// Whether a regroup of the event's people is running or waiting to run.
     pub fn regrouping(&self, event: EventId) -> bool {
-        let _ = event;
-        false
+        self.regroups.lock().contains_key(&event)
+    }
+
+    /// Regroups this manager has run, over all events. For tests.
+    #[doc(hidden)]
+    pub fn regroup_runs(&self) -> u64 {
+        self.regroups_run.load(Ordering::SeqCst)
+    }
+
+    /// The regroup task `id` of `event`: runs until no more run was asked for, or `forget`
+    /// dropped it.
+    async fn run_regroups(self: Arc<Self>, event: EventId, id: u64) {
+        let mut guard = RegroupGuard {
+            mgr: &self,
+            event,
+            id,
+            armed: true,
+        };
+        loop {
+            let (store, threads) = (self.deps.store.clone(), self.deps.threads.max(1));
+            if let Err(err) = blocking(move || people::regroup_once(&store, event, threads)).await {
+                tracing::warn!("could not regroup the people of event {event}: {err}");
+            }
+            self.regroups_run.fetch_add(1, Ordering::SeqCst);
+            let mut regroups = self.regroups.lock();
+            match regroups.get_mut(&event) {
+                Some(run) if run.id == id && run.again => run.again = false,
+                Some(run) if run.id == id => {
+                    regroups.remove(&event);
+                    guard.armed = false;
+                    return;
+                }
+                // Dropped by `forget` (and maybe replaced by a later task).
+                _ => {
+                    guard.armed = false;
+                    return;
+                }
+            }
+        }
     }
 
     /// The extra models as they are now (a snapshot for one run).
@@ -466,9 +555,9 @@ impl IndexManager {
     }
 
     /// One pass: scan and diff, apply the guards, drop missing photos, index new and changed
-    /// files, then regroup bursts if any photo was added or removed.
+    /// files, then regroup bursts and people if any photo was added or removed.
     async fn run_once(
-        &self,
+        self: &Arc<Self>,
         event: EventId,
         cell: &JobCell,
         analyzer: &Arc<dyn FaceAnalyzer>,
@@ -572,6 +661,7 @@ impl IndexManager {
                 transient: Mutex::default(),
                 folder_lost: AtomicBool::new(false),
                 changed: AtomicBool::new(false),
+                people: Mutex::default(),
             });
             let mut set = JoinSet::new();
             for _ in 0..workers {
@@ -596,6 +686,7 @@ impl IndexManager {
         }
         if changed {
             self.regroup_bursts(event).await;
+            self.regroup(event);
         }
         if let Some(outcome) = stopped {
             return outcome;
@@ -753,6 +844,27 @@ fn scan_uploads(
 
 fn refs<T>(items: &[T]) -> Vec<&T> {
     items.iter().collect()
+}
+
+/// Removes a regroup task's entry if the task ends without doing so itself (a panic), so the
+/// event does not look like it is regrouping for ever.
+struct RegroupGuard<'a> {
+    mgr: &'a IndexManager,
+    event: EventId,
+    id: u64,
+    armed: bool,
+}
+
+impl Drop for RegroupGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut regroups = self.mgr.regroups.lock();
+        if regroups.get(&self.event).is_some_and(|r| r.id == self.id) {
+            regroups.remove(&self.event);
+        }
+    }
 }
 
 /// Marks the job stopped if its task ends without reaching a final state (a panic or an abort).

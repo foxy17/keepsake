@@ -8,7 +8,8 @@
 //! detection that overlaps no stored face is dropped, and no face row, box or embedding is ever
 //! written. A source that is gone, no longer the indexed version, or cannot be decoded is
 //! skipped and counted. When a run analysed at least one photo, the event's bursts are
-//! regrouped ([`crate::recompute_cleanup`]). When no photo was analysed and at least one failed
+//! regrouped ([`crate::recompute_cleanup`]), and then its people (the `regroup` callback
+//! [`start`] is given). When no photo was analysed and at least one failed
 //! in the analyzer or the database (not a skipped source), the run ends in `Error`.
 //!
 //! A run uses the same cell type as the thumbnail rebuild ([`Rebuild`]) and the same final
@@ -39,7 +40,8 @@ const STOPPED: &str = "Analysing photos stopped unexpectedly";
 
 /// Starts a backfill of `event` on `cell` (locked as `current`, not running). `grader` is the
 /// extra models as they are now: with them, analysed photos that were never graded are
-/// listed too.
+/// listed too. `regroup` asks for a people regroup; it is called once, after the bursts, when
+/// the run analysed a photo.
 pub(crate) fn start(
     current: &mut Rebuild,
     cell: &RebuildCell,
@@ -47,6 +49,7 @@ pub(crate) fn start(
     event: EventId,
     analyzer: Arc<dyn FaceAnalyzer>,
     grader: Option<Arc<dyn FaceGrader>>,
+    regroup: Box<dyn FnOnce() + Send>,
 ) {
     let cancel = Arc::new(Cancel::default());
     *current = Rebuild {
@@ -68,7 +71,7 @@ pub(crate) fn start(
         failed: AtomicU32::new(0),
         first_failure: Mutex::new(None),
     });
-    current.handle = Some(tokio::spawn(drive(ctx, Arc::clone(cell))));
+    current.handle = Some(tokio::spawn(drive(ctx, Arc::clone(cell), regroup)));
 }
 
 /// What one run needs.
@@ -111,9 +114,9 @@ enum Step {
     Abandoned,
 }
 
-/// The run's task: works through the photos, regroups the bursts if anything was analysed, then
-/// records how the run ended.
-async fn drive(ctx: Arc<Ctx>, cell: RebuildCell) {
+/// The run's task: works through the photos, regroups the bursts and asks for a people regroup
+/// if anything was analysed, then records how the run ended.
+async fn drive(ctx: Arc<Ctx>, cell: RebuildCell, regroup: Box<dyn FnOnce() + Send>) {
     let mut guard = StopGuard(Some(Arc::clone(&cell)));
     let mut message = run(&ctx, &cell).await.err();
     if let Some(msg) = &message {
@@ -127,6 +130,7 @@ async fn drive(ctx: Arc<Ctx>, cell: RebuildCell) {
                 "Photos were analysed, but bursts could not be regrouped: {err}"
             ));
         }
+        regroup();
     }
     // Every photo that got as far as the analyzer failed there: something is wrong with the
     // models or the database, not with the photos, so the run is not "done".

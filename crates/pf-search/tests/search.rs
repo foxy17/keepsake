@@ -287,3 +287,25 @@ fn excluded_faces_do_not_feed_expansion() {
         [10]
     );
 }
+
+#[test]
+fn nearest_faces_are_best_first_and_capped() {
+    let idx = EventIndex::from_faces([
+        (1, 10, at_cos(0.3, 1)),
+        (2, 10, at_cos(0.9, 2)),
+        (3, 11, at_cos(0.6, 3)),
+        (4, 12, at_cos(0.9, 4)),
+        (5, 13, at_cos(-0.5, 5)),
+    ]);
+    let near = idx.nearest_faces(&u(0), 3);
+    let got: Vec<(i64, PhotoId)> = near.iter().map(|&(f, p, _)| (f, p)).collect();
+    // Equal cosines go to the lower face id.
+    assert_eq!(got, [(2, 10), (4, 12), (3, 11)]);
+    assert!((near[0].2 - 0.9).abs() < 1e-5, "cosine {}", near[0].2);
+    assert!((near[2].2 - 0.6).abs() < 1e-5, "cosine {}", near[2].2);
+    // Fewer faces than asked for: all of them, the negative one last.
+    let all = idx.nearest_faces(&u(0), 10);
+    assert_eq!(all.iter().map(|n| n.0).collect::<Vec<_>>(), [2, 4, 3, 1, 5]);
+    assert!(idx.nearest_faces(&u(0), 0).is_empty());
+    assert!(EventIndex::new().nearest_faces(&u(0), 3).is_empty());
+}
