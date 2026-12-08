@@ -1,18 +1,23 @@
-//! Per-guest state that lives only in process memory: the selfie embedding and the set of
-//! photos the guest may open. Nothing here is ever written to disk; a restart forgets it all.
+//! Per-guest state that lives only in process memory: the selfie embedding, the family members'
+//! embeddings, the set of photos the guest may open through their matches and the set their
+//! person or family link grants. Nothing here is ever written to disk; a restart forgets it all.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use pf_core::config::FAMILY_MEMBERS_MAX;
 use pf_core::types::{GuestId, PhotoId};
 
 #[derive(Default)]
 struct Entry {
     selfie: Option<Arc<Vec<f32>>>,
     allowed: Option<Arc<HashSet<PhotoId>>>,
+    /// Family members' embeddings, in the order they were added.
+    family: Vec<Arc<Vec<f32>>>,
+    link_allowed: Option<Arc<HashSet<PhotoId>>>,
 }
 
-/// Selfie embeddings and allowed-photo sets, keyed by guest.
+/// Selfie and family embeddings and allowed-photo sets, keyed by guest.
 #[derive(Default)]
 pub struct GuestMemory {
     guests: Mutex<HashMap<GuestId, Entry>>,
@@ -47,6 +52,54 @@ impl GuestMemory {
             .get(&g)
             .and_then(|e| e.allowed.as_ref())
             .is_some_and(|ids| ids.contains(&photo))
+    }
+
+    /// Adds a family member's embedding and returns how many members the guest now has.
+    /// `Err(())` when [`FAMILY_MEMBERS_MAX`] are held.
+    #[allow(clippy::result_unit_err)]
+    pub fn add_family(&self, g: GuestId, embedding: Vec<f32>) -> Result<usize, ()> {
+        let mut guests = self.lock();
+        let family = &mut guests.entry(g).or_default().family;
+        if family.len() >= FAMILY_MEMBERS_MAX {
+            return Err(());
+        }
+        family.push(Arc::new(embedding));
+        Ok(family.len())
+    }
+
+    /// The family members' embeddings, in the order they were added.
+    pub fn family(&self, g: GuestId) -> Vec<Arc<Vec<f32>>> {
+        self.lock()
+            .get(&g)
+            .map(|e| e.family.clone())
+            .unwrap_or_default()
+    }
+
+    /// Forgets every family member of the guest.
+    pub fn clear_family(&self, g: GuestId) {
+        if let Some(e) = self.lock().get_mut(&g) {
+            e.family.clear();
+        }
+    }
+
+    /// The photos the guest's link grants (replaced whenever the link's list is read).
+    pub fn set_link_allowed(&self, g: GuestId, ids: HashSet<PhotoId>) {
+        self.lock().entry(g).or_default().link_allowed = Some(Arc::new(ids));
+    }
+
+    /// False when the guest has no link set (none read since entering or since a restart).
+    pub fn link_allowed(&self, g: GuestId, photo: PhotoId) -> bool {
+        self.lock()
+            .get(&g)
+            .and_then(|e| e.link_allowed.as_ref())
+            .is_some_and(|ids| ids.contains(&photo))
+    }
+
+    /// Drops the photos the guest's link granted (the link is no longer live).
+    pub fn clear_link_allowed(&self, g: GuestId) {
+        if let Some(e) = self.lock().get_mut(&g) {
+            e.link_allowed = None;
+        }
     }
 
     /// Drops everything held for the guest (revoked session).
@@ -84,5 +137,43 @@ mod tests {
         assert!(mem.selfie(1).is_none());
         assert!(!mem.allowed(1, 12));
         assert!(mem.selfie(2).is_some());
+    }
+
+    #[test]
+    fn family_members_are_capped_and_cleared() {
+        let mem = GuestMemory::default();
+        assert!(mem.family(1).is_empty());
+        for n in 1..=FAMILY_MEMBERS_MAX {
+            assert_eq!(mem.add_family(1, vec![n as f32]), Ok(n));
+        }
+        assert_eq!(mem.add_family(1, vec![0.0]), Err(()));
+        assert_eq!(mem.family(1).len(), FAMILY_MEMBERS_MAX);
+        assert_eq!(*mem.family(1)[0], vec![1.0]);
+        assert!(mem.family(2).is_empty(), "per guest");
+
+        mem.set_selfie(1, vec![9.0]);
+        mem.clear_family(1);
+        assert!(mem.family(1).is_empty());
+        assert!(mem.selfie(1).is_some(), "the own selfie stays");
+        assert_eq!(mem.add_family(1, vec![1.0]), Ok(1));
+        mem.forget(1);
+        assert!(mem.family(1).is_empty());
+    }
+
+    #[test]
+    fn link_sets_are_separate_from_matches() {
+        let mem = GuestMemory::default();
+        assert!(!mem.link_allowed(1, 10));
+        mem.set_link_allowed(1, HashSet::from([10]));
+        assert!(mem.link_allowed(1, 10) && !mem.link_allowed(1, 11));
+        assert!(!mem.allowed(1, 10), "the link does not fill the match set");
+        assert!(!mem.link_allowed(2, 10));
+        mem.set_allowed(1, HashSet::from([11]));
+        mem.clear_link_allowed(1);
+        assert!(!mem.link_allowed(1, 10));
+        assert!(mem.allowed(1, 11), "clearing the link keeps the matches");
+        mem.set_link_allowed(1, HashSet::from([10]));
+        mem.forget(1);
+        assert!(!mem.link_allowed(1, 10));
     }
 }

@@ -21,31 +21,57 @@ use crate::error::{ApiError, ApiResult, db, now};
 use crate::expiry;
 use crate::state::AppState;
 
+/// `GET /event` query: `k`, the token of a person or family link the visitor opened.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct EventQuery {
+    k: Option<String>,
+}
+
 /// Public event info; `session` is set when the request carries a valid session cookie for
 /// this event (a closed or expired event answers with `session: null`). `expired` and
-/// `downloads_closed` are sent only when true.
+/// `downloads_closed` are sent only when true. `link_ok` is sent when the request carries `k`:
+/// whether that link is live. A session carries the guest's family count (when they added a
+/// member and the owner allows family members; absent means none) and, while the link they came
+/// in through is live, its label.
 pub(super) async fn event_info(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
+    query: Result<Query<EventQuery>, QueryRejection>,
     session: Option<GuestSession>,
 ) -> ApiResult<Json<EventPublic>> {
+    let token = query.ok().and_then(|Query(q)| q.k);
     let ev = db(&state, move |s| s.get_event_by_slug(&slug))
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let session = session
-        .filter(|s| s.event.id == ev.id)
-        .map(|s| GuestSessionInfo {
-            has_selfie: state.guest_mem.selfie(s.guest.id).is_some(),
-            name: s.guest.name,
-            family_count: None,
-            link_label: None,
-        });
+    let session = session.filter(|s| s.event.id == ev.id);
+    let link = session.as_ref().and_then(|s| s.guest.link_id);
+    let event = ev.clone();
+    let (link_ok, link_label) = db(&state, move |s| {
+        let link_ok = match token {
+            Some(token) => Some(super::link::live_by_token(s, &event, &token)?.is_some()),
+            None => None,
+        };
+        Ok((link_ok, super::link::live_label(s, &event, link)?))
+    })
+    .await?;
+    let session = session.map(|s| GuestSessionInfo {
+        has_selfie: state.guest_mem.selfie(s.guest.id).is_some(),
+        family_count: Some(state.guest_mem.family(s.guest.id).len())
+            .filter(|&n| n > 0 && ev.features.guest_family)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+        name: s.guest.name,
+        link_label,
+    });
     let t = now();
     let expired = expiry::link_expired(&ev, t);
     let downloads_closed = expiry::downloads_closed(&ev, t);
     let uploads_open = expiry::uploads_open(&ev, t);
     Ok(Json(EventPublic {
         has_cover: ev.cover_photo_id.is_some() && ev.status != EventStatus::Closed && !expired,
+        guest_family: Some(ev.features.guest_family),
+        cleanup: Some(ev.features.cleanup),
+        link_ok,
         slug: ev.slug,
         name: ev.name,
         status: ev.status,
@@ -59,9 +85,6 @@ pub(super) async fn event_info(
         expired: expired.then_some(true),
         downloads_closed: downloads_closed.then_some(true),
         uploads_open: Some(uploads_open),
-        guest_family: None,
-        cleanup: None,
-        link_ok: None,
     }))
 }
 
@@ -658,5 +681,81 @@ mod tests {
             (720, 450),
             "made again from the new preview"
         );
+    }
+}
+
+#[cfg(test)]
+mod people_tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use pf_core::api::{CleanupMode, EventFeaturesPatch, LinkKind};
+    use serde_json::Value;
+
+    use super::super::people_fx::{GREEN, Px, RED, fixture};
+    use crate::testing::{body_json, call};
+
+    /// `GET /event` without a session.
+    async fn public(px: &Px, query: &str) -> Value {
+        let req = Request::get(format!("/e/alpha/api/event{query}"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = call(&px.app.public, req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        body_json(resp).await
+    }
+
+    #[tokio::test]
+    async fn event_info_reports_family_cleanup_and_link_state() {
+        let px = fixture().await;
+        let green = px.people(&[GREEN])[0];
+        px.name(green, "Greta Green");
+        let (link, token) = px.link(LinkKind::Person, green);
+
+        let plain = public(&px, "").await;
+        assert_eq!(plain["guest_family"], true);
+        assert_eq!(plain["cleanup"], "collapse");
+        assert!(plain.get("link_ok").is_none(), "absent without k");
+        assert_eq!(public(&px, &format!("?k={token}")).await["link_ok"], true);
+        assert_eq!(public(&px, "?k=nope").await["link_ok"], false);
+
+        px.features(EventFeaturesPatch {
+            guest_family: Some(false),
+            cleanup: Some(CleanupMode::Off),
+            ..Default::default()
+        });
+        let off = public(&px, &format!("?k={token}")).await;
+        assert_eq!(
+            (&off["guest_family"], &off["cleanup"]),
+            (&Value::from(false), &Value::from("off"))
+        );
+        px.features(EventFeaturesPatch {
+            guest_family: Some(true),
+            person_links: Some(false),
+            ..Default::default()
+        });
+        assert_eq!(public(&px, &format!("?k={token}")).await["link_ok"], false);
+        px.features(EventFeaturesPatch {
+            person_links: Some(true),
+            ..Default::default()
+        });
+
+        // A session: the family count, and the label while the link is live.
+        let visitor = px.enter("Lena", Some(&token)).await;
+        let plain_guest = px.enter("Ann", None).await;
+        px.selfie(&plain_guest, RED, RED, false).await;
+        px.selfie(&plain_guest, GREEN, GREEN, true).await;
+        let session = |v: Value| v["session"].clone();
+        let lena = session(body_json(px.get(&visitor, "event").await).await);
+        assert_eq!(lena["link_label"], "Greta Green");
+        assert!(lena.get("family_count").is_none(), "none added");
+        let ann = session(body_json(px.get(&plain_guest, "event").await).await);
+        assert!(ann.get("link_label").is_none());
+        assert_eq!(ann["family_count"], 1);
+        assert_eq!(ann["has_selfie"], true);
+
+        px.revoke(link);
+        assert_eq!(public(&px, &format!("?k={token}")).await["link_ok"], false);
+        let lena = session(body_json(px.get(&visitor, &format!("event?k={token}")).await).await);
+        assert!(lena.get("link_label").is_none(), "a dead link has no label");
     }
 }

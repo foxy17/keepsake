@@ -1,19 +1,22 @@
-//! `POST /selfie` (queue a search) and `GET /selfie/{ticket}` (poll it).
+//! `POST /selfie` (queue a search) and `GET /selfie/{ticket}` (poll it). With `?member=1` the
+//! selfie adds a family member instead of replacing the guest's own ([`super::family`]).
 //!
 //! The upload is read into memory and handed to a queued job together with a `SelfieGuard`
 //! (so indexing yields while selfies wait). The job keeps only the embedding, in
-//! `GuestMemory`; the bytes and the decoded image are dropped when it ends. Nothing is written
-//! to disk.
+//! `GuestMemory` (the guest's own, or one more family member's); the bytes and the decoded
+//! image are dropped when it ends. Nothing is written to disk.
 
 use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::multipart::MultipartRejection;
-use axum::extract::{Multipart, Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::StatusCode;
 use pf_core::api::{LogKind, SelfieFailure, SelfieStatus, SelfieTicket};
 use pf_core::config::{
-    MAX_SELFIE_PIXELS, SELFIE_MAX_BYTES, SELFIE_PER_IP_PER_MIN, SELFIE_PER_SESSION_PER_MIN,
+    FAMILY_MEMBERS_MAX, MAX_SELFIE_PIXELS, SELFIE_MAX_BYTES, SELFIE_PER_IP_PER_MIN,
+    SELFIE_PER_SESSION_PER_MIN,
 };
 use pf_core::types::{AnalyzeOpts, AnalyzedFace, EventId, GuestId};
 use pf_services::JobStatus;
@@ -21,20 +24,46 @@ use pf_store::EventRow;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{invalid, log_entry, rate_limited, refresh_matches};
+use super::family::{family_full, family_off};
+use super::{invalid, log_entry, members, no_selfie, rate_limited, refresh_matches, search_all};
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
-/// The analyzer, then rate limits (a tap while the models load costs nothing), then the
-/// upload, then the queue.
+/// `?member=1` (or `true`): the selfie is a family member's.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct SelfieQuery {
+    member: Option<String>,
+}
+
+/// For a family member: "Guests may add family members" (403 `family_off`), the guest's own
+/// selfie (409 `no_selfie`) and the cap (409 `family_full`). Then the analyzer, then rate limits
+/// (a tap while the models load costs nothing), then the upload, then the queue.
 pub(super) async fn upload(
     State(state): State<AppState>,
     session: GuestSession,
     client: ClientInfo,
+    query: Result<Query<SelfieQuery>, QueryRejection>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult<(StatusCode, Json<SelfieTicket>)> {
+    let member = query
+        .ok()
+        .and_then(|Query(q)| q.member)
+        .is_some_and(|m| m == "1" || m == "true");
+    if member {
+        let guest = session.guest.id;
+        if !session.event.features.guest_family {
+            return Err(family_off());
+        }
+        if state.guest_mem.selfie(guest).is_none() {
+            return Err(no_selfie());
+        }
+        if state.guest_mem.family(guest).len() >= FAMILY_MEMBERS_MAX {
+            return Err(family_full());
+        }
+    }
     if state.analyzer.get().is_none() {
         return Err(models_not_ready());
     }
@@ -67,7 +96,11 @@ pub(super) async fn upload(
         .selfie_jobs
         .submit(Box::new(move || {
             let _guard = guard;
-            run_job(&job_state, &event, guest, &client, bytes)
+            if member {
+                run_member_job(&job_state, &event, guest, &client, bytes)
+            } else {
+                run_job(&job_state, &event, guest, &client, bytes)
+            }
         }))
         .map_err(|_| {
             ApiError::new(
@@ -110,6 +143,58 @@ fn area(face: &AnalyzedFace) -> f32 {
     face.bbox.w * face.bbox.h
 }
 
+/// Blocking: decode and detect; the largest face, or the failure to report.
+fn largest_face(state: &AppState, bytes: Vec<u8>) -> Result<AnalyzedFace, SelfieStatus> {
+    let failed = |reason| SelfieStatus::Failed { reason };
+    let Some(analyzer) = state.analyzer.get().cloned() else {
+        return Err(failed(SelfieFailure::NotReady));
+    };
+    let Ok(img) = pf_imaging::decode_oriented(&bytes, MAX_SELFIE_PIXELS) else {
+        return Err(failed(SelfieFailure::BadImage));
+    };
+    drop(bytes);
+    let faces = match analyzer.analyze(&img, &AnalyzeOpts::SELFIE) {
+        Ok(faces) => faces,
+        Err(e) => {
+            tracing::warn!("selfie analysis failed: {e}");
+            return Err(failed(SelfieFailure::BadImage));
+        }
+    };
+    drop(img);
+    faces
+        .into_iter()
+        .max_by(|a, b| area(a).total_cmp(&area(b)))
+        .ok_or_else(|| failed(SelfieFailure::NoFace))
+}
+
+/// After storing an embedding: forgets the guest when their session ended meanwhile (else
+/// writes the search log row) and reports `match_count`.
+fn finish(
+    state: &AppState,
+    event: &EventRow,
+    guest: GuestId,
+    client: &ClientInfo,
+    detail: serde_json::Value,
+    matches: usize,
+) -> SelfieStatus {
+    // A revoke, password change or event delete while this job waited has already forgotten
+    // the guest (each writes the database first, then forgets). Checked after storing, so a
+    // forget that lands in between is not undone either.
+    if !session_still_valid(state, event.id, guest) {
+        state.guest_mem.forget(guest);
+        return SelfieStatus::Failed {
+            reason: SelfieFailure::NotReady,
+        };
+    }
+    let entry = log_entry(event.id, Some(guest), LogKind::Search, detail, client);
+    if let Err(e) = state.store.log_access(entry) {
+        tracing::warn!("access log write failed: {e}");
+    }
+    SelfieStatus::Done {
+        match_count: u32::try_from(matches).unwrap_or(u32::MAX),
+    }
+}
+
 /// Blocking job: decode, detect, keep the largest face's embedding, count matches, log.
 pub(super) fn run_job(
     state: &AppState,
@@ -118,24 +203,9 @@ pub(super) fn run_job(
     client: &ClientInfo,
     bytes: Vec<u8>,
 ) -> SelfieStatus {
-    let failed = |reason| SelfieStatus::Failed { reason };
-    let Some(analyzer) = state.analyzer.get().cloned() else {
-        return failed(SelfieFailure::NotReady);
-    };
-    let Ok(img) = pf_imaging::decode_oriented(&bytes, MAX_SELFIE_PIXELS) else {
-        return failed(SelfieFailure::BadImage);
-    };
-    drop(bytes);
-    let faces = match analyzer.analyze(&img, &AnalyzeOpts::SELFIE) {
-        Ok(faces) => faces,
-        Err(e) => {
-            tracing::warn!("selfie analysis failed: {e}");
-            return failed(SelfieFailure::BadImage);
-        }
-    };
-    drop(img);
-    let Some(face) = faces.into_iter().max_by(|a, b| area(a).total_cmp(&area(b))) else {
-        return failed(SelfieFailure::NoFace);
+    let face = match largest_face(state, bytes) {
+        Ok(face) => face,
+        Err(status) => return status,
     };
     // The search runs first: if it fails, the previous selfie (if any) stays in place and the
     // guest is asked to try again (the contract has no "server error" reason).
@@ -143,30 +213,70 @@ pub(super) fn run_job(
         Ok(m) => m.len(),
         Err(e) => {
             tracing::error!("selfie search for event {} failed: {e}", event.id);
-            return failed(SelfieFailure::BadImage);
+            return SelfieStatus::Failed {
+                reason: SelfieFailure::BadImage,
+            };
         }
     };
     state.guest_mem.set_selfie(guest, face.embedding);
-    // A revoke, password change or event delete while this job waited has already forgotten
-    // the guest (each writes the database first, then forgets). Checked after storing, so a
-    // forget that lands in between is not undone either.
-    if !session_still_valid(state, event.id, guest) {
-        state.guest_mem.forget(guest);
-        return failed(SelfieFailure::NotReady);
-    }
-    let entry = log_entry(
-        event.id,
-        Some(guest),
-        LogKind::Search,
-        json!({ "matches": matches }),
+    finish(
+        state,
+        event,
+        guest,
         client,
-    );
-    if let Err(e) = state.store.log_access(entry) {
-        tracing::warn!("access log write failed: {e}");
+        json!({ "matches": matches }),
+        matches,
+    )
+}
+
+/// Blocking job for `?member=1`: like [`run_job`], but the largest face becomes one more family
+/// member (the guest's own selfie stays) and the count is that member's matches. The guest's
+/// allowed set grows by the member's matches. A guest whose own selfie was forgotten meanwhile,
+/// or who reached the cap with another upload, gets `not_ready` and nothing is stored.
+fn run_member_job(
+    state: &AppState,
+    event: &EventRow,
+    guest: GuestId,
+    client: &ClientInfo,
+    bytes: Vec<u8>,
+) -> SelfieStatus {
+    let not_ready = SelfieStatus::Failed {
+        reason: SelfieFailure::NotReady,
+    };
+    let face = match largest_face(state, bytes) {
+        Ok(face) => face,
+        Err(status) => return status,
+    };
+    let Some(own) = state.guest_mem.selfie(guest) else {
+        return not_ready;
+    };
+    let members = members(state, event, guest);
+    let mut embeddings: Vec<&[f32]> = vec![own.as_slice()];
+    embeddings.extend(members.iter().map(|m| m.as_slice()));
+    embeddings.push(&face.embedding);
+    let searched = match search_all(state, event, &embeddings, 0) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("family selfie search for event {} failed: {e}", event.id);
+            return SelfieStatus::Failed {
+                reason: SelfieFailure::BadImage,
+            };
+        }
+    };
+    let matches = searched.matches.last().map_or(0, Vec::len);
+    drop(embeddings);
+    if state.guest_mem.add_family(guest, face.embedding).is_err() {
+        return not_ready;
     }
-    SelfieStatus::Done {
-        match_count: u32::try_from(matches).unwrap_or(u32::MAX),
-    }
+    state.guest_mem.set_allowed(guest, searched.allowed);
+    finish(
+        state,
+        event,
+        guest,
+        client,
+        json!({ "matches": matches, "member": true }),
+        matches,
+    )
 }
 
 /// The guest still exists, is not revoked and entered with the event's current password.

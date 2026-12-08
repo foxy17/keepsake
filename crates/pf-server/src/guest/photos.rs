@@ -1,15 +1,19 @@
 //! `GET /photos` (one page) and `GET /photo-ids` (every id, same order, for "select all").
 //!
 //! `scope=mine`: the guest's matches, best score first; recomputing them also refreshes the
-//! guest's allowed set. `scope=all`: the whole event by `rel_path`, only when the owner allows it.
-//! Both list only photos shared with guests. `scope=family`, `together` and `link` are not built
-//! yet (501).
+//! guest's allowed set. `scope=family` and `together`: the matches of the guest and the family
+//! members they added, any or all of them ([`super::family`]). `scope=all`: the whole event by
+//! `rel_path`, only when the owner allows it. `scope=link`: the photos of the person or family
+//! link the guest came in through, by `rel_path` ([`super::link`]). Every scope lists only
+//! photos shared with guests, and the guest's own views (`mine`, `family`, `together`) leave out
+//! the photos they marked "Not me".
 //!
 //! The event's `features.cleanup` shapes both lists ([`collapse`]): a burst becomes one tile
 //! with its other frames under `similar`, and with `collapse_hide` hidden shots leave `all`
 //! unless `show_hidden` (then they are listed, marked). A guest's own matches never hide a
 //! frame. Pages are cut over tiles: `total` and `next_offset` count tiles, `all_count` every
-//! frame. None of this changes which photos a guest may open.
+//! frame. None of this changes which photos a guest may open. The guest's own views collapse
+//! like `mine` and never hide; `link` collapses and hides like `all`.
 
 use std::collections::HashMap;
 
@@ -19,9 +23,14 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use pf_core::api::{CleanupMode, PhotoIds, PhotoItem, PhotoPage, PhotosQuery, Scope};
 use pf_core::config::{PAGE_DEFAULT, PAGE_MAX};
+use pf_core::types::PhotoId;
+use pf_search::PhotoMatch;
 use serde::Deserialize;
 
 use super::collapse::{Collapsed, collapse, to_item};
+use super::family::family_matches;
+use super::link::link_photos;
+use super::not_me::without_not_me;
 use super::{guest_matches, invalid};
 use crate::auth::GuestSession;
 use crate::error::{ApiError, ApiResult, db};
@@ -37,14 +46,6 @@ fn all_photos_disabled() -> ApiError {
 
 fn bad_query(_: QueryRejection) -> ApiError {
     invalid("Unrecognised query.")
-}
-
-fn not_built() -> ApiError {
-    ApiError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "not_implemented",
-        "Not built yet.",
-    )
 }
 
 fn to_u32(n: usize) -> u32 {
@@ -70,6 +71,39 @@ async fn all_tiles(
     ))
 }
 
+/// The guest's own matches for `scope` (`mine`, `family` or `together`), without their "Not me"
+/// photos, best score first.
+async fn own_matches(
+    state: &AppState,
+    session: &GuestSession,
+    scope: Scope,
+    adjust: Option<i8>,
+) -> ApiResult<Vec<PhotoMatch>> {
+    let matches = match scope {
+        Scope::Family => family_matches(state, session, adjust, false).await?,
+        Scope::Together => family_matches(state, session, adjust, true).await?,
+        _ => guest_matches(state, session, adjust).await?,
+    };
+    without_not_me(state, session, matches).await
+}
+
+/// The link's photos, collapsed like `all` (404 without a link, 410 `link_gone`).
+async fn link_tiles(
+    state: &AppState,
+    session: &GuestSession,
+    show_hidden: bool,
+) -> ApiResult<Collapsed> {
+    let ids: Vec<PhotoId> = link_photos(state, session).await?;
+    let event = session.event.id;
+    let rows = db(state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?;
+    Ok(collapse(
+        rows,
+        session.event.features.cleanup,
+        false,
+        show_hidden,
+    ))
+}
+
 pub(super) async fn photos(
     State(state): State<AppState>,
     session: GuestSession,
@@ -86,14 +120,17 @@ pub(super) async fn photos(
             all_tiles(&state, &session, show_hidden).await?,
             HashMap::new(),
         ),
-        Scope::Mine => {
-            let matches = guest_matches(&state, &session, q.adjust).await?;
+        Scope::Link => (
+            link_tiles(&state, &session, show_hidden).await?,
+            HashMap::new(),
+        ),
+        scope @ (Scope::Mine | Scope::Family | Scope::Together) => {
+            let matches = own_matches(&state, &session, scope, q.adjust).await?;
             let scores: HashMap<i64, f32> = matches.iter().map(|m| (m.photo_id, m.score)).collect();
             let ids: Vec<i64> = matches.iter().map(|m| m.photo_id).collect();
             let rows = db(&state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?;
             (collapse(rows, mode, true, show_hidden), scores)
         }
-        Scope::Family | Scope::Together | Scope::Link => return Err(not_built()),
     };
     let total = to_u32(list.tiles.len());
     let score_of = |id: i64| scores.get(&id).copied();
@@ -122,8 +159,9 @@ pub(super) struct IdsQuery {
     show_hidden: Option<bool>,
 }
 
-/// `all`: the ids of the tiles' leads under the same `show_hidden`, what browsing shows.
-/// `mine`: every matched id, collapsed frames included.
+/// `all`, `link`: the ids of the tiles' leads under the same `show_hidden`, what browsing shows.
+/// `mine`, `family`, `together`: every matched id, collapsed frames included, without the
+/// guest's "Not me" photos.
 pub(super) async fn photo_ids(
     State(state): State<AppState>,
     session: GuestSession,
@@ -137,12 +175,19 @@ pub(super) async fn photo_ids(
             .into_iter()
             .map(|t| t.lead.photo.id)
             .collect(),
-        Scope::Mine => guest_matches(&state, &session, q.adjust)
+        Scope::Link => link_tiles(&state, &session, q.show_hidden.unwrap_or(false))
             .await?
+            .tiles
             .into_iter()
-            .map(|m| m.photo_id)
+            .map(|t| t.lead.photo.id)
             .collect(),
-        Scope::Family | Scope::Together | Scope::Link => return Err(not_built()),
+        scope @ (Scope::Mine | Scope::Family | Scope::Together) => {
+            own_matches(&state, &session, scope, q.adjust)
+                .await?
+                .into_iter()
+                .map(|m| m.photo_id)
+                .collect()
+        }
     };
     Ok(Json(PhotoIds { ids }))
 }

@@ -1,2 +1,428 @@
-//! Person and family links (`/e/{slug}/?k=<token>`): checking a link when a guest enters
-//! through it, and the photos it opens (`scope=link`). Filled by a later task.
+//! Person and family links (`/e/{slug}/?k=<token>`). A visitor enters through one with the
+//! event password like anyone else and becomes an ordinary guest row that remembers the link
+//! (`guests.link_id`). While the link is live, its photos (the shared photos where the person,
+//! or any member of the family, is a main subject) are listed under `scope=link` and may be
+//! opened without a selfie.
+//!
+//! A link is live when the store says so (not revoked; its person exists, or its family exists
+//! and is accepted), it belongs to the event and "Person links allowed" is on. Expiry and Closed
+//! are checked for every guest request and every entry anyway. A link that is not live grants
+//! nothing from the next request on: `scope=link` is 410 `link_gone` and the link's photos are
+//! dropped from the guest's memory.
+
+use std::collections::HashSet;
+
+use axum::http::StatusCode;
+use pf_core::types::PhotoId;
+use pf_store::{EventRow, LinkRow, Store};
+
+use crate::auth::GuestSession;
+use crate::error::{ApiError, ApiResult, db};
+use crate::state::AppState;
+
+/// 410 `link_gone`.
+pub(super) fn link_gone() -> ApiError {
+    ApiError::new(
+        StatusCode::GONE,
+        "link_gone",
+        "This link is no longer active. Ask the hosts for a new one.",
+    )
+}
+
+/// Blocking: whether the link `link` of `event` is live.
+pub(super) fn live(store: &Store, event: &EventRow, link: i64) -> pf_core::Result<bool> {
+    Ok(event.features.person_links && store.link_live(link)?)
+}
+
+/// Blocking: the event's live link with this token, if there is one.
+pub(super) fn live_by_token(
+    store: &Store,
+    event: &EventRow,
+    token: &str,
+) -> pf_core::Result<Option<LinkRow>> {
+    if !event.features.person_links {
+        return Ok(None);
+    }
+    match store.link_by_token(event.id, token)? {
+        Some(link) if store.link_live(link.id)? => Ok(Some(link)),
+        _ => Ok(None),
+    }
+}
+
+/// Blocking: the label of the guest's link while it is live.
+pub(super) fn live_label(
+    store: &Store,
+    event: &EventRow,
+    link: Option<i64>,
+) -> pf_core::Result<Option<String>> {
+    match link {
+        Some(link) if live(store, event, link)? => store.link_label(link),
+        _ => Ok(None),
+    }
+}
+
+/// The photos the session's link grants, by `rel_path`; they replace the guest's link set.
+/// 404 `not_found` for a guest who did not come in through a link; 410 `link_gone`, and the
+/// link set is dropped, when the link is no longer live.
+pub(super) async fn link_photos(
+    state: &AppState,
+    session: &GuestSession,
+) -> ApiResult<Vec<PhotoId>> {
+    let link = session.guest.link_id.ok_or_else(ApiError::not_found)?;
+    let event = session.event.clone();
+    let ids = db(state, move |s| {
+        if live(s, &event, link)? {
+            Ok(Some(s.link_photo_ids(link, event.features.bg_face_ratio)?))
+        } else {
+            Ok(None)
+        }
+    })
+    .await?;
+    let guest = session.guest.id;
+    match ids {
+        Some(ids) => {
+            state
+                .guest_mem
+                .set_link_allowed(guest, ids.iter().copied().collect::<HashSet<_>>());
+            Ok(ids)
+        }
+        None => {
+            state.guest_mem.clear_link_allowed(guest);
+            Err(link_gone())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use axum::http::StatusCode;
+    use pf_core::api::{
+        DownloadMode, EventFeaturesPatch, FamilyStatus, GuestSessionInfo, LinkKind, LogKind,
+    };
+    use pf_store::{EventUpdate, LogFilter};
+    use serde_json::json;
+
+    use super::super::people_fx::{BLUE, GREEN, Px, RED, fixture};
+    use crate::error::now;
+    use crate::expiry::test_times::set_expiry;
+    use crate::testing::body_json;
+
+    const ALL: [&str; 7] = [
+        "r1.png", "r2.png", "rg.png", "g1.png", "gb.png", "b1.png", "k.png",
+    ];
+
+    /// A link to the GREEN person and a visitor who came in through it.
+    async fn green_visitor(px: &Px) -> (i64, String, String) {
+        let green = px.people(&[GREEN])[0];
+        let (link, token) = px.link(LinkKind::Person, green);
+        let cookie = px.enter("Lena", Some(&token)).await;
+        (link, token, cookie)
+    }
+
+    #[tokio::test]
+    async fn a_link_visitor_sees_the_persons_photos_without_a_selfie() {
+        let px = fixture().await;
+        let (link, _, cookie) = green_visitor(&px).await;
+        let want = px.link_photos(link);
+        assert_eq!(
+            want.iter().copied().collect::<HashSet<_>>(),
+            px.ids(&["rg.png", "g1.png", "gb.png"])
+        );
+        assert_eq!(px.listed(&cookie, "link").await, want);
+        assert_eq!(px.photo_ids(&cookie, "link").await, want);
+        let page = px.page(&cookie, "scope=link&limit=200").await;
+        assert_eq!(page.total, 3);
+        assert!(page.items.iter().all(|i| i.score.is_none()));
+        for id in &want {
+            assert_eq!(px.routes(&cookie, *id).await, [StatusCode::OK; 3], "{id}");
+        }
+        assert_eq!(
+            px.refused(&cookie, "photos?scope=mine").await,
+            (StatusCode::CONFLICT, "no_selfie".into())
+        );
+        // They may still take a selfie, and it adds their own matches.
+        px.selfie(&cookie, RED, RED, false).await;
+        assert_eq!(
+            px.listed_set(&cookie, "mine").await,
+            px.ids(&["r1.png", "r2.png", "rg.png"])
+        );
+        assert_eq!(px.listed(&cookie, "link").await, want);
+    }
+
+    #[tokio::test]
+    async fn a_link_visitor_is_an_ordinary_guest() {
+        let px = fixture().await;
+        let green = px.people(&[GREEN])[0];
+        px.name(green, "Greta Green");
+        let (link, token) = px.link(LinkKind::Person, green);
+        let resp = px.enter_with("Lena", "alpha", Some(&token)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let info: GuestSessionInfo = serde_json::from_value(body_json(resp).await).unwrap();
+        assert_eq!(info.link_label.as_deref(), Some("Greta Green"));
+        assert!(!info.has_selfie);
+        let guest = px.guest("Lena");
+        assert_eq!(guest.link_id, Some(link));
+        assert_eq!(guest.event_id, px.ev.id);
+        let log = px
+            .app
+            .state
+            .store
+            .query_log(&LogFilter {
+                event_id: Some(px.ev.id),
+                ..Default::default()
+            })
+            .unwrap();
+        let enter = log
+            .iter()
+            .find(|r| r.kind == LogKind::Enter && r.guest_id == Some(guest.id))
+            .expect("an enter row");
+        assert_eq!(enter.detail, json!({ "link_id": link }));
+        // A plain guest's enter row is unchanged.
+        px.enter("Plain", None).await;
+        let plain = px.guest("Plain");
+        assert_eq!(plain.link_id, None);
+
+        let cookie = px.enter("Lena again", Some(&token)).await;
+        let g1 = px.id("g1.png");
+        px.listed(&cookie, "link").await;
+        px.update(EventUpdate {
+            download_mode: Some(DownloadMode::None),
+            ..Default::default()
+        });
+        let (status, code) = px.refused(&cookie, &format!("photos/{g1}/download")).await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::FORBIDDEN, "downloads_disabled")
+        );
+        px.update(EventUpdate {
+            download_mode: Some(DownloadMode::Originals),
+            ..Default::default()
+        });
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::OK; 3]);
+    }
+
+    #[tokio::test]
+    async fn a_link_grants_its_photos_when_all_photos_is_off() {
+        let px = fixture().await;
+        let (link, _, cookie) = green_visitor(&px).await;
+        let granted: HashSet<i64> = px.link_photos(link).into_iter().collect();
+        // Entering filled the set: nothing to list first.
+        for rel in ALL {
+            let id = px.id(rel);
+            let want = if granted.contains(&id) {
+                [StatusCode::OK; 3]
+            } else {
+                [StatusCode::NOT_FOUND; 3]
+            };
+            assert_eq!(px.routes(&cookie, id).await, want, "{rel}");
+        }
+        let every: Vec<i64> = ALL.iter().map(|r| px.id(r)).collect();
+        assert_eq!(px.batch(&cookie, &every).await, granted);
+        assert_eq!(px.zip_count(&cookie, &every).await, granted.len());
+        assert_eq!(
+            px.refused(&cookie, "photos?scope=all").await,
+            (StatusCode::FORBIDDEN, "all_photos_disabled".into())
+        );
+        // With "All photos" on they browse everything, as any guest.
+        px.allow_all(true);
+        assert_eq!(px.listed(&cookie, "all").await.len(), ALL.len());
+    }
+
+    #[tokio::test]
+    async fn a_link_follows_a_merge() {
+        let px = fixture().await;
+        let ids = px.people(&[GREEN, BLUE]);
+        let (green, blue) = (ids[0], ids[1]);
+        let (link, token) = px.link(LinkKind::Person, green);
+        let cookie = px.enter("Lena", Some(&token)).await;
+        assert_eq!(
+            px.listed_set(&cookie, "link").await,
+            px.ids(&["rg.png", "g1.png", "gb.png"])
+        );
+        let b1 = px.id("b1.png");
+        assert!(!px.opens(&cookie, b1).await);
+
+        px.app
+            .state
+            .store
+            .merge_people(px.ev.id, blue, &[green])
+            .unwrap();
+        let merged = px.ids(&["rg.png", "g1.png", "gb.png", "b1.png"]);
+        assert_eq!(
+            px.link_photos(link).into_iter().collect::<HashSet<_>>(),
+            merged
+        );
+        assert_eq!(px.listed_set(&cookie, "link").await, merged);
+        assert!(px.opens(&cookie, b1).await);
+        // A new visitor through the same link gets the merged person too.
+        let fresh = px.enter("Mo", Some(&token)).await;
+        assert!(px.opens(&fresh, b1).await);
+    }
+
+    /// Every way a photo can be opened, for a photo only the link granted.
+    async fn assert_closed(px: &Px, cookie: &str, guest: i64, id: i64) {
+        let stale = |px: &Px| {
+            // What the guest's memory held while the link was live.
+            px.app
+                .state
+                .guest_mem
+                .set_link_allowed(guest, HashSet::from([id]));
+        };
+        for route in ["thumb", "preview", "download"] {
+            stale(px);
+            let (status, _) = px.refused(cookie, &format!("photos/{id}/{route}")).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{route}");
+            assert!(
+                !px.app.state.guest_mem.link_allowed(guest, id),
+                "{route} forgets the dead link's photos"
+            );
+        }
+        stale(px);
+        assert!(px.batch(cookie, &[id]).await.is_empty(), "batch");
+        stale(px);
+        assert_eq!(px.zip_count(cookie, &[id]).await, 0, "zip");
+        assert_eq!(
+            px.refused(cookie, "photos?scope=link").await,
+            (StatusCode::GONE, "link_gone".into())
+        );
+        assert_eq!(
+            px.refused(cookie, "photo-ids?scope=link").await,
+            (StatusCode::GONE, "link_gone".into())
+        );
+        assert!(!px.app.state.guest_mem.link_allowed(guest, id));
+    }
+
+    #[tokio::test]
+    async fn a_dead_link_grants_nothing() {
+        let px = fixture().await;
+        let green = px.people(&[GREEN])[0];
+        let g1 = px.id("g1.png");
+
+        // Revoked.
+        let (link, token) = px.link(LinkKind::Person, green);
+        let cookie = px.enter("Lena", Some(&token)).await;
+        let guest = px.guest_id("Lena");
+        assert!(px.opens(&cookie, g1).await);
+        px.revoke(link);
+        assert!(
+            px.link_photos(link).is_empty(),
+            "the store agrees it is dead"
+        );
+        assert!(!px.opens(&cookie, g1).await, "at once, without a list call");
+        assert_closed(&px, &cookie, guest, g1).await;
+        let guests = px.guest_count();
+        let resp = px.enter_with("Late", "alpha", Some(&token)).await;
+        assert_eq!(resp.status(), StatusCode::GONE);
+        let body = body_json(resp).await;
+        assert_eq!(body["error"], "link_gone");
+        assert_eq!(
+            body["message"],
+            "This link is no longer active. Ask the hosts for a new one."
+        );
+        assert_eq!(px.guest_count(), guests, "no guest is made");
+        // An unknown token is the same.
+        let resp = px.enter_with("Late", "alpha", Some("nope")).await;
+        assert_eq!(resp.status(), StatusCode::GONE);
+        assert_eq!(px.guest_count(), guests);
+
+        // "Person links allowed" off.
+        let (_, token) = px.link(LinkKind::Person, green);
+        let cookie = px.enter("Mo", Some(&token)).await;
+        let guest = px.guest_id("Mo");
+        assert!(px.opens(&cookie, g1).await);
+        let links = |on| EventFeaturesPatch {
+            person_links: Some(on),
+            ..Default::default()
+        };
+        px.features(links(false));
+        assert_closed(&px, &cookie, guest, g1).await;
+        let guests = px.guest_count();
+        assert_eq!(
+            px.enter_with("Late", "alpha", Some(&token)).await.status(),
+            StatusCode::GONE
+        );
+        assert_eq!(px.guest_count(), guests);
+        // Turned back on, the same session lists it again.
+        px.features(links(true));
+        assert!(px.listed(&cookie, "link").await.contains(&g1));
+        assert!(px.opens(&cookie, g1).await);
+    }
+
+    #[tokio::test]
+    async fn a_family_link_lists_the_union_while_accepted() {
+        let px = fixture().await;
+        px.people(&[RED, BLUE]);
+        let family = px.family(&[RED, BLUE], true);
+        let (link, token) = px.link(LinkKind::Family, family);
+        let cookie = px.enter("Fay", Some(&token)).await;
+        let guest = px.guest_id("Fay");
+        let union = px.ids(&["r1.png", "r2.png", "rg.png", "gb.png", "b1.png"]);
+        assert_eq!(
+            px.link_photos(link).into_iter().collect::<HashSet<_>>(),
+            union
+        );
+        assert_eq!(px.listed_set(&cookie, "link").await, union);
+        let info = px.get(&cookie, "event").await;
+        assert_eq!(
+            body_json(info).await["session"]["link_label"],
+            "Family photos"
+        );
+
+        px.set_family(family, FamilyStatus::Dismissed);
+        let r1 = px.id("r1.png");
+        assert_closed(&px, &cookie, guest, r1).await;
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_with_a_good_link_is_still_refused() {
+        let px = fixture().await;
+        let green = px.people(&[GREEN])[0];
+        let (_, token) = px.link(LinkKind::Person, green);
+        let resp = px.enter_with("Lena", "wrong", Some(&token)).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(body_json(resp).await["error"], "wrong_password");
+        assert_eq!(px.guest_count(), 0);
+        // A wrong password with a dead link says nothing about the link.
+        let resp = px.enter_with("Lena", "wrong", Some("nope")).await;
+        assert_eq!(body_json(resp).await["error"], "wrong_password");
+    }
+
+    #[tokio::test]
+    async fn an_expired_event_closes_links_too() {
+        let px = fixture().await;
+        let (_, token, cookie) = green_visitor(&px).await;
+        let g1 = px.id("g1.png");
+        set_expiry(&px.app, &px.ev, Some(now() - 1));
+        assert_eq!(
+            px.refused(&cookie, "photos?scope=link").await,
+            (StatusCode::GONE, "event_expired".into())
+        );
+        assert_eq!(
+            px.refused(&cookie, &format!("photos/{g1}/thumb")).await,
+            (StatusCode::GONE, "event_expired".into())
+        );
+        let resp = px.enter_with("Late", "alpha", Some(&token)).await;
+        assert_eq!(resp.status(), StatusCode::GONE);
+        assert_eq!(body_json(resp).await["error"], "event_expired");
+    }
+
+    #[tokio::test]
+    async fn link_photos_leave_out_excluded_photos() {
+        let px = fixture().await;
+        let (link, _, cookie) = green_visitor(&px).await;
+        let g1 = px.id("g1.png");
+        px.app
+            .state
+            .store
+            .set_photos_excluded(px.ev.id, &[g1], true, 0)
+            .unwrap();
+        let listed = px.listed(&cookie, "link").await;
+        assert_eq!(listed, px.link_photos(link));
+        assert!(!listed.contains(&g1));
+        assert_eq!(listed.len(), 2);
+        assert!(!px.photo_ids(&cookie, "link").await.contains(&g1));
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::NOT_FOUND; 3]);
+    }
+}

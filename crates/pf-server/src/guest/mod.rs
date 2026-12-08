@@ -2,8 +2,12 @@
 //!
 //! Every photo, thumbnail, preview and zip needs a session for the event in the path
 //! ([`GuestSession`]). With "All photos" off, a guest may open only photos in their matching set
-//! at the loosest threshold they can reach (`adjust = +GUEST_ADJUST_MAX`); see
-//! [`accessible_photo`].
+//! at the loosest threshold they can reach (`adjust = +GUEST_ADJUST_MAX`), which also holds the
+//! matches of the family members they added, and the photos of the person or family link they
+//! came in through while that link is live; see [`accessible_photo`].
+//!
+//! No guest route returns a person id, a face or a person's name; the one exception is the
+//! label of the link the guest came in through (`session.link_label`).
 //!
 //! A photo the owner marked as not shared does not exist for guests: this module reads photos
 //! only through the store's `*_shared_*` queries and searches with
@@ -12,6 +16,7 @@
 
 use std::collections::HashSet;
 use std::path::{Component, Path};
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -113,9 +118,68 @@ fn threshold(event: &EventRow, adjust: i8) -> f32 {
     event.match_threshold - f32::from(adjust) * GUEST_ADJUST_STEP
 }
 
+/// Every embedding's matches, from one read of the index.
+struct Searched {
+    /// The union of every embedding's matches at the loosest reachable threshold, plus the
+    /// not-shared photos they would match (see [`refresh_matches`]).
+    allowed: HashSet<PhotoId>,
+    /// Each embedding's matches at `adjust`, best score first, in the order given.
+    matches: Vec<Vec<PhotoMatch>>,
+}
+
+/// Blocking: searches the event for each of `embeddings`. Photos that are not shared neither
+/// match nor feed the query expansion.
+fn search_all(
+    state: &AppState,
+    event: &EventRow,
+    embeddings: &[&[f32]],
+    adjust: i8,
+) -> pf_core::Result<Searched> {
+    let index = pf_indexer::ensure_index_loaded(&state.store, &state.registry, event.id)?;
+    let index = index.read();
+    // Read the exclusions after taking the index lock: the indexer writes a photo's row before
+    // it takes the write lock to add its faces, so every id in the index we now hold is already
+    // in the database and covered by this snapshot.
+    let excluded = state.store.list_excluded_photo_ids(event.id)?;
+    let loosest_threshold = threshold(event, GUEST_ADJUST_MAX);
+    let mut allowed = HashSet::new();
+    let mut matches = Vec::with_capacity(embeddings.len());
+    for embedding in embeddings {
+        let loosest = index.search_expanded_excluding(embedding, loosest_threshold, &excluded);
+        allowed.extend(loosest.iter().map(|m| m.photo_id));
+        if !excluded.is_empty() {
+            let unfiltered =
+                index.search_expanded_excluding(embedding, loosest_threshold, &HashSet::new());
+            allowed.extend(
+                unfiltered
+                    .into_iter()
+                    .map(|m| m.photo_id)
+                    .filter(|id| excluded.contains(id)),
+            );
+        }
+        matches.push(if adjust >= GUEST_ADJUST_MAX {
+            loosest
+        } else {
+            index.search_expanded_excluding(embedding, threshold(event, adjust), &excluded)
+        });
+    }
+    Ok(Searched { allowed, matches })
+}
+
+/// The family members whose matches count for the guest: none while the owner has "Guests may
+/// add family members" off.
+fn members(state: &AppState, event: &EventRow, guest: GuestId) -> Vec<Arc<Vec<f32>>> {
+    if event.features.guest_family {
+        state.guest_mem.family(guest)
+    } else {
+        Vec::new()
+    }
+}
+
 /// Blocking: the guest's matches at `adjust`, best score first. Also replaces the guest's
-/// allowed set with the matches at the loosest reachable threshold. Photos that are not shared
-/// neither match nor feed the query expansion, so they are never in the matches or their count.
+/// allowed set with the matches at the loosest reachable threshold of `selfie` and of every
+/// family member the guest added. Photos that are not shared neither match nor feed the query
+/// expansion, so they are never in the matches or their count.
 ///
 /// The allowed set also keeps the not-shared photos the guest would match if they were shared.
 /// That grants nothing while they are excluded (every route reads photos through the shared-only
@@ -128,31 +192,21 @@ fn refresh_matches(
     selfie: &[f32],
     adjust: i8,
 ) -> pf_core::Result<Vec<PhotoMatch>> {
-    let index = pf_indexer::ensure_index_loaded(&state.store, &state.registry, event.id)?;
-    let index = index.read();
-    // Read the exclusions after taking the index lock: the indexer writes a photo's row before
-    // it takes the write lock to add its faces, so every id in the index we now hold is already
-    // in the database and covered by this snapshot.
-    let excluded = state.store.list_excluded_photo_ids(event.id)?;
-    let loosest_threshold = threshold(event, GUEST_ADJUST_MAX);
-    let loosest = index.search_expanded_excluding(selfie, loosest_threshold, &excluded);
-    let mut allowed: HashSet<PhotoId> = loosest.iter().map(|m| m.photo_id).collect();
-    if !excluded.is_empty() {
-        let unfiltered =
-            index.search_expanded_excluding(selfie, loosest_threshold, &HashSet::new());
-        allowed.extend(
-            unfiltered
-                .into_iter()
-                .map(|m| m.photo_id)
-                .filter(|id| excluded.contains(id)),
-        );
-    }
-    state.guest_mem.set_allowed(guest, allowed);
-    if adjust >= GUEST_ADJUST_MAX {
-        Ok(loosest)
-    } else {
-        Ok(index.search_expanded_excluding(selfie, threshold(event, adjust), &excluded))
-    }
+    let members = members(state, event, guest);
+    let mut embeddings: Vec<&[f32]> = vec![selfie];
+    embeddings.extend(members.iter().map(|m| m.as_slice()));
+    let mut searched = search_all(state, event, &embeddings, adjust)?;
+    state.guest_mem.set_allowed(guest, searched.allowed);
+    Ok(searched.matches.swap_remove(0))
+}
+
+/// 409 `no_selfie`.
+fn no_selfie() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "no_selfie",
+        "Take a selfie to find your photos.",
+    )
 }
 
 /// The session guest's matches at `adjust` (409 `no_selfie` without a selfie).
@@ -161,13 +215,10 @@ async fn guest_matches(
     session: &GuestSession,
     adjust: Option<i8>,
 ) -> ApiResult<Vec<PhotoMatch>> {
-    let selfie = state.guest_mem.selfie(session.guest.id).ok_or_else(|| {
-        ApiError::new(
-            StatusCode::CONFLICT,
-            "no_selfie",
-            "Take a selfie to find your photos.",
-        )
-    })?;
+    let selfie = state
+        .guest_mem
+        .selfie(session.guest.id)
+        .ok_or_else(no_selfie)?;
     let (state, event, guest) = (state.clone(), session.event.clone(), session.guest.id);
     tokio::task::spawn_blocking(move || {
         refresh_matches(&state, &event, guest, &selfie, adjust.unwrap_or(0))
@@ -177,21 +228,68 @@ async fn guest_matches(
     .map_err(ApiError::from)
 }
 
+/// What the guest's memory says about opening a photo, before the database is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grant {
+    /// "All photos" is on, or the photo is in the guest's allowed set.
+    Open,
+    /// Only the link the guest came in through grants it; the link must still be live.
+    Link(i64),
+    No,
+}
+
+/// The in-memory half of the access rule. A link grant needs "Person links allowed" on (else
+/// the link's photos are forgotten at once) and still has to be checked live in the database.
+fn grant(state: &AppState, session: &GuestSession, id: PhotoId) -> Grant {
+    let guest = session.guest.id;
+    if session.event.allow_all_photos || state.guest_mem.allowed(guest, id) {
+        return Grant::Open;
+    }
+    match session.guest.link_id {
+        Some(link) if state.guest_mem.link_allowed(guest, id) => {
+            if session.event.features.person_links {
+                Grant::Link(link)
+            } else {
+                state.guest_mem.clear_link_allowed(guest);
+                Grant::No
+            }
+        }
+        _ => Grant::No,
+    }
+}
+
 /// The access rule for one photo: it belongs to the session's event, it is shared with guests
 /// (checked on every request, not only when the allowed set was built) and, when "All photos"
-/// is off, it is in the guest's allowed set. Anything else is 404 `not_found`.
+/// is off, it is in the guest's allowed set or granted by the guest's link. A photo granted by
+/// the link alone is read together with the link's state: a link that is no longer live grants
+/// nothing, and its photos are forgotten. Anything else is 404 `not_found`.
 async fn accessible_photo(
     state: &AppState,
     session: &GuestSession,
     id: PhotoId,
 ) -> ApiResult<PhotoRow> {
-    if !may_open(state, session, id) {
-        return Err(ApiError::not_found());
-    }
     let event = session.event.id;
-    db(state, move |s| s.get_shared_photo(event, id))
-        .await?
-        .ok_or_else(ApiError::not_found)
+    match grant(state, session, id) {
+        Grant::No => Err(ApiError::not_found()),
+        Grant::Open => db(state, move |s| s.get_shared_photo(event, id))
+            .await?
+            .ok_or_else(ApiError::not_found),
+        Grant::Link(link) => {
+            let photo = db(state, move |s| {
+                if s.link_live(link)? {
+                    Ok(Some(s.get_shared_photo(event, id)?))
+                } else {
+                    Ok(None)
+                }
+            })
+            .await?;
+            let Some(photo) = photo else {
+                state.guest_mem.clear_link_allowed(session.guest.id);
+                return Err(ApiError::not_found());
+            };
+            photo.ok_or_else(ApiError::not_found)
+        }
+    }
 }
 
 /// [`accessible_photo`] for many ids in one database call: the photos the guest may open, in
@@ -201,22 +299,64 @@ async fn accessible_photos(
     session: &GuestSession,
     ids: &[PhotoId],
 ) -> ApiResult<Vec<PhotoRow>> {
+    let mut link = None;
+    let mut by_link = HashSet::new();
     let ids: Vec<PhotoId> = ids
         .iter()
         .copied()
-        .filter(|&id| may_open(state, session, id))
+        .filter(|&id| match grant(state, session, id) {
+            Grant::Open => true,
+            Grant::Link(l) => {
+                link = Some(l);
+                by_link.insert(id);
+                true
+            }
+            Grant::No => false,
+        })
         .collect();
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let event = session.event.id;
-    db(state, move |s| s.get_shared_photos_by_ids(event, &ids)).await
+    let (live, photos) = db(state, move |s| {
+        let live = match link {
+            Some(link) => s.link_live(link)?,
+            None => true,
+        };
+        let ids: Vec<PhotoId> = if live {
+            ids
+        } else {
+            ids.into_iter().filter(|id| !by_link.contains(id)).collect()
+        };
+        Ok((live, s.get_shared_photos_by_ids(event, &ids)?))
+    })
+    .await?;
+    if !live {
+        state.guest_mem.clear_link_allowed(session.guest.id);
+    }
+    Ok(photos)
 }
 
 /// The allowed-set half of the access rule (the event and shared halves are checked by the
-/// query).
+/// caller's query), for a caller that has already read the photos. A photo granted by the link
+/// alone costs one small database read here, to see the link is still live; once it is not, the
+/// link's photos are forgotten and later calls answer from memory.
 fn may_open(state: &AppState, session: &GuestSession, id: PhotoId) -> bool {
-    session.event.allow_all_photos || state.guest_mem.allowed(session.guest.id, id)
+    match grant(state, session, id) {
+        Grant::Open => true,
+        Grant::No => false,
+        Grant::Link(link) => match state.store.link_live(link) {
+            Ok(true) => true,
+            Ok(false) => {
+                state.guest_mem.clear_link_allowed(session.guest.id);
+                false
+            }
+            Err(e) => {
+                tracing::warn!("link check for guest {} failed: {e}", session.guest.id);
+                false
+            }
+        },
+    }
 }
 
 fn log_entry(
@@ -438,5 +578,623 @@ mod helper_tests {
         for bad in ["C:\\x.jpg", "..\\a.jpg", "\\\\server\\share\\a.jpg"] {
             assert!(!is_inside(bad), "{bad}");
         }
+    }
+}
+
+/// Shared by the person-link, family and "Not me" tests: event "Alpha" (slug and password
+/// "alpha", "All photos" off) holding `r1` RED|RED, `r2` RED|RED, `rg` RED|GREEN, `g1`
+/// GREEN|GREEN, `gb` GREEN|BLUE, `b1` BLUE|BLUE and `k` BLACK|BLACK. Each non-black colour is one
+/// `FakeAnalyzer` face, and every face is a main subject.
+#[cfg(test)]
+pub(super) mod people_fx {
+    use std::collections::HashSet;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use axum::response::Response;
+    use pf_core::api::{
+        EventFeaturesPatch, FamilyPatch, FamilyStatus, LinkKind, PhotoIds, PhotoPage, SelfieStatus,
+        SelfieTicket,
+    };
+    use pf_core::fake::FakeAnalyzer;
+    use pf_core::traits::FaceAnalyzer;
+    use pf_core::types::{AnalyzeOpts, GuestId};
+    use pf_store::{EventRow, EventUpdate, GroupWrite};
+    use serde_json::{Value, json};
+
+    use crate::error::now;
+    use crate::testing::{SeedPhoto, TestApp, body_bytes, body_json, call, test_app};
+
+    pub const RED: [u8; 3] = [255, 0, 0];
+    pub const GREEN: [u8; 3] = [0, 255, 0];
+    pub const BLUE: [u8; 3] = [0, 0, 255];
+    pub const BLACK: [u8; 3] = [0, 0, 0];
+
+    pub struct Px {
+        pub app: TestApp,
+        pub ev: EventRow,
+    }
+
+    pub async fn fixture() -> Px {
+        let app = test_app().await;
+        let photo = |rel_path, left, right| SeedPhoto {
+            rel_path,
+            left,
+            right,
+        };
+        let ev = app
+            .seed_event(
+                "Alpha",
+                "alpha",
+                &[
+                    photo("r1.png", RED, RED),
+                    photo("r2.png", RED, RED),
+                    photo("rg.png", RED, GREEN),
+                    photo("g1.png", GREEN, GREEN),
+                    photo("gb.png", GREEN, BLUE),
+                    photo("b1.png", BLUE, BLUE),
+                    photo("k.png", BLACK, BLACK),
+                ],
+            )
+            .await;
+        let px = Px { app, ev };
+        px.update(EventUpdate {
+            allow_all_photos: Some(false),
+            ..Default::default()
+        });
+        px
+    }
+
+    /// A `left|right` PNG as a selfie upload would send it.
+    pub fn png(left: [u8; 3], right: [u8; 3]) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selfie.png");
+        pf_core::testing::write_color_png(&path, 300, 200, left, right);
+        std::fs::read(path).unwrap()
+    }
+
+    /// The `FakeAnalyzer` embedding of a face of `colour`.
+    pub fn embedding(colour: [u8; 3]) -> Vec<f32> {
+        let img = pf_imaging::decode_oriented(&png(colour, colour), 1 << 24).unwrap();
+        FakeAnalyzer
+            .analyze(&img, &AnalyzeOpts::SELFIE)
+            .unwrap()
+            .remove(0)
+            .embedding
+    }
+
+    const BOUNDARY: &str = "pf-people-boundary";
+
+    impl Px {
+        pub fn id(&self, rel: &str) -> i64 {
+            self.app
+                .state
+                .store
+                .list_photo_files(self.ev.id)
+                .unwrap()
+                .into_iter()
+                .find(|p| p.rel_path == rel)
+                .unwrap_or_else(|| panic!("no photo {rel}"))
+                .id
+        }
+
+        pub fn ids(&self, rels: &[&str]) -> HashSet<i64> {
+            rels.iter().map(|r| self.id(r)).collect()
+        }
+
+        pub fn update(&self, u: EventUpdate) {
+            self.app.state.store.update_event(self.ev.id, u).unwrap();
+        }
+
+        pub fn features(&self, f: EventFeaturesPatch) {
+            self.update(EventUpdate {
+                features: Some(f),
+                ..Default::default()
+            });
+        }
+
+        pub fn allow_all(&self, on: bool) {
+            self.update(EventUpdate {
+                allow_all_photos: Some(on),
+                ..Default::default()
+            });
+        }
+
+        /// Groups the faces of each colour into one person (one regroup); the people's ids, in
+        /// the order of `colours`.
+        pub fn people(&self, colours: &[[u8; 3]]) -> Vec<i64> {
+            let store = &self.app.state.store;
+            let inputs = store.people_inputs(self.ev.id).unwrap();
+            let groups: Vec<GroupWrite> = colours
+                .iter()
+                .map(|&c| {
+                    let e = embedding(c);
+                    let faces = inputs
+                        .faces
+                        .iter()
+                        .filter(|f| {
+                            f.embedding.iter().zip(&e).map(|(a, b)| a * b).sum::<f32>() > 0.99
+                        })
+                        .map(|f| f.id)
+                        .collect::<Vec<_>>();
+                    assert!(!faces.is_empty(), "no face of {c:?}");
+                    GroupWrite {
+                        person: None,
+                        faces,
+                    }
+                })
+                .collect();
+            store
+                .apply_grouping(
+                    self.ev.id,
+                    inputs.rev,
+                    inputs.max_face_id,
+                    &groups,
+                    &[],
+                    &[],
+                    now(),
+                )
+                .unwrap()
+                .expect("no correction in between")
+        }
+
+        /// Names a person (the name is what a guest must never see, except as a link label).
+        pub fn name(&self, person: i64, name: &str) {
+            let patch = pf_core::api::PersonPatch {
+                name: Some(Some(name.into())),
+                hidden: None,
+                is_couple: None,
+            };
+            self.app
+                .state
+                .store
+                .patch_person(self.ev.id, person, &patch)
+                .unwrap();
+        }
+
+        /// A family of `people`, accepted when `accepted`; its id.
+        pub fn family(&self, colours: &[[u8; 3]], accepted: bool) -> i64 {
+            let store = &self.app.state.store;
+            let inputs = store.people_inputs(self.ev.id).unwrap();
+            let groups: Vec<GroupWrite> = colours
+                .iter()
+                .map(|&c| {
+                    let e = embedding(c);
+                    let faces: Vec<i64> = inputs
+                        .faces
+                        .iter()
+                        .filter(|f| {
+                            f.embedding.iter().zip(&e).map(|(a, b)| a * b).sum::<f32>() > 0.99
+                        })
+                        .map(|f| f.id)
+                        .collect();
+                    GroupWrite {
+                        person: faces
+                            .iter()
+                            .find_map(|id| inputs.faces.iter().find(|f| f.id == *id)?.person_id),
+                        faces,
+                    }
+                })
+                .collect();
+            store
+                .apply_grouping(
+                    self.ev.id,
+                    inputs.rev,
+                    inputs.max_face_id,
+                    &groups,
+                    &[],
+                    &[(0..colours.len()).collect()],
+                    now(),
+                )
+                .unwrap()
+                .expect("no correction in between");
+            let family = store.list_families(self.ev.id).unwrap().remove(0).id;
+            if accepted {
+                self.set_family(family, FamilyStatus::Accepted);
+            }
+            family
+        }
+
+        pub fn set_family(&self, family: i64, status: FamilyStatus) {
+            let patch = FamilyPatch {
+                status: Some(status),
+                name: None,
+            };
+            self.app
+                .state
+                .store
+                .patch_family(self.ev.id, family, &patch)
+                .unwrap();
+        }
+
+        /// A link to the person (or, with `LinkKind::Family`, the family) `target`: `(id, token)`.
+        pub fn link(&self, kind: LinkKind, target: i64) -> (i64, String) {
+            let token = format!("tok-{kind:?}-{target}-{}", rand::random::<u64>());
+            let row = self
+                .app
+                .state
+                .store
+                .create_link(self.ev.id, kind, target, &token, now())
+                .unwrap();
+            (row.id, token)
+        }
+
+        pub fn revoke(&self, link: i64) {
+            let store = &self.app.state.store;
+            assert!(
+                store
+                    .revoke_link(self.ev.id, link, now())
+                    .unwrap()
+                    .is_some()
+            );
+        }
+
+        /// The photos the store says the link grants.
+        pub fn link_photos(&self, link: i64) -> Vec<i64> {
+            self.app
+                .state
+                .store
+                .link_photo_ids(link, self.ev.features.bg_face_ratio)
+                .unwrap()
+        }
+
+        /// `POST /enter` as `name` with the event password (or `password`) and `link`.
+        pub async fn enter_with(&self, name: &str, password: &str, link: Option<&str>) -> Response {
+            let mut body = json!({"name": name, "contact": null, "password": password});
+            if let Some(link) = link {
+                body["link"] = json!(link);
+            }
+            let req = Request::post("/e/alpha/api/enter")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            call(&self.app.public, req).await
+        }
+
+        /// Enters with the right password and `link`; the session cookie.
+        pub async fn enter(&self, name: &str, link: Option<&str>) -> String {
+            let resp = self.enter_with(name, "alpha", link).await;
+            assert_eq!(resp.status(), StatusCode::OK, "enter {name}");
+            resp.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .to_string()
+        }
+
+        pub fn guest_id(&self, name: &str) -> GuestId {
+            self.guest(name).id
+        }
+
+        pub fn guest(&self, name: &str) -> pf_store::GuestRow {
+            self.app
+                .state
+                .store
+                .list_guests(Some(self.ev.id))
+                .unwrap()
+                .into_iter()
+                .find(|g| g.guest.name == name)
+                .unwrap_or_else(|| panic!("no guest {name}"))
+                .guest
+        }
+
+        pub fn guest_count(&self) -> usize {
+            self.app
+                .state
+                .store
+                .list_guests(Some(self.ev.id))
+                .unwrap()
+                .len()
+        }
+
+        /// A guest GET of `uri` (relative to `/e/alpha/api/`).
+        pub async fn get(&self, cookie: &str, uri: &str) -> Response {
+            let req = Request::get(format!("/e/alpha/api/{uri}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap();
+            call(&self.app.public, req).await
+        }
+
+        pub async fn post(&self, cookie: &str, uri: &str, body: Value) -> Response {
+            let req = Request::post(format!("/e/alpha/api/{uri}"))
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            call(&self.app.public, req).await
+        }
+
+        /// `(status, error code)` of a guest GET.
+        pub async fn refused(&self, cookie: &str, uri: &str) -> (StatusCode, String) {
+            let resp = self.get(cookie, uri).await;
+            let status = resp.status();
+            let body = body_json(resp).await;
+            (status, body["error"].as_str().unwrap_or("").to_string())
+        }
+
+        pub async fn page(&self, cookie: &str, query: &str) -> PhotoPage {
+            let resp = self.get(cookie, &format!("photos?{query}")).await;
+            assert_eq!(resp.status(), StatusCode::OK, "photos?{query}");
+            serde_json::from_value(body_json(resp).await).unwrap()
+        }
+
+        /// Every photo of a list (collapsed frames included), in list order.
+        pub async fn listed(&self, cookie: &str, scope: &str) -> Vec<i64> {
+            self.page(cookie, &format!("scope={scope}&limit=200"))
+                .await
+                .items
+                .iter()
+                .flat_map(|i| std::iter::once(i.id).chain(i.similar.iter().flatten().map(|s| s.id)))
+                .collect()
+        }
+
+        pub async fn listed_set(&self, cookie: &str, scope: &str) -> HashSet<i64> {
+            self.listed(cookie, scope).await.into_iter().collect()
+        }
+
+        pub async fn photo_ids(&self, cookie: &str, scope: &str) -> Vec<i64> {
+            let resp = self.get(cookie, &format!("photo-ids?scope={scope}")).await;
+            assert_eq!(resp.status(), StatusCode::OK, "photo-ids?scope={scope}");
+            serde_json::from_value::<PhotoIds>(body_json(resp).await)
+                .unwrap()
+                .ids
+        }
+
+        /// Uploads a `left|right` selfie (a family member's with `member`) and waits for it.
+        pub async fn selfie(
+            &self,
+            cookie: &str,
+            left: [u8; 3],
+            right: [u8; 3],
+            member: bool,
+        ) -> SelfieStatus {
+            let resp = self.post_selfie(cookie, left, right, member).await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::ACCEPTED,
+                "selfie (member {member})"
+            );
+            let ticket: SelfieTicket = serde_json::from_value(body_json(resp).await).unwrap();
+            let start = std::time::Instant::now();
+            loop {
+                let resp = self.get(cookie, &format!("selfie/{}", ticket.ticket)).await;
+                let s: SelfieStatus = serde_json::from_value(body_json(resp).await).unwrap();
+                if matches!(s, SelfieStatus::Done { .. } | SelfieStatus::Failed { .. }) {
+                    return s;
+                }
+                assert!(start.elapsed().as_secs() < 10, "selfie stuck: {s:?}");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+
+        pub async fn post_selfie(
+            &self,
+            cookie: &str,
+            left: [u8; 3],
+            right: [u8; 3],
+            member: bool,
+        ) -> Response {
+            let mut body = format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"selfie\"; filename=\"s.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .into_bytes();
+            body.extend_from_slice(&png(left, right));
+            body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+            let uri = if member {
+                "/e/alpha/api/selfie?member=1"
+            } else {
+                "/e/alpha/api/selfie"
+            };
+            let req = Request::post(uri)
+                .header(header::COOKIE, cookie)
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={BOUNDARY}"),
+                )
+                .body(Body::from(body))
+                .unwrap();
+            call(&self.app.public, req).await
+        }
+
+        /// The status of each single-photo route for `id`: thumb, preview, download.
+        pub async fn routes(&self, cookie: &str, id: i64) -> [StatusCode; 3] {
+            let mut out = [StatusCode::OK; 3];
+            for (i, route) in ["thumb", "preview", "download"].iter().enumerate() {
+                out[i] = self
+                    .get(cookie, &format!("photos/{id}/{route}"))
+                    .await
+                    .status();
+            }
+            out
+        }
+
+        /// Whether the thumbnail of `id` opens.
+        pub async fn opens(&self, cookie: &str, id: i64) -> bool {
+            self.get(cookie, &format!("photos/{id}/thumb"))
+                .await
+                .status()
+                == StatusCode::OK
+        }
+
+        /// The ids the thumbnail batch sends bytes for.
+        pub async fn batch(&self, cookie: &str, ids: &[i64]) -> HashSet<i64> {
+            let csv = ids
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let resp = self.get(cookie, &format!("thumbs?ids={csv}")).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let bytes = body_bytes(resp).await;
+            let mut at = 6;
+            let mut out = HashSet::new();
+            while at < bytes.len() {
+                let id = i64::from_be_bytes(bytes[at..at + 8].try_into().unwrap());
+                let len = u32::from_be_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
+                if len > 0 {
+                    out.insert(id);
+                }
+                at += 12 + len;
+            }
+            out
+        }
+
+        /// The number of entries in the zip of `ids`.
+        pub async fn zip_count(&self, cookie: &str, ids: &[i64]) -> usize {
+            let csv = ids
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join("%2C");
+            let req = Request::post("/e/alpha/api/zip")
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("ids={csv}")))
+                .unwrap();
+            let resp = call(&self.app.public, req).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let bytes = body_bytes(resp).await;
+            zip::ZipArchive::new(std::io::Cursor::new(bytes))
+                .unwrap()
+                .len()
+        }
+    }
+}
+
+#[cfg(test)]
+mod people_privacy_tests {
+    use axum::http::{StatusCode, header};
+    use pf_core::api::{LinkKind, SelfieTicket};
+    use pf_store::EventUpdate;
+    use serde_json::Value;
+
+    use super::people_fx::{BLUE, GREEN, Px, RED, fixture};
+    use crate::testing::{body_bytes, body_json};
+
+    const NAMES: [&str; 3] = ["Rosa Red", "Greta Green", "Bea Blue"];
+    const BANNED_KEYS: [&str; 4] = ["person_id", "people", "face_id", "faces"];
+
+    /// Every `(path, key or string)` of `v` that names people: a banned key anywhere, or a
+    /// string holding a person's name.
+    fn people_in(v: &Value, path: &str, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let at = if path.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{path}.{k}")
+                    };
+                    if BANNED_KEYS.contains(&k.as_str()) {
+                        out.push((at.clone(), format!("key {k}")));
+                    }
+                    people_in(v, &at, out);
+                }
+            }
+            Value::Array(items) => {
+                for (i, v) in items.iter().enumerate() {
+                    people_in(v, &format!("{path}[{i}]"), out);
+                }
+            }
+            Value::String(s) => {
+                for name in NAMES {
+                    if s.contains(name) {
+                        out.push((path.to_string(), name.to_string()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Walks every guest GET route as the session `cookie` and returns what named people.
+    async fn walk(px: &Px, cookie: &str, token: &str) -> Vec<(String, String)> {
+        let ticket = {
+            let resp = px.post_selfie(cookie, RED, RED, false).await;
+            assert_eq!(resp.status(), StatusCode::ACCEPTED);
+            serde_json::from_value::<SelfieTicket>(body_json(resp).await)
+                .unwrap()
+                .ticket
+        };
+        let photo = px.id("rg.png");
+        let mut uris = vec![
+            "event".to_string(),
+            format!("event?k={token}"),
+            "cover".into(),
+            "cover?size=phone".into(),
+            format!("selfie/{ticket}"),
+            "family".into(),
+            "uploads".into(),
+            format!("thumbs?ids={photo}"),
+        ];
+        for scope in ["mine", "all", "family", "together", "link"] {
+            uris.push(format!("photos?scope={scope}&limit=200"));
+            uris.push(format!("photos?scope={scope}&limit=200&show_hidden=true"));
+            uris.push(format!("photo-ids?scope={scope}"));
+        }
+        for route in ["thumb", "preview", "download"] {
+            uris.push(format!("photos/{photo}/{route}"));
+        }
+        let mut found = Vec::new();
+        for uri in uris {
+            let resp = px.get(cookie, &uri).await;
+            let json = resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .is_some_and(|t| t.to_str().unwrap().starts_with("application/json"));
+            let bytes = body_bytes(resp).await;
+            if json {
+                let v: Value = serde_json::from_slice(&bytes).unwrap();
+                let mut here = Vec::new();
+                people_in(&v, "", &mut here);
+                found.extend(here.into_iter().map(|(p, w)| (format!("{uri}: {p}"), w)));
+            } else {
+                let text = String::from_utf8_lossy(&bytes);
+                for name in NAMES {
+                    if text.contains(name) {
+                        found.push((format!("{uri}: body"), name.to_string()));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn guest_routes_never_expose_people() {
+        let px = fixture().await;
+        px.allow_all(true);
+        px.update(EventUpdate {
+            cover_photo_id: Some(Some(px.id("rg.png"))),
+            ..Default::default()
+        });
+        let ids = px.people(&[RED, GREEN, BLUE]);
+        for (id, name) in ids.iter().zip(NAMES) {
+            px.name(*id, name);
+        }
+        let (_, token) = px.link(LinkKind::Person, ids[1]);
+
+        let visitor = px.enter("Lena", Some(&token)).await;
+        px.selfie(&visitor, RED, RED, false).await;
+        px.selfie(&visitor, BLUE, BLUE, true).await;
+        let found = walk(&px, &visitor, &token).await;
+        assert!(!found.is_empty(), "the link label is sent");
+        for (at, what) in &found {
+            assert!(
+                at.ends_with(": session.link_label") && what == "Greta Green",
+                "{at} names {what}"
+            );
+        }
+
+        let guest = px.enter("Ann", None).await;
+        px.selfie(&guest, RED, RED, false).await;
+        px.selfie(&guest, GREEN, GREEN, true).await;
+        assert_eq!(
+            walk(&px, &guest, &token).await,
+            Vec::<(String, String)>::new()
+        );
     }
 }
