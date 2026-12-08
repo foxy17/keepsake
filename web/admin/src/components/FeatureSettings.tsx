@@ -1,5 +1,5 @@
 import type { CleanupMode, EventAdmin, EventFeatures, EventFeaturesPatch, Strictness } from '@photofinder/shared';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { fromLocalInput, toLocalInput } from '../lib/format';
 import { type Patch, type SaveFeedback, SaveNote } from './EventSettings';
 import './FeatureSettings.css';
@@ -221,9 +221,31 @@ function TimeField(props: {
   const { id, label, hint, value, fb, onSave } = props;
   const [text, setText] = useState(toLocalInput(value));
   useEffect(() => setText(toLocalInput(value)), [value]);
+  // The time being saved, so Enter and the blur after it send it once.
+  const sending = useRef<number | null | undefined>(undefined);
 
   async function commit(t: number | null) {
-    if (!(await onSave(t))) setText(toLocalInput(value));
+    sending.current = t;
+    try {
+      if (!(await onSave(t))) setText(toLocalInput(value));
+    } finally {
+      sending.current = undefined;
+    }
+  }
+
+  /**
+   * Saves what was typed, on blur or Enter only: browsers fire `change` for every keystroke that
+   * leaves a whole date, so a half-typed one (a month typed before the year) would otherwise be
+   * saved, and a time in the past closes the album at once. A value the field cannot read (also
+   * what the browser gives for a half-typed date) never clears a stored time; "Clear" does that.
+   */
+  function save(raw: string) {
+    const t = fromLocalInput(raw);
+    if (t === null) {
+      setText(toLocalInput(value));
+      return;
+    }
+    if (t !== value && t !== sending.current) void commit(t);
   }
 
   return (
@@ -238,15 +260,14 @@ function TimeField(props: {
           data-testid={`setting-${id}`}
           value={text}
           onInput={(e) => setText(e.currentTarget.value)}
-          onChange={(e) => {
-            // An empty value is also what the browser gives for a half-typed date, so it never
-            // clears a stored time; "Clear" does that.
-            const t = fromLocalInput(e.currentTarget.value);
-            if (t !== null && t !== value) void commit(t);
+          onChange={(e) => setText(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              save(e.currentTarget.value);
+            }
           }}
-          onBlur={() => {
-            if (fromLocalInput(text) === null) setText(toLocalInput(value));
-          }}
+          onBlur={(e) => save(e.currentTarget.value)}
         />
         <button type="button" class="btn ghost" data-testid={`setting-${id}-clear`} disabled={value === null} onClick={() => void commit(null)}>
           Clear
