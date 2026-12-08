@@ -59,8 +59,14 @@ pub fn family_groups(photos: &[Vec<PersonKey>], couple: &[PersonKey]) -> Vec<Vec
         }
     }
 
-    let min_units = f64::from(FAMILY_MIN_WEIGHT) * UNIT as f64;
-    pairs.retain(|_, units| *units as f64 >= min_units);
+    let min_weight = f64::from(FAMILY_MIN_WEIGHT) * UNIT as f64;
+    debug_assert_eq!(
+        min_weight.fract(),
+        0.0,
+        "FAMILY_MIN_WEIGHT must be a whole number of 1/UNIT steps"
+    );
+    let min_units = min_weight.round() as u64;
+    pairs.retain(|_, units| *units >= min_units);
     if pairs.is_empty() {
         return Vec::new();
     }
@@ -182,6 +188,8 @@ fn local_moves(graph: &Graph) -> Option<Vec<usize>> {
             let gain = |c: usize, k_ic: u64| i128::from(k_ic) * two_m - i128::from(total[c]) * k_i;
             let stay = gain(own, links[&own]);
             let mut best: Option<(usize, i128)> = None;
+            // Ascending `c` with a strict `>` sends ties to the lowest community label (the
+            // node index the community started from at this level), not its lowest member.
             for (&c, &k_ic) in &links {
                 if c == own {
                     continue;

@@ -132,6 +132,8 @@ fn small_families_in_a_long_chain_merge_at_the_second_level() {
     // Twenty trios in a ring, each trio tied to the next by two of its people photographed
     // together twice. The first level finds the trios; merging them into nodes lets the second
     // level join neighbouring trios, as Louvain does on a ring of small cliques.
+    // Joining neighbouring trios is Louvain's known resolution limit. This test pins it as a
+    // regression check on the second level; it is not the product behaviour we want.
     let trio = |t: PersonKey| -> Vec<PersonKey> { vec![t * 10, t * 10 + 1, t * 10 + 2] };
     let mut photos = Vec::new();
     for t in 0..20 {
