@@ -1,5 +1,6 @@
 # Pull-request and branch checks: web build/tests, Rust fmt/Clippy/tests, the Windows
 # (DirectML) release build and package, and the Linux Docker image build. Nothing is published.
+# release.yml also calls this workflow before it publishes a version.
 name: CI
 
 on:
@@ -8,6 +9,7 @@ on:
     branches:
       - main
       - "feat/**"
+  workflow_call:
   workflow_dispatch:
     inputs:
       arm64:
