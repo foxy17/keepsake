@@ -153,6 +153,12 @@ mod tests {
         ids
     }
 
+    /// Ids are assigned in indexing order, not file-name order; compare sorted.
+    fn sorted<const N: usize>(mut ids: [i64; N]) -> Vec<i64> {
+        ids.sort_unstable();
+        ids.to_vec()
+    }
+
     /// `(hidden, unhidden)` of the photo in the owner's list.
     async fn admin_flags(app: &TestApp, cookie: &str, id: i64, pid: i64) -> (Value, Value) {
         let page = ok(
@@ -211,7 +217,11 @@ mod tests {
         let [a, b, c] = ["a.png", "b.png", "c.png"]
             .map(|rel| files.iter().find(|f| f.rel_path == rel).unwrap().id);
         let guest = app.guest_cookie("alpha", "Ann").await;
-        assert_eq!(guest_sees(&app, &guest).await, [a, c], "b is hidden");
+        assert_eq!(
+            guest_sees(&app, &guest).await,
+            sorted([a, c]),
+            "b is hidden"
+        );
         assert_eq!(
             admin_flags(&app, &cookie, id, b).await,
             (json!(true), Value::Null)
@@ -229,7 +239,7 @@ mod tests {
         .await;
         assert_eq!(got, json!({"changed": 1}));
         assert_eq!(store.exclusion_rev(id).unwrap(), rev + 1);
-        assert_eq!(guest_sees(&app, &guest).await, [a, b, c]);
+        assert_eq!(guest_sees(&app, &guest).await, sorted([a, b, c]));
         // Still a bad shot by the numbers, shown anyway.
         assert_eq!(
             admin_flags(&app, &cookie, id, b).await,
@@ -243,7 +253,7 @@ mod tests {
         // A regroup marks it hidden again by the numbers; guests still see it.
         pf_indexer::recompute_cleanup(store, id).unwrap();
         assert!(store.get_photo(id, b).unwrap().unwrap().auto_hidden);
-        assert_eq!(guest_sees(&app, &guest).await, [a, b, c]);
+        assert_eq!(guest_sees(&app, &guest).await, sorted([a, b, c]));
         assert_eq!(
             admin_flags(&app, &cookie, id, b).await,
             (json!(true), json!(true))
@@ -259,7 +269,7 @@ mod tests {
         )
         .await;
         assert_eq!(got, json!({"changed": 1}));
-        assert_eq!(guest_sees(&app, &guest).await, [a, c]);
+        assert_eq!(guest_sees(&app, &guest).await, sorted([a, c]));
         assert_eq!(
             admin_flags(&app, &cookie, id, b).await,
             (json!(true), Value::Null)
