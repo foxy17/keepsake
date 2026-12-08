@@ -128,6 +128,10 @@ pub const UPLOADS_PENDING_EVENT_MAX: u32 = 500;
 pub const UPLOAD_FREE_SPACE_MIN: u64 = 2 * 1024 * 1024 * 1024;
 /// An upload that sends nothing for this long is dropped, freeing its slot.
 pub const UPLOAD_CHUNK_IDLE_SECS: u64 = 30;
+/// After `UPLOAD_SPEED_GRACE_SECS`, an upload whose average speed falls below this many bytes
+/// per second is dropped, so a client that trickles bytes cannot hold a slot.
+pub const UPLOAD_MIN_BYTES_PER_SEC: u64 = 16_384;
+pub const UPLOAD_SPEED_GRACE_SECS: u64 = 30;
 
 // ---------------------------------------------------------------- people (phase 2)
 

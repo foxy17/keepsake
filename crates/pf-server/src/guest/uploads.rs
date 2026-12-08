@@ -14,6 +14,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use axum::extract::multipart::MultipartRejection;
 use axum::extract::{Json, Multipart, State};
@@ -21,7 +22,8 @@ use axum::http::StatusCode;
 use pf_core::api::{GuestUploads, LogKind, UploadReceipt, UploadStatus};
 use pf_core::config::{
     MAX_DECODE_PIXELS, THUMB_LONG_EDGE, THUMB_QUALITY, TUNNEL_INFLIGHT_SOFT,
-    UPLOAD_CHUNK_IDLE_SECS, UPLOAD_FREE_SPACE_MIN, UPLOADS_PENDING_EVENT_MAX,
+    UPLOAD_CHUNK_IDLE_SECS, UPLOAD_FREE_SPACE_MIN, UPLOAD_MIN_BYTES_PER_SEC,
+    UPLOAD_SPEED_GRACE_SECS, UPLOADS_PENDING_EVENT_MAX,
 };
 use pf_core::sources::pending_dir;
 use pf_store::{EventRow, NewUpload};
@@ -321,7 +323,8 @@ async fn receive_part(
     event: &EventRow,
 ) -> ApiResult<Received> {
     let max = max_bytes(event);
-    while let Some(mut field) = within(multipart.next_field()).await? {
+    let mut pace = Pace::new();
+    while let Some(mut field) = pace.read(multipart.next_field()).await? {
         if field.name() != Some("photo") {
             continue;
         }
@@ -330,8 +333,9 @@ async fn receive_part(
         // Created once the first bytes have passed the sniff.
         let mut out: Option<(PartFile, tokio::fs::File, &'static str)> = None;
         let mut size = 0u64;
-        while let Some(chunk) = within(field.chunk()).await? {
+        while let Some(chunk) = pace.read(field.chunk()).await? {
             size += chunk.len() as u64;
+            pace.bytes = size;
             if size > max {
                 return Err(too_large(event.features.upload_max_mb));
             }
@@ -362,16 +366,44 @@ async fn receive_part(
     Err(no_photo())
 }
 
-/// One read of the request body. A request that sends nothing for `UPLOAD_CHUNK_IDLE_SECS` is
-/// dropped like an unreadable one (422 `invalid`), so a slow or stalled client cannot hold an
-/// upload slot; the part file goes with it.
-async fn within<T, E>(read: impl std::future::Future<Output = Result<T, E>>) -> ApiResult<T> {
-    let idle = std::time::Duration::from_secs(UPLOAD_CHUNK_IDLE_SECS);
-    match tokio::time::timeout(idle, read).await {
-        Ok(Ok(v)) => Ok(v),
-        Ok(Err(_)) | Err(_) => Err(invalid(
-            "The photo could not be received. Please try again.",
-        )),
+/// How fast a request body arrives: it must not go quiet for `UPLOAD_CHUNK_IDLE_SECS`, and
+/// after `UPLOAD_SPEED_GRACE_SECS` its average must stay at `UPLOAD_MIN_BYTES_PER_SEC` or more.
+/// Either way a slow or stalled client cannot hold an upload slot.
+struct Pace {
+    start: tokio::time::Instant,
+    /// Photo bytes received so far.
+    bytes: u64,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            start: tokio::time::Instant::now(),
+            bytes: 0,
+        }
+    }
+
+    /// When the next read must have answered: the idle limit, or the moment the average speed
+    /// would fall below the minimum, whichever is first.
+    fn deadline(&self) -> tokio::time::Instant {
+        let idle = tokio::time::Instant::now() + Duration::from_secs(UPLOAD_CHUNK_IDLE_SECS);
+        let earned = Duration::from_secs_f64(self.bytes as f64 / UPLOAD_MIN_BYTES_PER_SEC as f64)
+            .max(Duration::from_secs(UPLOAD_SPEED_GRACE_SECS));
+        idle.min(self.start + earned)
+    }
+
+    /// One read of the request body. A read that does not answer by [`Self::deadline`] drops
+    /// the request like an unreadable one (422 `invalid`); the part file goes with it.
+    async fn read<T, E>(
+        &self,
+        read: impl std::future::Future<Output = Result<T, E>>,
+    ) -> ApiResult<T> {
+        match tokio::time::timeout_at(self.deadline(), read).await {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(_)) | Err(_) => Err(invalid(
+                "The photo could not be received. Please try again.",
+            )),
+        }
     }
 }
 
@@ -1249,8 +1281,9 @@ mod tests {
         );
     }
 
-    /// A guest whose bytes stop coming (or a client that trickles) gives the slot back after
-    /// `UPLOAD_CHUNK_IDLE_SECS` without a chunk.
+    /// A guest whose bytes stop coming gives the slot back after `UPLOAD_CHUNK_IDLE_SECS`
+    /// without a chunk, even when what it sent so far earned more time at the minimum speed
+    /// (2 MiB is two minutes at 16 KiB/s).
     #[tokio::test(start_paused = true)]
     async fn a_stalled_upload_frees_its_slot() {
         let (app, ev, cookie, guest) = alpha().await;
@@ -1264,7 +1297,7 @@ mod tests {
         )
         .into_bytes();
         head.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0]);
-        head.resize(head.len() + 64 * 1024, 0);
+        head.resize(head.len() + 2 * 1024 * 1024, 0);
         tx.send(Ok(Bytes::from(head))).unwrap();
         let req = post("/e/alpha/api/uploads", &cookie, Body::from_stream(stream));
         let router = app.public.clone();
@@ -1291,5 +1324,67 @@ mod tests {
         assert!(names_in(&dir).is_empty(), "{:?}", names_in(&dir));
         assert_eq!(app.state.store.count_guest_uploads(guest).unwrap(), 0);
         drop(tx);
+    }
+
+    /// A client that sends one byte just inside the idle limit, again and again, is cut off once
+    /// its average falls below `UPLOAD_MIN_BYTES_PER_SEC` after the grace period.
+    #[tokio::test(start_paused = true)]
+    async fn a_trickling_upload_is_cut_off() {
+        use pf_core::config::{
+            UPLOAD_CHUNK_IDLE_SECS, UPLOAD_MIN_BYTES_PER_SEC, UPLOAD_SPEED_GRACE_SECS,
+        };
+        let (app, ev, cookie, guest) = alpha().await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<Bytes, std::io::Error>>();
+        let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        });
+        let mut head = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"photo\"; \
+             filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+        )
+        .into_bytes();
+        head.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0]);
+        head.resize(head.len() + 64 * 1024, 0);
+        tx.send(Ok(Bytes::from(head))).unwrap();
+        let req = post("/e/alpha/api/uploads", &cookie, Body::from_stream(stream));
+        let router = app.public.clone();
+        let started = tokio::time::Instant::now();
+        let task = tokio::spawn(async move { call(&router, req).await });
+        // One byte every `UPLOAD_CHUNK_IDLE_SECS - 1` seconds: never idle for long enough.
+        let trickle = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(UPLOAD_CHUNK_IDLE_SECS - 1))
+                    .await;
+                if tx.send(Ok(Bytes::from_static(&[0]))).is_err() {
+                    break;
+                }
+            }
+        });
+        // 64 KiB at 16 KiB/s is 4 s of credit: the grace period decides, so the request ends
+        // within the grace period plus one trickle step.
+        let limit =
+            std::time::Duration::from_secs(UPLOAD_SPEED_GRACE_SECS + UPLOAD_CHUNK_IDLE_SECS);
+        assert!(64 * 1024 / UPLOAD_MIN_BYTES_PER_SEC < UPLOAD_SPEED_GRACE_SECS);
+        let resp = tokio::time::timeout(limit, task)
+            .await
+            .expect("a trickle is cut off")
+            .unwrap();
+        assert!(
+            started.elapsed() >= std::time::Duration::from_secs(UPLOAD_SPEED_GRACE_SECS),
+            "not before the grace period: {:?}",
+            started.elapsed()
+        );
+        assert_refused(
+            resp,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid",
+            "The photo could not be received. Please try again.",
+        )
+        .await;
+        assert_eq!(app.state.upload_gate.in_flight(), 0);
+        let dir = pending(&app, &ev);
+        assert!(names_in(&dir).is_empty(), "{:?}", names_in(&dir));
+        assert_eq!(app.state.store.count_guest_uploads(guest).unwrap(), 0);
+        trickle.abort();
     }
 }
