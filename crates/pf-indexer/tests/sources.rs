@@ -67,6 +67,28 @@ async fn approved_uploads_are_indexed_under_the_prefix() {
     assert_eq!(photo_count(&e), 2);
 }
 
+/// Guest bytes never reach libheif: an approved upload that holds a HEIC (swapped in on disk
+/// after the content check) is refused before any decode.
+#[tokio::test]
+async fn an_upload_holding_a_heic_is_refused_before_decoding() {
+    const HEIC: &[u8] = include_bytes!("../../pf-imaging/tests/fixtures/rotated.heic");
+    let e = env();
+    let dir = e.approved().join("3-asha");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("9-x.jpg"), HEIC).unwrap();
+    let s = index(&e).await;
+    assert_eq!((s.total, s.done, s.errors), (1, 1, 1));
+    assert_eq!(photo_count(&e), 0);
+    let errors = e.store.list_index_errors(e.event).unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].rel_path, ".keepsake-uploads/3-asha/9-x.jpg");
+    assert!(
+        errors[0].message.contains("not a JPEG or PNG"),
+        "{}",
+        errors[0].message
+    );
+}
+
 #[tokio::test]
 async fn the_photo_folder_is_never_written() {
     let e = env();
