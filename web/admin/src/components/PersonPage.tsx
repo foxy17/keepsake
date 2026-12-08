@@ -156,7 +156,7 @@ export function PersonPage({ event, person, people, onBack, onChange }: PersonPa
       </div>
       {confirmHide && (
         <Dialog title="Hide this person?" onClose={() => setConfirmHide(false)}>
-          <p>{person.name ? `Hide ${person.name}?` : 'Hide this person?'} They move to Hidden people. You can show them again at any time.</p>
+          <p>{person.name ? `Hide ${person.name}? ` : ''}They move to Hidden people. You can show them again at any time.</p>
           <div class="dialog-actions">
             <button type="button" class="btn ghost" data-testid="dialog-cancel" onClick={() => setConfirmHide(false)}>
               Cancel

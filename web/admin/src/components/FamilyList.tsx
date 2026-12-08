@@ -31,7 +31,10 @@ export function FamilyList({ event, families, people, onChange }: FamilyListProp
       await api.patchFamily(event.id, familyId, p);
       onChange();
     } catch (e) {
+      // The family may be gone or changed since the list was read: read it again, so the
+      // next try acts on what is there now.
       setError(errorText(e));
+      onChange();
     } finally {
       setBusy(false);
     }

@@ -137,6 +137,8 @@ interface ListState {
   allCount?: number;
   /** Shots hidden from this list (shown or not); only when cleanup is on. */
   hiddenCount?: number;
+  /** The list was read without its hidden shots: they are in `allCount` but out of reach. */
+  hiddenLeftOut?: boolean;
 }
 
 const EMPTY_LIST: ListState = { items: [], total: 0, next: null, loaded: false };
@@ -373,6 +375,7 @@ export function Gallery(props: Props) {
           loaded: true,
           allCount: page.all_count,
           hiddenCount: page.hidden_count,
+          hiddenLeftOut: leadsOnly(scope) && !hiddenOn,
         }));
         return true;
       } catch (e) {
@@ -435,6 +438,7 @@ export function Gallery(props: Props) {
           loaded: true,
           allCount: page.all_count,
           hiddenCount: page.hidden_count,
+          hiddenLeftOut: leadsOnly(scope) && !hiddenOn,
         });
         return items;
       } catch (e) {
@@ -773,8 +777,10 @@ export function Gallery(props: Props) {
     stopSelecting();
   }
 
-  // Every frame counts, the ones behind "+N similar" too.
-  const photoCount = list.allCount ?? list.total;
+  // Every frame the guest can reach counts, the ones behind "+N similar" too. The server's
+  // `all_count` includes hidden shots, which are out of reach until "Show hidden".
+  const photoCount =
+    list.allCount === undefined ? list.total : list.allCount - (list.hiddenLeftOut ? (list.hiddenCount ?? 0) : 0);
   const countText = list.loaded ? (photoCount === 1 ? '1 photo' : `${photoCount} photos`) : ' ';
   const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;

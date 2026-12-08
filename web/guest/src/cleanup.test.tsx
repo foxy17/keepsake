@@ -41,8 +41,9 @@ const page = (items: PhotoItem[], extra: Partial<PhotoPage> = {}): PhotoPage => 
 // Your photos: every frame matched, two bursts collapsed, nothing hidden.
 const MINE = page([tile(1, [2, 3]), tile(4), tile(5, [6])], { all_count: 6, hidden_count: 2 });
 const MINE_IDS = [1, 2, 3, 4, 5, 6];
-// All photos: frames 3 and 7 are hidden shots; shown, they come back marked.
-const ALL = page([tile(1, [2]), tile(4), tile(5, [6]), tile(8)], { all_count: 6, hidden_count: 2 });
+// All photos: frames 3 and 7 are hidden shots; shown, they come back marked. Like the server,
+// `all_count` counts them either way.
+const ALL = page([tile(1, [2]), tile(4), tile(5, [6]), tile(8)], { all_count: 8, hidden_count: 2 });
 const ALL_IDS = [1, 4, 5, 8];
 const ALL_SHOWN = page([tile(1, [2, { id: 3, hidden: true }]), tile(4), tile(5, [6]), tile({ id: 7, hidden: true }), tile(8)], {
   all_count: 8,
@@ -189,8 +190,10 @@ describe('cleanup in the gallery', () => {
     expect(screen.queryAllByText('Hidden')).toHaveLength(0);
     const toggle = screen.getByRole('button', { name: 'Show hidden (2)' });
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    // Without the toggle, All photos is asked for without hidden shots.
+    // Without the toggle, All photos is asked for without hidden shots, and the heading counts
+    // only the frames the guest can reach.
     expect(photos).toHaveBeenLastCalledWith({ scope: 'all', offset: 0, limit: 60, adjust: 0 });
+    expect(screen.getByTestId('photo-count').textContent).toBe('6 photos');
 
     fireEvent.click(toggle);
     await waitFor(() => expect(photos).toHaveBeenLastCalledWith({ scope: 'all', offset: 0, limit: 60, adjust: 0, showHidden: true }));
@@ -209,6 +212,7 @@ describe('cleanup in the gallery', () => {
     await waitFor(() => expect(shownIds()).toEqual([1, 2, 4, 5, 8]));
     expect(photos).toHaveBeenLastCalledWith({ scope: 'all', offset: 0, limit: 60, adjust: 0 });
     expect(screen.queryAllByText('Hidden')).toHaveLength(0);
+    expect(screen.getByTestId('photo-count').textContent).toBe('6 photos');
   });
 
   it('Show hidden is absent in Your photos', async () => {
@@ -280,7 +284,7 @@ describe('cleanup in the gallery', () => {
 
   it('a sharing change keeps the picked frames of an open burst', async () => {
     let withdrawn = false;
-    const allNow = () => (withdrawn ? page(ALL.items.filter((t) => t.id !== 8), { all_count: 5, hidden_count: 2 }) : ALL);
+    const allNow = () => (withdrawn ? page(ALL.items.filter((t) => t.id !== 8), { all_count: 7, hidden_count: 2 }) : ALL);
     const { api } = cleanupApi({
       photos: async (q) => (q.scope === 'all' ? allNow() : MINE),
       photoIds: async (scope) => ({ ids: scope === 'all' ? ALL_IDS.filter((id) => !withdrawn || id !== 8) : MINE_IDS }),
@@ -366,7 +370,7 @@ describe('cleanup in the gallery', () => {
     let regrouped = false;
     const { api } = cleanupApi({
       photos: async (q) =>
-        q.scope === 'all' && regrouped ? page([tile(1, [2]), tile(4), tile(5, [6, 8])], { all_count: 6, hidden_count: 2 }) : q.scope === 'all' ? ALL : MINE,
+        q.scope === 'all' && regrouped ? page([tile(1, [2]), tile(4), tile(5, [6, 8])], { all_count: 8, hidden_count: 2 }) : q.scope === 'all' ? ALL : MINE,
       photoIds: async (scope) => ({ ids: scope === 'all' ? (regrouped ? [1, 4, 5] : ALL_IDS) : MINE_IDS }),
     });
     const props = { api, event, onSessionError: () => false, onRetake: () => {}, onPage: () => {} };
@@ -388,7 +392,7 @@ describe('cleanup in the gallery', () => {
   it('after a regroup the selection keeps only what is still listed', async () => {
     let regrouped = false;
     const { api } = cleanupApi({
-      photos: async (q) => (q.scope === 'all' ? (regrouped ? page([tile(1, [2]), tile(4), tile(5), tile(8)], { all_count: 5, hidden_count: 2 }) : ALL) : MINE),
+      photos: async (q) => (q.scope === 'all' ? (regrouped ? page([tile(1, [2]), tile(4), tile(5), tile(8)], { all_count: 7, hidden_count: 2 }) : ALL) : MINE),
     });
     const props = { api, event, onSessionError: () => false, onRetake: () => {}, onPage: () => {} };
     const { rerender } = render(<Gallery {...props} photosRev={{ rev: 1 }} />);

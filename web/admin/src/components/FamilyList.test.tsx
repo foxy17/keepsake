@@ -2,7 +2,7 @@ import type { EventAdmin, FamilySummary, PersonSummary } from '@photofinder/shar
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { useState } from 'preact/hooks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiContext, type AdminApi } from '../api';
+import { ApiContext, ApiError, type AdminApi } from '../api';
 import { mockAdminApi } from '../mock';
 import { FamilyList } from './FamilyList';
 
@@ -73,6 +73,23 @@ describe('FamilyList', () => {
     fireEvent.click(within(family(1)).getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, 1, { status: 'dismissed' }));
     await waitFor(() => expect(family(1).dataset.status).toBe('dismissed'));
+  });
+
+  it('a failing action reloads the list and still shows the error', async () => {
+    // A regroup ran since the list was read: suggestion 1 is now 7, so Accept on 1 is a 404.
+    const api = mockAdminApi();
+    const { onChange } = await show(api);
+    const fresh = await api.people(1);
+    for (const f of fresh.families) if (f.id === 1) f.id = 7;
+    vi.spyOn(api, 'people').mockResolvedValue(fresh);
+    vi.spyOn(api, 'patchFamily').mockRejectedValueOnce(new ApiError(404, 'not_found', 'not found'));
+
+    fireEvent.click(within(family(1)).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('alert').textContent).toBeTruthy();
+    await waitFor(() => expect(family(7).dataset.status).toBe('suggested'));
+    expect(screen.getAllByTestId('family-card').some((c) => c.dataset.familyId === '1')).toBe(false);
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 
   it('an accepted family can be named', async () => {

@@ -95,11 +95,22 @@
 }
 .person-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+/* A person card's name breaks only when a single word cannot fit; the badge moves to the
+   next line whole rather than breaking the name ("Georg/e", "Coupl/e"). */
+.person-name-text {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.person-name .badge {
+  flex: none;
+  white-space: nowrap;
 }
 .person-pick {
   position: absolute;
