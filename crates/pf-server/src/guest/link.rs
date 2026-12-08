@@ -13,8 +13,8 @@
 //! The guest's memory holds the link's photo set with what it was computed from
 //! ([`LinkStamp`]). A photo opened on the strength of that set alone is checked against the
 //! link in the same database call that reads it ([`check`]): a dead link grants nothing, and a
-//! set computed before an owner correction, a sharing change or a new background-face ratio is
-//! computed again first.
+//! set computed before an owner correction, a regroup that wrote people, a sharing change or a
+//! new background-face ratio is computed again first.
 
 use std::collections::HashSet;
 
@@ -69,14 +69,18 @@ pub(super) fn live_label(
     }
 }
 
-/// Blocking: what a link's photo set computed now would be computed from. `event` is the row
-/// the request loaded, and the stamp is read before the set, so a change landing in between
-/// makes the stored stamp stale rather than the set.
+/// Blocking: what a link's photo set computed now would be computed from, read afresh (not
+/// from the row the request loaded) in the database call that computes or checks the set. The
+/// regroup count is read first and the whole stamp before the set, so a change landing in
+/// between makes the stored stamp stale rather than the set.
 fn stamp_now(store: &Store, event: &EventRow) -> pf_core::Result<LinkStamp> {
+    let people_generation = pf_indexer::people_generation(event.id);
+    let row = store.get_event(event.id)?.ok_or(pf_core::Error::NotFound)?;
     Ok(LinkStamp {
-        people_rev: event.people_rev,
+        people_rev: row.people_rev,
+        people_generation,
         exclusion_rev: store.exclusion_rev(event.id)?,
-        bg_face_ratio: event.features.bg_face_ratio,
+        bg_face_ratio: row.features.bg_face_ratio,
     })
 }
 
@@ -499,6 +503,71 @@ mod tests {
         assert_eq!(px.routes(&cookie, rg).await, [StatusCode::OK; 3]);
         assert_ne!(px.app.state.guest_mem.link_stamp(guest), Some(held));
         assert!(!px.opens(&cookie, g1).await);
+    }
+
+    #[tokio::test]
+    async fn a_regroup_closes_a_photo_at_once() {
+        let px = fixture().await;
+        let green = px.people(&[GREEN])[0];
+        let (link, token) = px.link(LinkKind::Person, green);
+        let cookie = px.enter("Lena", Some(&token)).await;
+        let guest = px.guest_id("Lena");
+        let (g1, rg) = (px.id("g1.png"), px.id("rg.png"));
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::OK; 3]);
+        let held = px
+            .app
+            .state
+            .guest_mem
+            .link_stamp(guest)
+            .expect("stamped at entry");
+
+        // A regroup puts g1's faces in a person of their own, as the indexer writes it: the
+        // grouping, then the event's regroup count. `people_rev` does not move.
+        let store = &px.app.state.store;
+        let inputs = store.people_inputs(px.ev.id).unwrap();
+        let (moved, kept): (Vec<_>, Vec<_>) = inputs
+            .faces
+            .iter()
+            .filter(|f| f.person_id == Some(green))
+            .partition(|f| f.photo_id == g1);
+        assert!(!moved.is_empty() && !kept.is_empty());
+        let groups = [
+            pf_store::GroupWrite {
+                person: Some(green),
+                faces: kept.iter().map(|f| f.id).collect(),
+            },
+            pf_store::GroupWrite {
+                person: None,
+                faces: moved.iter().map(|f| f.id).collect(),
+            },
+        ];
+        store
+            .apply_grouping(
+                px.ev.id,
+                inputs.rev,
+                inputs.max_face_id,
+                &groups,
+                &[],
+                &[],
+                now(),
+            )
+            .unwrap()
+            .expect("no correction in between");
+        pf_indexer::note_regroup_write(px.ev.id);
+        assert_eq!(store.people_inputs(px.ev.id).unwrap().rev, inputs.rev);
+        assert!(!px.link_photos(link).contains(&g1));
+
+        // No list call in between: the thumb and the download are refused.
+        for route in ["thumb", "download"] {
+            px.app
+                .state
+                .guest_mem
+                .set_link_allowed_at(guest, HashSet::from([g1, rg]), held);
+            let resp = px.get(&cookie, &format!("photos/{g1}/{route}")).await;
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{route}");
+            assert!(!px.app.state.guest_mem.link_allowed(guest, g1), "{route}");
+        }
+        assert_eq!(px.routes(&cookie, rg).await, [StatusCode::OK; 3]);
     }
 
     #[tokio::test]
