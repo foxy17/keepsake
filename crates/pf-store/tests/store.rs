@@ -1451,7 +1451,6 @@ fn changing_cleanup_bumps_the_list_revision() {
     let rev = patch(EventFeaturesPatch {
         uploads_enabled: Some(true),
         people_strictness: Some(Strictness::Loose),
-        guest_family: Some(false),
         ..Default::default()
     });
     assert_eq!(rev, 3, "other features");

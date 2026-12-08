@@ -1258,3 +1258,190 @@ fn merging_into_an_empty_name_takes_the_other_name() {
     let row = s.merge_people(ev, a, &[b]).unwrap();
     assert_eq!(row.name.as_deref(), Some("Bea"));
 }
+
+fn xrev(s: &Store, ev: EventId) -> i64 {
+    s.exclusion_rev(ev).unwrap()
+}
+
+fn features(s: &Store, ev: EventId, patch: pf_core::api::EventFeaturesPatch) {
+    s.update_event(
+        ev,
+        EventUpdate {
+            features: Some(patch),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn revoking_a_link_bumps_the_exclusion_revision_once() {
+    let s = store();
+    let (ev, faces) = seed(&s);
+    let [a, ..] = group(&s, ev, &faces);
+    let link = s.create_link(ev, LinkKind::Person, a, "t", 1).unwrap();
+    let before = xrev(&s, ev);
+    s.revoke_link(ev, link.id, 5).unwrap();
+    assert_eq!(xrev(&s, ev), before + 1, "a revoke reaches open pages");
+    s.revoke_link(ev, link.id, 9).unwrap();
+    assert_eq!(xrev(&s, ev), before + 1, "a second revoke changes nothing");
+    assert_eq!(
+        s.link_by_token(ev, "t").unwrap().unwrap().revoked_at,
+        Some(5)
+    );
+    // A link of another event is not revoked and bumps nothing.
+    let other = event(&s, "other");
+    assert_eq!(s.revoke_link(other, link.id, 9).unwrap(), None);
+    assert_eq!(xrev(&s, other), 0);
+}
+
+#[test]
+fn access_settings_bump_the_exclusion_revision() {
+    use pf_core::api::EventFeaturesPatch as P;
+    let s = store();
+    let ev = event(&s, "settings");
+    let ev_row = s.get_event(ev).unwrap().unwrap();
+    let f = ev_row.features;
+    let mut want = xrev(&s, ev);
+
+    let cases: [(&str, P); 3] = [
+        (
+            "person_links",
+            P {
+                person_links: Some(!f.person_links),
+                ..Default::default()
+            },
+        ),
+        (
+            "guest_family",
+            P {
+                guest_family: Some(!f.guest_family),
+                ..Default::default()
+            },
+        ),
+        (
+            "people_enabled",
+            P {
+                people_enabled: Some(!f.people_enabled),
+                ..Default::default()
+            },
+        ),
+    ];
+    for (what, patch) in cases {
+        features(&s, ev, patch.clone());
+        want += 1;
+        assert_eq!(xrev(&s, ev), want, "{what} changed");
+        // The same value again is no change.
+        features(&s, ev, patch);
+        assert_eq!(xrev(&s, ev), want, "{what} unchanged");
+    }
+    // Settings that do not change access do not bump.
+    features(
+        &s,
+        ev,
+        P {
+            upload_max_count: Some(7),
+            ..Default::default()
+        },
+    );
+    assert_eq!(xrev(&s, ev), want);
+}
+
+#[test]
+fn a_family_entering_or_leaving_accepted_bumps_the_exclusion_revision() {
+    let s = store();
+    let (ev, faces) = seed(&s);
+    group_with(&s, ev, &faces, &[vec![0, 2]]);
+    let family = s.list_families(ev).unwrap()[0].id;
+    let mut want = xrev(&s, ev);
+
+    s.patch_family(ev, family, &family_status(FamilyStatus::Dismissed))
+        .unwrap();
+    assert_eq!(xrev(&s, ev), want, "suggested to dismissed");
+    s.patch_family(ev, family, &family_status(FamilyStatus::Accepted))
+        .unwrap();
+    want += 1;
+    assert_eq!(xrev(&s, ev), want, "into accepted");
+    s.patch_family(ev, family, &family_status(FamilyStatus::Accepted))
+        .unwrap();
+    assert_eq!(xrev(&s, ev), want, "accepted again");
+    s.patch_family(
+        ev,
+        family,
+        &FamilyPatch {
+            name: Some(Some("The Smiths".into())),
+            status: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(xrev(&s, ev), want, "a rename");
+    s.patch_family(ev, family, &family_status(FamilyStatus::Dismissed))
+        .unwrap();
+    want += 1;
+    assert_eq!(xrev(&s, ev), want, "out of accepted");
+}
+
+#[test]
+fn merging_back_a_split_drops_every_is_not_pin_into_holds() {
+    let s = store();
+    let ev = event(&s, "big");
+    // One person in 30 photos, more than `PIN_FACES_PER_ACTION` can carry.
+    let n = pf_core::config::PIN_FACES_PER_ACTION + 10;
+    let faces: Vec<FaceId> = (0..n)
+        .map(|i| {
+            add(
+                &s,
+                ev,
+                &format!("p{i}.jpg"),
+                &[face(0, i, 10.0, 100.0, 0.9)],
+            )
+            .1[0]
+        })
+        .collect();
+    s.apply_grouping(
+        ev,
+        rev(&s, ev),
+        cut(&s, ev),
+        &[GroupWrite {
+            person: None,
+            faces: faces.clone(),
+        }],
+        &[],
+        &[],
+        1,
+    )
+    .unwrap();
+    let greta = person_of(&s, ev, faces[0]).unwrap();
+    // Most of her faces go to a new person, then come back.
+    let moved = &faces[..n - 2];
+    let new = s
+        .split_faces(ev, moved, SplitTo::New, None, 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pin_keys(&s, ev, greta, false), face_keys(&s, ev, moved));
+    s.merge_people(ev, greta, &[new]).unwrap();
+    assert!(
+        pin_keys(&s, ev, greta, false).is_empty(),
+        "the merge is the later decision: no face is still 'not Greta'"
+    );
+    for &f in &faces {
+        assert_eq!(person_of(&s, ev, f), Some(greta));
+    }
+}
+
+#[test]
+fn a_guest_can_take_a_link_later() {
+    let s = store();
+    let (ev, faces) = seed(&s);
+    let [a, b, _] = group(&s, ev, &faces);
+    let la = s.create_link(ev, LinkKind::Person, a, "ta", 1).unwrap();
+    let lb = s.create_link(ev, LinkKind::Person, b, "tb", 1).unwrap();
+    let g = guest(&s, ev, 1, None);
+    assert_eq!(s.set_guest_link(g, la.id).unwrap().link_id, Some(la.id));
+    assert_eq!(s.set_guest_link(g, lb.id).unwrap().link_id, Some(lb.id));
+    assert_eq!(s.get_guest(g).unwrap().unwrap().link_id, Some(lb.id));
+    assert!(matches!(
+        s.set_guest_link(999_999, la.id),
+        Err(Error::NotFound)
+    ));
+}

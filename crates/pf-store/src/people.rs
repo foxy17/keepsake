@@ -265,6 +265,17 @@ fn require_person(conn: &Connection, event: EventId, id: i64) -> Result<PersonRo
     get_person(conn, event, id)?.ok_or(Error::NotFound)
 }
 
+/// Adds one to `exclusion_rev`: a link or family stopped (or started) granting photos, so
+/// open guest pages re-read their lists on their next heartbeat.
+fn bump_exclusion_rev(conn: &Connection, event: EventId) -> Result<()> {
+    conn.execute(
+        "UPDATE events SET exclusion_rev = exclusion_rev + 1 WHERE id = ?1",
+        [event],
+    )
+    .db()?;
+    Ok(())
+}
+
 fn bump_rev(conn: &Connection, event: EventId) -> Result<()> {
     conn.execute(
         "UPDATE events SET people_rev = people_rev + 1 WHERE id = ?1",
@@ -810,6 +821,16 @@ impl Store {
         }
         pin_person(&tx, into)?;
         for &f in &from {
+            // The merge is the later decision: `into` drops every "is not" pin it holds
+            // against a face of `from`, not only the strongest ones re-pinned below.
+            tx.execute(
+                "DELETE FROM person_pins WHERE person_id = ?1 AND kind = 'is_not' AND EXISTS (
+                     SELECT 1 FROM faces f JOIN photos p ON p.id = f.photo_id
+                     WHERE f.person_id = ?2 AND p.rel_path = person_pins.rel_path
+                       AND f.embedding = person_pins.embedding)",
+                [into, f],
+            )
+            .db()?;
             for face in strongest_faces(&tx, f, PIN_FACES_PER_ACTION)? {
                 pin_face(&tx, into, face, true)?;
             }
@@ -985,6 +1006,10 @@ impl Store {
         let tx = conn.transaction().db()?;
         let current = get_family(&tx, event, family)?.ok_or(Error::NotFound)?;
         if let Some(status) = patch.status {
+            // A family link lives only while its family is accepted: open guest pages re-read.
+            if (status == FamilyStatus::Accepted) != (current.status == FamilyStatus::Accepted) {
+                bump_exclusion_rev(&tx, event)?;
+            }
             tx.execute(
                 "UPDATE families SET status = ?2 WHERE id = ?1",
                 params![family, family_status_str(status)],
@@ -1309,14 +1334,21 @@ impl Store {
     /// Revokes a link of the event (the first revocation time is kept). `None` when there is
     /// no such link in the event.
     pub fn revoke_link(&self, event: EventId, link: i64, now: i64) -> Result<Option<LinkRow>> {
-        let conn = self.conn();
-        conn.execute(
-            "UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?3)
-             WHERE id = ?1 AND event_id = ?2",
-            params![link, event, now],
-        )
-        .db()?;
-        Ok(get_link(&conn, link)?.filter(|l| l.event_id == event))
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        let changed = tx
+            .execute(
+                "UPDATE share_links SET revoked_at = ?3
+                 WHERE id = ?1 AND event_id = ?2 AND revoked_at IS NULL",
+                params![link, event, now],
+            )
+            .db()?;
+        if changed > 0 {
+            bump_exclusion_rev(&tx, event)?;
+        }
+        let out = get_link(&tx, link)?.filter(|l| l.event_id == event);
+        tx.commit().db()?;
+        Ok(out)
     }
 
     /// The event's link with this token, live or not.

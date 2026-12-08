@@ -702,11 +702,59 @@ fn pins_find_their_face_again() {
         (3, "b.jpg", &weak),
         (4, "c.jpg", &good),
     ];
+    // b.jpg is still there, so its pin does not look elsewhere; missing.jpg is gone (renamed or
+    // moved), so its pin takes the best free face of the event: c.jpg's.
     assert_eq!(
         resolve_pins(&[pin("a.jpg"), pin("b.jpg"), pin("missing.jpg")], &faces),
-        [Some(2), None, None]
+        [Some(2), None, Some(4)]
     );
     assert!(resolve_pins(&[], &faces).is_empty());
+}
+
+#[test]
+fn a_pin_whose_photo_is_gone_finds_its_face_in_another_photo() {
+    let axis = |i: usize| {
+        let mut v = vec![0.0; DIM];
+        v[i] = 1.0;
+        v
+    };
+    let near = |i: usize, c: f32, j: usize| {
+        let mut v = vec![0.0; DIM];
+        v[i] = c;
+        v[j] = (1.0 - c * c).sqrt();
+        v
+    };
+    let pin = |path: &str, embedding: Vec<f32>| Pin {
+        person: 7,
+        is: true,
+        rel_path: path.to_string(),
+        embedding,
+    };
+    // "Ceremony/x.jpg" was renamed to "1 - Ceremony/x.jpg": the same pixels, the same embedding.
+    let (x0, x1, y_close, y_far) = (axis(0), axis(1), near(2, 0.97, 5), near(3, 0.5, 6));
+    let x0_twin = near(0, 0.9, 7);
+    let faces: Vec<(FaceId, &str, &[f32])> = vec![
+        (10, "1 - Ceremony/x.jpg", &x0),
+        (11, "1 - Ceremony/x.jpg", &x1),
+        (12, "1 - Ceremony/y.jpg", &y_close),
+        (13, "1 - Ceremony/z.jpg", &y_far),
+        (14, "other.jpg", &x0_twin),
+    ];
+    let pins = [
+        pin("Ceremony/x.jpg", axis(0)),
+        pin("Ceremony/x.jpg", axis(1)),
+        pin("Ceremony/y.jpg", axis(2)),
+        // Nothing in the event looks like it at the re-attach bar.
+        pin("Ceremony/z.jpg", axis(3)),
+        // A second pin for the same face: one pin per face, the closer one keeps it.
+        pin("Ceremony/w.jpg", near(0, 0.95, 8)),
+        // The photo is still there: it never looks elsewhere, even with no face to match.
+        pin("other.jpg", axis(1)),
+    ];
+    assert_eq!(
+        resolve_pins(&pins, &faces),
+        [Some(10), Some(11), Some(12), None, Some(14), None]
+    );
 }
 
 // ---- ids, suggestions, live attach ----

@@ -3,7 +3,7 @@
 //! A pin remembers a face by its photo's path and its embedding, because face ids change when a
 //! photo is re-indexed. It names the face of that photo that looks most like the remembered one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use pf_core::config::PIN_REATTACH_MIN;
 use pf_core::types::FaceId;
@@ -23,21 +23,63 @@ pub struct Pin {
 /// the pin's embedding, when that is at least PIN_REATTACH_MIN. `faces` is `(id, rel_path, embedding)`.
 ///
 /// On equal cosines the lower face id wins.
+///
+/// When no face of the event has the pin's `rel_path` any more (the photo was renamed or moved, or
+/// deleted), the pin looks at every face of the event instead, with the same bar. Those pins are
+/// matched one to one: a face already named by a pin whose photo is still there is skipped, and
+/// each face goes to at most one of them, best cosine first (ties: lower face id, then the earlier
+/// pin).
 pub fn resolve_pins(pins: &[Pin], faces: &[(FaceId, &str, &[f32])]) -> Vec<Option<FaceId>> {
     let mut by_path: HashMap<&str, Vec<(FaceId, Vec<f32>)>> = HashMap::new();
     for &(id, path, emb) in faces {
         by_path.entry(path).or_default().push((id, emb_unit(emb)));
     }
-    pins.iter()
-        .map(|pin| {
-            let want = emb_unit(&pin.embedding);
-            by_path
-                .get(pin.rel_path.as_str())?
+    let mut out: Vec<Option<FaceId>> = Vec::with_capacity(pins.len());
+    let mut lost: Vec<usize> = Vec::new();
+    for (i, pin) in pins.iter().enumerate() {
+        let Some(candidates) = by_path.get(pin.rel_path.as_str()) else {
+            out.push(None);
+            lost.push(i);
+            continue;
+        };
+        let want = emb_unit(&pin.embedding);
+        out.push(
+            candidates
                 .iter()
                 .map(|(id, e)| (emb_dot(&want, e), *id))
                 .filter(|&(c, _)| c >= PIN_REATTACH_MIN)
                 .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
-                .map(|(_, id)| id)
-        })
-        .collect()
+                .map(|(_, id)| id),
+        );
+    }
+    if lost.is_empty() {
+        return out;
+    }
+
+    // Pins whose photo is gone: every (pin, face) pair at or above the bar, best first.
+    let taken: HashSet<FaceId> = out.iter().flatten().copied().collect();
+    let mut pairs: Vec<(f32, FaceId, usize)> = Vec::new();
+    for &i in &lost {
+        let want = emb_unit(&pins[i].embedding);
+        for list in by_path.values() {
+            for (id, e) in list {
+                if taken.contains(id) {
+                    continue;
+                }
+                let c = emb_dot(&want, e);
+                if c >= PIN_REATTACH_MIN {
+                    pairs.push((c, *id, i));
+                }
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut used: HashSet<FaceId> = HashSet::new();
+    for (_, face, i) in pairs {
+        if out[i].is_none() && !used.contains(&face) {
+            out[i] = Some(face);
+            used.insert(face);
+        }
+    }
+    out
 }

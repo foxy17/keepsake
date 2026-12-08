@@ -825,4 +825,85 @@ mod tests {
         assert!(!regroup_once(&store, event, 1).unwrap());
         assert!(people(&store, event).is_empty());
     }
+
+    fn photo_id(store: &Store, event: EventId, rel_path: &str) -> PhotoId {
+        store
+            .list_photo_files(event)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.rel_path == rel_path)
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn a_split_merged_back_stays_together_after_a_regroup() {
+        let (store, event) = store_with_event();
+        // More faces than one correction pins.
+        let n = pf_core::config::PIN_FACES_PER_ACTION + 8;
+        let mut all: Vec<FaceId> = (0..n)
+            .flat_map(|i| photo(&store, event, &format!("g{i:02}.jpg"), &[1]))
+            .collect();
+        all.sort_unstable();
+        assert!(regroup_once(&store, event, 2).unwrap());
+        let greta = person_of(&people(&store, event), all[0]).unwrap();
+
+        let moved = &all[..n - 3];
+        let new = store
+            .split_faces(event, moved, SplitTo::New, None, 2)
+            .unwrap()
+            .unwrap();
+        assert!(regroup_once(&store, event, 2).unwrap());
+        assert_eq!(
+            people(&store, event)[&new],
+            moved.to_vec(),
+            "the split holds"
+        );
+
+        store.merge_people(event, greta, &[new]).unwrap();
+        assert!(regroup_once(&store, event, 2).unwrap());
+        assert_eq!(
+            people(&store, event),
+            HashMap::from([(greta, all.clone())]),
+            "the merge holds after a regroup"
+        );
+    }
+
+    #[test]
+    fn renaming_a_folder_keeps_named_people() {
+        let (store, event) = store_with_event();
+        let mut first = None;
+        for i in 0..3 {
+            first.get_or_insert(photo(&store, event, &format!("Ceremony/a{i}.jpg"), &[1])[0]);
+            photo(&store, event, &format!("Party/b{i}.jpg"), &[2]);
+        }
+        assert!(regroup_once(&store, event, 2).unwrap());
+        let greta = person_of(&people(&store, event), first.unwrap()).unwrap();
+        store
+            .patch_person(
+                event,
+                greta,
+                &pf_core::api::PersonPatch {
+                    name: Some(Some("Greta".into())),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        // "Ceremony" becomes "1 - Ceremony": the old rows go, the same pictures come back under
+        // new paths with new ids.
+        let old: Vec<PhotoId> = (0..3)
+            .map(|i| photo_id(&store, event, &format!("Ceremony/a{i}.jpg")))
+            .collect();
+        store.delete_photos(&old).unwrap();
+        let mut renamed: Vec<FaceId> = (0..3)
+            .flat_map(|i| photo(&store, event, &format!("1 - Ceremony/a{i}.jpg"), &[1]))
+            .collect();
+        renamed.sort_unstable();
+
+        assert!(regroup_once(&store, event, 2).unwrap());
+        let after = people(&store, event);
+        assert_eq!(after.get(&greta), Some(&renamed), "Greta keeps her photos");
+        assert_eq!(after.len(), 2, "no unnamed copy of Greta");
+    }
 }
