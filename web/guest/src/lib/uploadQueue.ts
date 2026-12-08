@@ -65,6 +65,7 @@ const UPLOAD_TEXT: Record<string, string> = {
   busy: 'Lots of guests are adding photos right now. Please try again in a moment.',
   http_429: 'Lots of guests are adding photos right now. Please try again in a moment.',
   storage: 'The photo could not be saved. Please tell the host.',
+  storage_full: 'There is no room for more photos right now.',
   unauthorized: 'Your visit has ended. Please sign in again.',
 };
 
@@ -78,12 +79,17 @@ export function uploadErrorMessage(e: unknown): string {
   return errorMessage(e);
 }
 
-/** Refusals after which no other file can go either: the album, the allowance or the session. */
+/**
+ * Refusals after which no other file can go either: the album, the allowance (the guest's or the
+ * album's), the server's disk or the session.
+ */
 function stopsEverything(e: unknown): boolean {
   if (!(e instanceof ApiError)) return false;
   return (
     e.status === 401 ||
-    ['uploads_off', 'uploads_closed', 'upload_limit', 'event_closed', 'event_expired', 'unauthorized'].includes(e.code)
+    ['uploads_off', 'uploads_closed', 'upload_limit', 'storage_full', 'event_closed', 'event_expired', 'unauthorized'].includes(
+      e.code,
+    )
   );
 }
 

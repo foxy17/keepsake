@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type BrowserContext, type Page, type Request, expect, test } from '@playwright/test';
+import { type BrowserContext, type Locator, type Page, type Request, expect, test } from '@playwright/test';
 
 // Phase 1 in one story: link expiry, guest uploads and photo analysis, on an event of its own
 // ("Phase one", a temp copy of the sample folder). It runs after smoke.spec.ts (which sets the
@@ -137,6 +137,12 @@ async function saved(change: () => Promise<void>, ok = true) {
   await expect(admin.getByTestId('setting-saved')).toHaveText(ok ? /^(?!Not saved).+\.$/ : /^Not saved\. /);
 }
 
+/** Types a time into a date field and presses Enter: time fields save on Enter or blur only. */
+async function setTime(field: Locator, value: string) {
+  await field.fill(value);
+  await field.press('Enter');
+}
+
 /** The event as the server has it. */
 async function eventAdmin(): Promise<{ features: Record<string, unknown>; pending_uploads?: number }> {
   const res = await admin.request.get(`/admin/api/events/${eventId}`);
@@ -232,7 +238,7 @@ test('phase one: the event is indexed and a guest is in', async () => {
 test('settings: expiry, uploads and analysis settings save and survive a reload', async () => {
   await eventSettings();
   const expires = admin.getByTestId('setting-expires-at');
-  await saved(() => expires.fill('2030-06-15T10:30'));
+  await saved(() => setTime(expires, '2030-06-15T10:30'));
 
   // Typing a new year into the filled field: the browser reports 0002, 0020, 0203 on the way to
   // 2031. None of those may be saved; the stored time is the one typed.
@@ -248,6 +254,10 @@ test('settings: expiry, uploads and analysis settings save and survive a reload'
     await admin.keyboard.press('ArrowRight');
     const typed = admin.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/admin/api/events/'));
     await admin.keyboard.type('2031', { delay: 80 });
+    // Time fields save on Enter or blur only, never on a keystroke.
+    await admin.waitForTimeout(300);
+    expect(patches, 'nothing is sent while typing').toEqual([]);
+    await admin.keyboard.press('Enter');
     expect((await typed).ok()).toBe(true);
     await expect(admin.getByTestId('setting-saved')).toHaveText('Link end saved.');
     await expect(expires).toHaveValue('2031-06-15T10:30');
@@ -260,10 +270,10 @@ test('settings: expiry, uploads and analysis settings save and survive a reload'
   expect((await eventAdmin()).features.expires_at).toBe(want);
 
   // A date the server refuses shows its sentence and the field goes back.
-  await saved(() => admin.getByTestId('setting-downloads-until').fill('2031-07-01T09:00'), false);
+  await saved(() => setTime(admin.getByTestId('setting-downloads-until'), '2031-07-01T09:00'), false);
   await expect(admin.getByTestId('setting-saved')).toHaveText("Not saved. Downloads can't close after the link does.");
   await expect(admin.getByTestId('setting-downloads-until')).toHaveValue('');
-  await saved(() => admin.getByTestId('setting-downloads-until').fill('2031-06-14T09:00'));
+  await saved(() => setTime(admin.getByTestId('setting-downloads-until'), '2031-06-14T09:00'));
 
   await saved(() => admin.getByTestId('setting-bg-ratio').fill('0.4'));
   await saved(async () => void (await admin.getByTestId('setting-cleanup-strictness').selectOption('loose')));
@@ -276,7 +286,7 @@ test('settings: expiry, uploads and analysis settings save and survive a reload'
     await admin.getByTestId('setting-upload-max-mb').fill('30');
     await admin.getByTestId('setting-upload-max-mb').blur();
   });
-  await saved(() => admin.getByTestId('setting-uploads-until').fill('2031-06-01T12:00'));
+  await saved(() => setTime(admin.getByTestId('setting-uploads-until'), '2031-06-01T12:00'));
 
   await admin.reload();
   await admin.getByTestId('tab-settings').click();
@@ -309,7 +319,7 @@ test('settings: expiry, uploads and analysis settings save and survive a reload'
 test('expiry: a closed album shows its closing date and comes back when extended', async () => {
   await eventSettings();
   const minuteAgo = localInput(Date.now() / 1000 - 60);
-  await saved(() => admin.getByTestId('setting-expires-at').fill(minuteAgo));
+  await saved(() => setTime(admin.getByTestId('setting-expires-at'), minuteAgo));
 
   await guest.reload();
   const day = new Date(localSecs(minuteAgo) * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -335,7 +345,7 @@ test('expiry: a closed album shows its closing date and comes back when extended
 
 test('expiry: downloads close before the link', async () => {
   await eventSettings();
-  await saved(() => admin.getByTestId('setting-downloads-until').fill(localInput(Date.now() / 1000 - 60)));
+  await saved(() => setTime(admin.getByTestId('setting-downloads-until'), localInput(Date.now() / 1000 - 60)));
 
   await guest.reload();
   await expect(guest.getByTestId('tab-mine')).toBeVisible();

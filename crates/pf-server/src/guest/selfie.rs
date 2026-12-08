@@ -268,7 +268,9 @@ fn run_member_job(
     if state.guest_mem.add_family(guest, face.embedding).is_err() {
         return not_ready;
     }
-    state.guest_mem.set_allowed(guest, searched.allowed);
+    state
+        .guest_mem
+        .set_allowed_with_family(guest, searched.allowed, searched.family_allowed);
     finish(
         state,
         event,

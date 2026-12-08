@@ -16,7 +16,8 @@
 //! case) gets the photo id added, as for previews.
 //!
 //! An approved guest upload is read from the data folder (`pf_core::sources::resolve`) and
-//! named `Guest uploads/<guest folder>/<upload id>-<file name>` in the archive.
+//! named `Guest uploads/<upload id>-<file name>` in the archive: nothing in it says which guest
+//! added it (the owner's export keeps the guest folders).
 //!
 //! Only photos shared with guests are included: the request is resolved with the shared-only
 //! query, and each entry is checked again just before its file is opened, so a photo the owner
@@ -275,12 +276,16 @@ fn zip_body(reader: DuplexStream, done: oneshot::Receiver<std::io::Result<()>>) 
     Body::from_stream(ReaderStream::with_capacity(reader, CHUNK).chain(outcome))
 }
 
-/// The archive path of a stored `rel_path`: an approved guest upload goes under
-/// `Guest uploads/` (the stored `.keepsake-uploads/` would be a hidden folder once extracted);
+/// The archive path of a stored `rel_path`: an approved guest upload is
+/// `Guest uploads/<upload id>-<file name>` (the stored `.keepsake-uploads/` would be a hidden
+/// folder once extracted, and the stored guest folder would show other guests who added it);
 /// any other photo keeps its path in the photo folder.
 fn entry_path(rel_path: &str) -> String {
     match rel_path.strip_prefix(UPLOAD_PREFIX) {
-        Some(below) => format!("{GUEST_UPLOADS_DIR}/{below}"),
+        Some(below) => {
+            let file = below.rsplit('/').next().unwrap_or(below);
+            format!("{GUEST_UPLOADS_DIR}/{file}")
+        }
         None => rel_path.to_owned(),
     }
 }
@@ -768,6 +773,17 @@ impl Drop for Active {
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    /// Other guests download the upload too: its entry names neither the uploader nor their id.
+    #[test]
+    fn upload_entries_do_not_name_the_guest() {
+        let stored = format!(
+            "{UPLOAD_PREFIX}{}",
+            crate::uploads::approved_path(3, "Asha Rao", 12, "IMG_1.jpg")
+        );
+        assert_eq!(entry_path(&stored), "Guest uploads/12-IMG_1.jpg");
+        assert_eq!(entry_path("ceremony/IMG_1.jpg"), "ceremony/IMG_1.jpg");
+    }
 
     #[test]
     fn ids_are_parsed_leniently() {

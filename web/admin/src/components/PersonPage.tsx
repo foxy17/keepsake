@@ -56,14 +56,26 @@ export function PersonPage({ event, person, people, onBack, onChange }: PersonPa
     if (!editing.current) setName(person.name ?? '');
   }, [person.name]);
 
-  async function patch(p: Parameters<typeof api.patchPerson>[2]) {
+  // "One of the couple" as the owner set it, until the list read again agrees (or the server
+  // refuses). Not while a change is on its way: a list read for an earlier change may still agree
+  // with this one by chance and then be replaced.
+  const [couple, setCouple] = useState<boolean | null>(null);
+  useEffect(() => {
+    // Only the value this render saw: an effect that runs late must not drop a newer choice.
+    if (couple !== null && !busy && person.is_couple === couple) setCouple((c) => (c === couple ? null : c));
+  }, [person.is_couple, couple, busy]);
+
+  /** Sends the change; whether the server took it. */
+  async function patch(p: Parameters<typeof api.patchPerson>[2]): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
       await api.patchPerson(event.id, person.id, p);
       onChange();
+      return true;
     } catch (e) {
       setError(errorText(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -112,9 +124,15 @@ export function PersonPage({ event, person, people, onBack, onChange }: PersonPa
               <input
                 type="checkbox"
                 data-testid="person-couple"
-                checked={person.is_couple}
+                checked={couple ?? person.is_couple}
                 disabled={busy}
-                onChange={(e) => void patch({ is_couple: e.currentTarget.checked })}
+                onChange={(e) => {
+                  const on = e.currentTarget.checked;
+                  setCouple(on);
+                  void patch({ is_couple: on }).then((ok) => {
+                    if (!ok) setCouple(null);
+                  });
+                }}
               />
               One of the couple
             </label>

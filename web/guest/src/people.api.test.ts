@@ -1,5 +1,5 @@
 import { ApiError, errorMessage, httpGuestApi, LINK_GONE } from './api';
-import { MOCK_LINK, mockGuestApi } from './mock';
+import { MOCK_DISK_FULL, MOCK_LINK, mockGuestApi } from './mock';
 
 const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1];
 const HEIC_HEAD = [0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63];
@@ -56,6 +56,11 @@ describe('the Phase 2 guest API', () => {
       ['/e/party/api/family/clear', 'POST'],
     ]);
 
+    calls = recordFetch({ name: 'Mia', has_selfie: false, link_label: 'Greta' });
+    expect(await api.attachLink('t0k')).toMatchObject({ link_label: 'Greta' });
+    expect([calls[0].url, calls[0].init?.method]).toEqual(['/e/party/api/link', 'POST']);
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ link: 't0k' });
+
     calls = recordFetch(null);
     await api.notMe(42, true);
     expect(calls[0].url).toBe('/e/party/api/not-me');
@@ -84,6 +89,16 @@ describe('the mock guest API', () => {
     await expect(api.uploadPhoto(jpeg, 'IMG_1.jpg')).resolves.toMatchObject({ used: 1 });
     const heic = new Blob([new Uint8Array(HEIC_HEAD)], { type: 'image/jpeg' });
     await expect(api.uploadPhoto(heic, 'IMG_2.jpg')).rejects.toMatchObject({ status: 415, code: 'unsupported_type' });
+  });
+
+  it('lets a guest who is already in take the live link, and refuses a full disk', async () => {
+    const api = await signedIn();
+    await expect(api.attachLink('gone')).rejects.toMatchObject({ status: 410, code: 'link_gone' });
+    expect(await api.attachLink(MOCK_LINK)).toMatchObject({ name: 'Mia', link_label: 'Photos picked for you' });
+    expect((await api.event()).session?.link_label).toBe('Photos picked for you');
+    await expect(api.photoIds('link', 0)).resolves.toBeTruthy();
+    const jpeg = new Blob([new Uint8Array(JPEG_HEAD)], { type: '' });
+    await expect(api.uploadPhoto(jpeg, MOCK_DISK_FULL)).rejects.toMatchObject({ status: 503, code: 'storage_full' });
   });
 
   it('collapses bursts in All photos and counts every frame', async () => {

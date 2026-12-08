@@ -2,13 +2,14 @@
 
 use pf_core::api::{EyeState, Strictness};
 use pf_core::config::{
-    BLUR_SEVERE_BELOW, BURST_DHASH_MAX, BURST_FACE_COS_MIN, BURST_FACE_IOU_MIN, BURST_GAP_SECS,
-    HIDE_MARGIN,
+    BLUR_MIN_EYE_PX, BLUR_SEVERE_BELOW, BURST_DHASH_MAX, BURST_FACE_COS_MIN, BURST_FACE_IOU_MIN,
+    BURST_GAP_SECS, HIDE_MARGIN,
 };
 use pf_core::types::{BBox, FaceSignals, PhotoId};
 
 use crate::dhash::hamming;
 use crate::eyes::eye_state;
+use crate::pose::eye_distance;
 use crate::score::photo_score;
 use crate::size::iou;
 
@@ -90,11 +91,10 @@ pub fn plan_cleanup(photos: &[BurstPhoto], strictness: Strictness) -> Vec<Cleanu
 
     for (row, p) in rows.iter_mut().zip(photos) {
         if row.burst_id.is_none() {
-            // A lone photo is hidden only when every main subject is severely blurred.
-            row.auto_hidden = !p.faces.is_empty()
-                && p.faces
-                    .iter()
-                    .all(|f| f.signals.blur < BLUR_SEVERE_BELOW[idx]);
+            // A lone photo is hidden only when every main subject is severely blurred (a face
+            // too small for a blur verdict is not).
+            row.auto_hidden =
+                !p.faces.is_empty() && p.faces.iter().all(|f| severely_blurred(&f.signals, idx));
         }
     }
     rows
@@ -130,13 +130,20 @@ fn mark_burst(photos: &[BurstPhoto], rows: &mut [CleanupRow], run: &[usize], idx
     }
 }
 
-/// A main subject has closed eyes or is severely blurred.
+/// A main subject has closed eyes or is severely blurred (see [`severely_blurred`]).
 fn has_fault(p: &BurstPhoto, idx: usize) -> bool {
     p.faces.iter().any(|f| {
         let s = &f.signals;
         eye_state(s.extras.eye_ratio, s.extras.smile, s.yaw, s.pitch) == EyeState::Closed
-            || s.blur < BLUR_SEVERE_BELOW[idx]
+            || severely_blurred(s, idx)
     })
+}
+
+/// The face reads as severely blurred and is large enough for that reading to mean something.
+/// A face whose eyes are under `BLUR_MIN_EYE_PX` apart is upscaled into its aligned crop, which
+/// reads as blur however sharp it is, so it gets no blur verdict.
+fn severely_blurred(s: &FaceSignals, idx: usize) -> bool {
+    eye_distance(&s.landmarks) >= BLUR_MIN_EYE_PX && s.blur < BLUR_SEVERE_BELOW[idx]
 }
 
 /// Whether two photos next to each other in capture order belong to one burst.

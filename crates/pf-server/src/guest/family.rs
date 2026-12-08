@@ -102,7 +102,9 @@ pub(super) async fn family_matches(
         let mut embeddings: Vec<&[f32]> = vec![selfie.as_slice()];
         embeddings.extend(members.iter().map(|m| m.as_slice()));
         let searched = search_all(&state, &event, &embeddings, adjust.unwrap_or(0))?;
-        state.guest_mem.set_allowed(guest, searched.allowed);
+        state
+            .guest_mem
+            .set_allowed_with_family(guest, searched.allowed, searched.family_allowed);
         Ok::<_, pf_core::Error>(searched.matches)
     })
     .await
@@ -247,6 +249,22 @@ mod tests {
             }
         }
         px.selfie(&cookie, GREEN, GREEN, true).await;
+        let g1 = px.id("g1.png");
+        assert!(px.opens(&cookie, g1).await, "the member's photo opens");
+        px.features(EventFeaturesPatch {
+            guest_family: Some(false),
+            ..Default::default()
+        });
+        assert!(
+            !px.opens(&cookie, g1).await,
+            "off closes the member's photos at once, without a list call"
+        );
+        assert!(px.opens(&cookie, px.id("r1.png")).await, "own matches stay");
+        px.features(EventFeaturesPatch {
+            guest_family: Some(true),
+            ..Default::default()
+        });
+        assert!(px.opens(&cookie, g1).await, "on again opens them again");
         px.features(EventFeaturesPatch {
             guest_family: Some(false),
             ..Default::default()
@@ -264,7 +282,6 @@ mod tests {
         assert_eq!(info["guest_family"], false);
         assert!(info["session"].get("family_count").is_none());
         // Off, a member already added stops widening what the guest may open.
-        let g1 = px.id("g1.png");
         px.listed(&cookie, "mine").await;
         assert!(!px.opens(&cookie, g1).await);
     }

@@ -98,6 +98,9 @@ pub const SMILE_SQUINT_ABOVE: f32 = 0.8;
 pub const BLUR_SHARP_AT: f32 = 120.0;
 /// Laplacian variance below which a face is severely blurred: [Strict, Normal, Loose].
 pub const BLUR_SEVERE_BELOW: [f32; 3] = [15.0, 25.0, 40.0];
+/// A face whose eyes are closer than this many pixels in the photo gets no blur verdict: its
+/// aligned crop is upscaled, and upscaling reads as blur. Research default (final review C-I1).
+pub const BLUR_MIN_EYE_PX: f32 = 25.0;
 /// Weights of a face's score: quality, eyes, smile, sharpness.
 pub const SCORE_WEIGHTS: [f32; 4] = [0.40, 0.25, 0.15, 0.20];
 /// Taken off a photo's score when any main subject's eyes are closed.
@@ -119,6 +122,16 @@ pub const UPLOAD_MAX_MB_LIMIT: u32 = 90;
 pub const UPLOAD_BODY_HARD_MAX: usize = 96_000_000;
 /// Uploads being received at once, server-wide. Each holds one tunnel slot for its whole transfer.
 pub const UPLOADS_IN_FLIGHT_MAX: usize = 4;
+/// An event takes no new guest upload while this many wait for the owner.
+pub const UPLOADS_PENDING_EVENT_MAX: u32 = 500;
+/// No guest upload is taken while the data folder's disk has less free space than this.
+pub const UPLOAD_FREE_SPACE_MIN: u64 = 2 * 1024 * 1024 * 1024;
+/// An upload that sends nothing for this long is dropped, freeing its slot.
+pub const UPLOAD_CHUNK_IDLE_SECS: u64 = 30;
+/// After `UPLOAD_SPEED_GRACE_SECS`, an upload whose average speed falls below this many bytes
+/// per second is dropped, so a client that trickles bytes cannot hold a slot.
+pub const UPLOAD_MIN_BYTES_PER_SEC: u64 = 16_384;
+pub const UPLOAD_SPEED_GRACE_SECS: u64 = 30;
 
 // ---------------------------------------------------------------- people (phase 2)
 
@@ -143,6 +156,9 @@ pub const ATTACH_MIN_EYE_PX: f32 = 10.0;
 pub const MERGE_SUGGEST_BELOW: f32 = 0.08;
 /// A correction finds its face again in a re-indexed photo at or above this cosine.
 pub const PIN_REATTACH_MIN: f32 = 0.60;
+/// A correction whose photo path is gone finds its face in another photo (the same picture,
+/// renamed or moved) only at or above this cosine, so a look-alike never takes it.
+pub const PIN_MOVED_COSINE_MIN: f32 = 0.95;
 /// Faces remembered per correction.
 pub const PIN_FACES_PER_ACTION: usize = 20;
 /// Photos with more people than this say nothing about families.

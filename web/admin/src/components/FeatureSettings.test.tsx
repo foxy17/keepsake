@@ -37,10 +37,48 @@ describe('FeatureSettings', () => {
     const input = screen.getByLabelText('Link works until') as HTMLInputElement;
     expect(input.type).toBe('datetime-local');
     fireEvent.change(input, { target: { value: '2027-06-01T18:30' } });
+    fireEvent.blur(input);
     const secs = new Date(2027, 5, 1, 18, 30).getTime() / 1000;
     await waitFor(() => expect(patch).toHaveBeenCalledWith(1, { features: { expires_at: secs } }));
     expect(await screen.findByText('Link end saved.')).toBeTruthy();
     expect(fromLocalInput(input.value)).toBe(secs);
+  });
+
+  it('saves a typed time once, on blur or Enter, never half-typed', async () => {
+    // Today the link ends on 20 Dec 2026; the owner types the month of 20 Jan 2027 first. The
+    // half-typed 20 Jan 2026 is in the past and would close the album if it were saved.
+    const api = mockAdminApi();
+    await show(api, { expires_at: new Date(2026, 11, 20, 18, 30).getTime() / 1000 });
+    const patch = vi.spyOn(api, 'patchEvent');
+    const input = screen.getByLabelText('Link works until') as HTMLInputElement;
+    input.focus();
+    for (const value of ['2026-01-20T18:30', '2027-01-20T18:30']) {
+      fireEvent.input(input, { target: { value } });
+      fireEvent.change(input, { target: { value } });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    const jan = new Date(2027, 0, 20, 18, 30).getTime() / 1000;
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch).toHaveBeenCalledWith(1, { features: { expires_at: jan } });
+    expect(await screen.findByText('Link end saved.')).toBeTruthy();
+
+    // Enter saves too, and the blur after it does not save again.
+    const feb = new Date(2027, 1, 20, 18, 30).getTime() / 1000;
+    fireEvent.input(input, { target: { value: '2027-02-20T18:30' } });
+    fireEvent.change(input, { target: { value: '2027-02-20T18:30' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(1, { features: { expires_at: feb } }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(patch).toHaveBeenCalledTimes(2);
+
+    // A value the field cannot read goes back to the stored time on blur, unsaved.
+    fireEvent.input(input, { target: { value: '' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(fromLocalInput(input.value)).toBe(feb));
+    expect(patch).toHaveBeenCalledTimes(2);
   });
 
   it('Clear sends null', async () => {
@@ -61,6 +99,7 @@ describe('FeatureSettings', () => {
     vi.spyOn(api, 'patchEvent').mockRejectedValue(new ApiError(422, 'invalid', message));
     const input = screen.getByLabelText('Downloads close at') as HTMLInputElement;
     fireEvent.change(input, { target: { value: '2040-01-01T00:00' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(await screen.findByText(`Not saved. ${message}`)).toBeTruthy();
     // The field goes back to what is stored.
     await waitFor(() => expect(input.value).toBe(''));

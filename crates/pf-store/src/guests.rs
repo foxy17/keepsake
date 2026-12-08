@@ -78,6 +78,19 @@ impl Store {
         get_guest(&self.conn(), id)
     }
 
+    /// Makes `link` the person or family link the guest came in through, replacing any other.
+    /// The caller checks that the link is live and the guest's event's. `NotFound` for an
+    /// unknown guest.
+    pub fn set_guest_link(&self, guest: GuestId, link: i64) -> Result<GuestRow> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE guests SET link_id = ?2 WHERE id = ?1",
+            params![guest, link],
+        )
+        .db()?;
+        get_guest(&conn, guest)?.ok_or(Error::NotFound)
+    }
+
     pub fn touch_guest(&self, id: GuestId, now: i64) -> Result<()> {
         self.conn()
             .execute(

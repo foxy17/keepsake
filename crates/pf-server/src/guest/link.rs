@@ -37,9 +37,15 @@ pub(super) fn link_gone() -> ApiError {
     )
 }
 
+/// The event lets links work at all: "Person links allowed" and "People grouping" are both on.
+/// With grouping off the People tab is hidden, so the owner could not see or revoke a link.
+pub(super) fn links_on(event: &EventRow) -> bool {
+    event.features.person_links && event.features.people_enabled
+}
+
 /// Blocking: whether the link `link` of `event` is live.
 pub(super) fn live(store: &Store, event: &EventRow, link: i64) -> pf_core::Result<bool> {
-    Ok(event.features.person_links && store.link_live(link)?)
+    Ok(links_on(event) && store.link_live(link)?)
 }
 
 /// Blocking: the event's live link with this token, if there is one.
@@ -48,7 +54,7 @@ pub(super) fn live_by_token(
     event: &EventRow,
     token: &str,
 ) -> pf_core::Result<Option<LinkRow>> {
-    if !event.features.person_links {
+    if !links_on(event) {
         return Ok(None);
     }
     match store.link_by_token(event.id, token)? {
@@ -238,6 +244,83 @@ mod tests {
             px.ids(&["r1.png", "r2.png", "rg.png"])
         );
         assert_eq!(px.listed(&cookie, "link").await, want);
+    }
+
+    /// `POST /link` with `token` for the session `cookie`.
+    async fn attach(px: &Px, cookie: &str, token: &str) -> axum::response::Response {
+        px.post(cookie, "link", json!({ "link": token })).await
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_guest_takes_a_live_link() {
+        // "Grandma" came in through the general link and never took a selfie; later the hosts
+        // send her a link of her own and she opens it on the same phone.
+        let px = fixture().await;
+        let people = px.people(&[GREEN, BLUE]);
+        let (green, blue) = (people[0], people[1]);
+        px.name(green, "Greta Green");
+        let (link, token) = px.link(LinkKind::Person, green);
+        let cookie = px.enter("Grandma", None).await;
+        let guest = px.guest_id("Grandma");
+        let g1 = px.id("g1.png");
+        assert!(!px.opens(&cookie, g1).await);
+
+        let resp = attach(&px, &cookie, &token).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let info: GuestSessionInfo = serde_json::from_value(body_json(resp).await).unwrap();
+        assert_eq!(info.name, "Grandma");
+        assert_eq!(info.link_label.as_deref(), Some("Greta Green"));
+        assert_eq!(px.guest("Grandma").link_id, Some(link));
+        assert!(px.opens(&cookie, g1).await, "at once, without a list call");
+        assert_eq!(px.listed(&cookie, "link").await, px.link_photos(link));
+        let info = body_json(px.get(&cookie, "event").await).await;
+        assert_eq!(info["session"]["link_label"], "Greta Green");
+        let rows = |px: &Px| {
+            px.app
+                .state
+                .store
+                .query_log(&LogFilter {
+                    event_id: Some(px.ev.id),
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_iter()
+                .filter(|r| r.kind == LogKind::Enter && r.guest_id == Some(guest))
+                .map(|r| r.detail)
+                .collect::<Vec<_>>()
+        };
+        // Newest first: the link's row after the plain entry.
+        assert_eq!(rows(&px), [json!({ "link_id": link }), json!({})]);
+        // The same link again changes nothing and writes no second row.
+        assert_eq!(attach(&px, &cookie, &token).await.status(), StatusCode::OK);
+        assert_eq!(rows(&px).len(), 2);
+
+        // A shared tablet: another live link replaces the first.
+        let (blue_link, blue_token) = px.link(LinkKind::Person, blue);
+        let resp = attach(&px, &cookie, &blue_token).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(px.guest("Grandma").link_id, Some(blue_link));
+        assert_eq!(px.listed(&cookie, "link").await, px.link_photos(blue_link));
+        assert!(
+            !px.opens(&cookie, g1).await,
+            "the first link's photos are gone"
+        );
+
+        // A dead link or an unknown token: 410, and the guest keeps the link they have.
+        px.revoke(link);
+        for t in [token.as_str(), "nope"] {
+            let resp = attach(&px, &cookie, t).await;
+            assert_eq!(resp.status(), StatusCode::GONE, "{t}");
+            assert_eq!(body_json(resp).await["error"], "link_gone");
+        }
+        assert_eq!(px.guest("Grandma").link_id, Some(blue_link));
+
+        // No session: 401, nothing changes.
+        let resp = attach(&px, "", &blue_token).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        // An empty token is not a link.
+        let resp = px.post(&cookie, "link", json!({ "link": " " })).await;
+        assert_eq!(resp.status(), StatusCode::GONE);
     }
 
     #[tokio::test]
@@ -435,6 +518,25 @@ mod tests {
         assert_eq!(px.guest_count(), guests);
         // Turned back on, the same session lists it again.
         px.features(links(true));
+        assert!(px.listed(&cookie, "link").await.contains(&g1));
+        assert!(px.opens(&cookie, g1).await);
+
+        // "People grouping" off: person and family links stop too (the owner cannot see them
+        // in the People tab then).
+        let people = |on| EventFeaturesPatch {
+            people_enabled: Some(on),
+            ..Default::default()
+        };
+        px.features(people(false));
+        assert!(!px.opens(&cookie, g1).await, "at once, without a list call");
+        assert_closed(&px, &cookie, guest, g1).await;
+        let guests = px.guest_count();
+        assert_eq!(
+            px.enter_with("Late", "alpha", Some(&token)).await.status(),
+            StatusCode::GONE
+        );
+        assert_eq!(px.guest_count(), guests);
+        px.features(people(true));
         assert!(px.listed(&cookie, "link").await.contains(&g1));
         assert!(px.opens(&cookie, g1).await);
     }

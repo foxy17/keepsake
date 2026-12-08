@@ -178,6 +178,39 @@ describe('PeoplePanel', () => {
     await waitFor(() => expect(screen.getByTestId('people-ungrouped').textContent).toBe('37 faces are not in any group'));
   });
 
+  it('points to Analyse photos when the faces were never analysed', async () => {
+    // Indexed by an earlier release: faces, no people, and the backfill never ran.
+    const api = mockAdminApi({
+      people: async () => ({ people: [], suggestions: [], families: [], ungrouped_faces: 40, regrouping: false }),
+    });
+    const event = { ...(await api.event(1)), face_count: 40, unanalysed_count: 12 };
+    render(
+      <ApiContext.Provider value={api}>
+        <PeoplePanel event={event} />
+      </ApiContext.Provider>,
+    );
+    expect((await screen.findByTestId('people-empty')).textContent).toBe(
+      'Run Analyse photos on the Indexing tab to group people.',
+    );
+    cleanup();
+
+    // Everything analysed but no faces at all: the plain empty state.
+    render(
+      <ApiContext.Provider value={api}>
+        <PeoplePanel event={{ ...event, face_count: 0, unanalysed_count: 0 }} />
+      </ApiContext.Provider>,
+    );
+    expect((await screen.findByTestId('people-empty')).textContent).toBe(
+      'No people yet. People appear here once the photos are indexed and grouped.',
+    );
+    cleanup();
+
+    // People already, with some photos still to analyse: the hint stays, as a note.
+    await show(mockAdminApi({ event: async (id) => ({ ...(await mockAdminApi().event(id)), unanalysed_count: 3 }) }));
+    await waitFor(() => expect(cards()).toHaveLength(9));
+    expect(screen.getByTestId('people-analyse').textContent).toBe('Run Analyse photos on the Indexing tab to group people.');
+  });
+
   it('opens a person page from a card and comes back', async () => {
     await show();
     await waitFor(() => expect(cards()).toHaveLength(9));

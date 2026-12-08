@@ -205,7 +205,15 @@ Things to know:
   across all guests, and one per guest, so uploads never crowd out guests looking at photos
   on the free link. A guest whose turn has not come yet sees "Waiting for a turn" and the
   photo goes when a slot is free. Each photo can be at most 90 MB, under Cloudflare's 100 MB
-  limit.
+  limit. A photo that arrives very slowly (under 16 KB a second on average, or nothing for 30
+  seconds) is dropped so it does not hold a slot, and the guest can try again.
+- **The album has limits of its own.** It takes no new photo while 500 are waiting for you, or
+  while the disk holding the `data` folder has less than 2 GB free. Guests are told "There is
+  no room for more photos right now." in the second case.
+- **Photos keep their details.** Original files are stored and downloaded exactly as they were
+  sent, with their EXIF details, including the place a phone recorded (GPS) if it did. This is
+  true of guests' photos and of your own photos alike: anyone who may download an original gets
+  them. In a guest's zip, a guest's photo is named by number and file name, not by who sent it.
 
 ## Photo analysis
 
@@ -265,7 +273,12 @@ like this:
 Your corrections are kept. Keepsake regroups by itself after indexing and when you change a
 grouping setting, and **Regroup** starts one by hand. Merges, moved faces, names, hidden people
 and the couple stay as you set them, also after a rescan, and also when a photo was edited and
-indexed again.
+indexed again. Renaming or moving photos in the photo folder keeps them too: a correction whose
+file has a new name finds its face again by how it looks.
+
+If the tab says "Run Analyse photos on the Indexing tab to group people.", the photos were
+indexed by an earlier version of Keepsake. Run **Analyse photos** on the **Indexing** tab once
+and the people appear.
 
 The **People** card in the event's **Event settings** tab holds the settings:
 
@@ -289,7 +302,12 @@ link**. The link is the event's address with a code at the end (`/e/<event>/?k=â
 public link running, **Copy** puts the full address on the clipboard; without it the page shows
 only the part after the address. Whoever opens the link types their name and the event password,
 and then sees that person's photos straight away, with no selfie. They can still take a selfie
-for their own photos, and browse All photos if you allow it.
+for their own photos, and browse All photos if you allow it. Someone who already joined the
+album in the same browser gets the link's photos as soon as they open it, without typing the
+password again; a link opened later replaces an earlier one in that browser.
+
+Guests who open the link see the name you gave the person (or the family) as the title of their
+photos. Choose a name you are happy for them to read.
 
 Keepsake also suggests **Families**: people who are often in photos together, leaving out the
 couple. Until you tick **One of the couple** on two people, Keepsake takes the two people in the
@@ -300,11 +318,11 @@ own, which shows the photos of every member. **Dismiss** the ones that are wrong
   subject. Photos you mark "Not shared" stay out.
 - The number of visits shows next to each link.
 - **Revoke** stops a link at once. A guest who still has the page open is told "This link is no
-  longer active." the next time the page loads the link's photos, and carries on as an ordinary
-  guest. Anyone who opens the link later sees the same sentence and can go on to the album with
+  longer active." within about 15 seconds, and carries on as an ordinary guest. Anyone who opens the link later sees the same sentence and can go on to the album with
   the password.
-- Turning off **Person links allowed** (in the **People** card) stops every person and family
-  link of the event until you turn it on again. A link also stops when the event's link closes
+- Turning off **Person links allowed** or **People grouping** (in the **People** card) stops
+  every person and family link of the event until you turn it on again. A page that is open
+  notices within about 15 seconds. A link also stops when the event's link closes
   or the event is closed.
 - A link follows your corrections. A person merged into another keeps working as the merged
   person.

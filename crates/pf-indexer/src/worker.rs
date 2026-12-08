@@ -151,6 +151,7 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
         return Ok(Step::Abandoned);
     }
     let (_, path) = source_path(&ctx.dir, &ctx.uploads_dir, ctx.event, &work.file.rel_path);
+    let upload = is_upload(&work.file.rel_path);
     let bytes = blocking(move || Ok(std::fs::read(&path)?))
         .await
         .map_err(Failure::Environment)?;
@@ -161,7 +162,7 @@ async fn process(ctx: &Arc<RunCtx>, work: &Work) -> std::result::Result<Step, Fa
         derivs,
         full,
         taken_at,
-    } = blocking(move || Ok(decode(bytes)))
+    } = blocking(move || Ok(decode(bytes, upload)))
         .await
         .map_err(Failure::Content)??;
 
@@ -304,7 +305,16 @@ struct Decoded {
 
 /// Decodes a photo once, then makes its full JPEG copy (HEIC only) and its derivatives from
 /// the same pixels. The source bytes are dropped before the encodes to keep the peak down.
-fn decode(bytes: Vec<u8>) -> std::result::Result<Decoded, Failure> {
+///
+/// An approved guest upload (`upload`) was a JPEG or a PNG when it was taken; one that holds a
+/// HEIC now (swapped on disk) is refused before any decoder runs, so guest bytes never reach
+/// libheif.
+fn decode(bytes: Vec<u8>, upload: bool) -> std::result::Result<Decoded, Failure> {
+    if upload && pf_imaging::sniff_heic(&bytes) {
+        return Err(Failure::Content(Error::Image(
+            "a guest upload that is not a JPEG or PNG".into(),
+        )));
+    }
     let photo = pf_imaging::decode_photo(&bytes, MAX_DECODE_PIXELS).map_err(Failure::Content)?;
     drop(bytes);
     encode(photo)

@@ -1,6 +1,7 @@
 import type {
   ApiErrorBody,
   EnterRequest,
+  LinkAttachRequest,
   EventPublic,
   FamilyInfo,
   GuestPage,
@@ -43,6 +44,11 @@ export interface GuestApi {
   /** `linkToken`: the `k` of a person or family link; the answer then says whether it is live (`link_ok`). */
   event(linkToken?: string): Promise<EventPublic>;
   enter(req: EnterRequest): Promise<GuestSessionInfo>;
+  /**
+   * A guest who is already in opened a live person or family link: it becomes their link (replacing
+   * any other). Rejects with `link_gone` when it is not live.
+   */
+  attachLink(token: string): Promise<GuestSessionInfo>;
   /** `member`: the photo is of a family member, not the guest. */
   uploadSelfie(jpeg: Blob, opts?: { member?: boolean }): Promise<SelfieTicket>;
   selfieStatus(ticket: string): Promise<SelfieStatus>;
@@ -230,6 +236,10 @@ export function httpGuestApi(slug: string): GuestApi {
       return ev;
     },
     enter: (req) => withRetry(() => json(`${base}/enter`, post(req)), isOverloaded),
+    attachLink: (token) => {
+      const body: LinkAttachRequest = { link: token };
+      return withRetry(() => json(`${base}/link`, post(body)), isOverloaded);
+    },
     uploadSelfie: (jpeg, opts) => {
       const form = new FormData();
       form.append('selfie', jpeg, 'selfie.jpg');

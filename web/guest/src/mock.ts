@@ -7,7 +7,9 @@ import { isJpegOrPng } from './lib/uploadQueue';
 // server does). Bursts collapse ("+N similar"): photos 1 to 60 come in bursts of three every
 // ten photos (1-3, 11-13, ...), led by the first frame; the third frame is a hidden shot.
 // Guests may add up to 6 family members. `?k=demo-link` (MOCK_LINK) is a live person link
-// labelled "Photos picked for you"; any other token is dead.
+// labelled "Photos picked for you"; any other token is dead. A guest who is already in takes the
+// link with `attachLink`. A photo named `disk-full.jpg` (MOCK_DISK_FULL) is refused as if the
+// server's disk were nearly full.
 
 const PHOTO_COUNT = 150;
 const MOCK_PASSWORD = 'demo';
@@ -16,6 +18,7 @@ const UPLOAD_MAX_BYTES = 40 * 1024 * 1024;
 const FAMILY_MAX = 6;
 export const MOCK_LINK = 'demo-link';
 const LINK_LABEL = 'Photos picked for you';
+export const MOCK_DISK_FULL = 'disk-full.jpg';
 
 const PALETTES: [string, string, string][] = [
   ['#f6dcc4', '#c4785e', '#8e4b3a'],
@@ -243,6 +246,14 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}, settings: Partia
       session = { name: req.name.trim(), has_selfie: false, ...(viaLink ? { link_label: LINK_LABEL } : {}) };
       return session;
     },
+    async attachLink(token) {
+      await delay(200);
+      if (!session) throw new ApiError(401, 'unauthorized', 'Please sign in again.');
+      if (token !== MOCK_LINK) throw new ApiError(410, 'link_gone', LINK_GONE);
+      viaLink = true;
+      session = { ...session, link_label: LINK_LABEL };
+      return session;
+    },
     async uploadSelfie(_jpeg, opts = {}) {
       await delay(400);
       if (opts.member) {
@@ -310,10 +321,11 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}, settings: Partia
       await delay(150);
       return uploadsInfo();
     },
-    async uploadPhoto(file, _name, opts = {}) {
+    async uploadPhoto(file, name, opts = {}) {
       const { signal, onProgress } = opts;
       if (!event.uploads_open) throw new ApiError(403, 'uploads_off', 'Adding photos is turned off for this album.');
       if (uploadsUsed >= UPLOAD_LIMIT) throw new ApiError(409, 'upload_limit', 'You have added as many photos as this album allows.');
+      if (name === MOCK_DISK_FULL) throw new ApiError(503, 'storage_full', 'There is no room for more photos right now.');
       if (file.size > UPLOAD_MAX_BYTES) throw new ApiError(413, 'too_large', 'This photo is too large.');
       if (!(await isJpegOrPng(file))) {
         throw new ApiError(415, 'unsupported_type', 'Only JPEG and PNG photos can be added.');

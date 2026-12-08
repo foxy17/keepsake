@@ -167,6 +167,27 @@ export function App({ api }: { api: GuestApi | null }) {
     } else setView({ kind: 'landing' });
   }, [forgetLink]);
 
+  /**
+   * A guest who is already in opened a live person or family link (the general link first, their
+   * own later; or a shared tablet): the link becomes theirs, and the gallery opens on its photos.
+   * A link that died in between is then treated like one that was dead from the start.
+   */
+  const takeLink = useCallback(
+    async (ev: EventPublic): Promise<EventPublic> => {
+      const token = linkToken.current;
+      if (!api || !token || !ev.session || ev.link_ok !== true) return ev;
+      try {
+        const session = await api.attachLink(token);
+        stripLinkToken();
+        return { ...ev, session };
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'link_gone') return { ...ev, link_ok: false };
+        return ev;
+      }
+    },
+    [api],
+  );
+
   const load = useCallback(async () => {
     if (!api) {
       setView({ kind: 'message', text: UNKNOWN_LINK });
@@ -174,12 +195,12 @@ export function App({ api }: { api: GuestApi | null }) {
     }
     setView({ kind: 'loading' });
     try {
-      showEvent(await api.event(linkToken.current));
+      showEvent(await takeLink(await api.event(linkToken.current)));
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setView({ kind: 'message', text: UNKNOWN_LINK });
       else setView({ kind: 'message', text: errorMessage(e), retry: true });
     }
-  }, [api, showEvent]);
+  }, [api, showEvent, takeLink]);
 
   useEffect(() => {
     void load();
@@ -194,6 +215,7 @@ export function App({ api }: { api: GuestApi | null }) {
     const timer = setInterval(() => {
       api
         .event(linkToken.current)
+        .then(takeLink)
         .then((ev) => {
           if (!stopped) showEvent(ev);
         })
@@ -204,7 +226,7 @@ export function App({ api }: { api: GuestApi | null }) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [api, closedView, showEvent]);
+  }, [api, closedView, showEvent, takeLink]);
 
   // Read by the session handler, which must not change identity with them.
   const now = useRef({ hasSelfie, event, linkLabel });

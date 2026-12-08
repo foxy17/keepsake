@@ -1174,6 +1174,59 @@ describe('person links', () => {
     expect(window.location.search).toBe('');
   });
 
+  it('a guest who is already in takes a live link and lands on its photos', async () => {
+    // "Grandma": in through the general link without a selfie, then her own link on the same phone.
+    openWithLink('tok-grandma');
+    const event = vi.fn(async (k?: string) => ({
+      ...baseEvent,
+      session: { name: 'Grandma', has_selfie: false },
+      ...(k ? { link_ok: true } : {}),
+    }));
+    const attachLink = vi.fn(async () => ({ name: 'Grandma', has_selfie: false, link_label: 'Greta Green' }));
+    const photos = vi.fn(async (q: { scope: string }) => (q.scope === 'link' ? page([4, 5]) : page([1, 2, 3])));
+    const first = render(<App api={mockGuestApi({ event, attachLink, photos })} />);
+    expect(await screen.findAllByTestId('photo-tile')).toHaveLength(2);
+    expect(attachLink).toHaveBeenCalledWith('tok-grandma');
+    expect(screen.getByTestId('tab-link').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('tab-link').textContent).toContain('Greta Green');
+    expect(window.location.search).toBe('');
+    first.unmount();
+
+    // A shared tablet that holds another link's session: the new link replaces it.
+    openWithLink('tok-other');
+    const other = vi.fn(async (k?: string) => ({
+      ...baseEvent,
+      session: { name: 'Grandpa', has_selfie: true, link_label: 'Grandpa' },
+      ...(k ? { link_ok: true } : {}),
+    }));
+    const replace = vi.fn(async () => ({ name: 'Grandpa', has_selfie: true, link_label: 'Greta Green' }));
+    const second = render(<App api={mockGuestApi({ event: other, attachLink: replace, photos })} />);
+    await waitFor(() => expect(screen.getByTestId('tab-link').textContent).toContain('Greta Green'));
+    expect(replace).toHaveBeenCalledWith('tok-other');
+    expect(screen.getByTestId('tab-link').getAttribute('aria-selected')).toBe('true');
+    second.unmount();
+
+    // Revoked between the two requests: said once, and the visit goes on as before.
+    openWithLink('tok-raced');
+    const raced = vi.fn(async () => {
+      throw new ApiError(410, 'link_gone', LINK_GONE);
+    });
+    render(
+      <App
+        api={mockGuestApi({
+          event: async (k?: string) => ({ ...baseEvent, ...signedIn, ...(k ? { link_ok: true } : {}) }),
+          attachLink: raced,
+          photos: async () => page([1, 2]),
+        })}
+      />,
+    );
+    expect(await screen.findAllByTestId('photo-tile')).toHaveLength(2);
+    expect(raced).toHaveBeenCalled();
+    expect(screen.getByRole('status').textContent).toBe(LINK_GONE);
+    expect(screen.queryByTestId('tab-link')).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
   it('a dead link does not stop a guest who is already in', async () => {
     // With a selfie: the gallery, the sentence once as a toast, and the token gone from the address.
     openWithLink('gone');

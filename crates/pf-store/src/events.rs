@@ -185,9 +185,10 @@ impl Store {
     }
 
     /// Applies the `Some` fields of `u`. A new password hash bumps `password_version`, which
-    /// invalidates guest sessions created under the old password. A change of `cleanup` or
-    /// `cleanup_strictness` adds one to `exclusion_rev`, so open guest pages reload their lists
-    /// on their next heartbeat. Unknown id is `NotFound`.
+    /// invalidates guest sessions created under the old password. A change of `cleanup`,
+    /// `cleanup_strictness`, `person_links`, `guest_family` or `people_enabled` adds one to
+    /// `exclusion_rev`, so open guest pages reload their lists on their next heartbeat (and meet
+    /// a refusal when access went away). Unknown id is `NotFound`.
     pub fn update_event(&self, id: EventId, u: EventUpdate) -> Result<EventRow> {
         let mut conn = self.conn();
         let tx = conn.transaction().db()?;
@@ -237,11 +238,20 @@ impl Store {
         if let Some(theme) = u.theme {
             ev.theme = theme;
         }
-        let cleanup_before = (ev.features.cleanup, ev.features.cleanup_strictness);
+        let access = |f: &EventFeatures| {
+            (
+                f.cleanup,
+                f.cleanup_strictness,
+                f.person_links,
+                f.guest_family,
+                f.people_enabled,
+            )
+        };
+        let before = access(&ev.features);
         if let Some(p) = u.features {
             apply_features(&mut ev.features, p);
         }
-        if (ev.features.cleanup, ev.features.cleanup_strictness) != cleanup_before {
+        if access(&ev.features) != before {
             tx.execute(
                 "UPDATE events SET exclusion_rev = exclusion_rev + 1 WHERE id = ?1",
                 [id],

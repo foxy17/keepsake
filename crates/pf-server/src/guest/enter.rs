@@ -1,6 +1,7 @@
 //! `POST /enter`: name, optional contact and the event password give a session cookie. With
 //! `link` (the `?k=` token of a person or family link), the guest row remembers the link and
-//! its photos may be opened at once ([`super::link`]).
+//! its photos may be opened at once ([`super::link`]). `POST /link` does the same for a guest who
+//! is already in.
 
 use std::time::{Duration, Instant};
 
@@ -9,13 +10,13 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum_extra::extract::cookie::SignedCookieJar;
-use pf_core::api::{EnterRequest, EventStatus, GuestSessionInfo, LogKind};
+use pf_core::api::{EnterRequest, EventStatus, GuestSessionInfo, LinkAttachRequest, LogKind};
 use pf_core::config::{FAIL_WINDOW_SECS, PW_FAIL_LIMIT};
 use pf_store::NewGuest;
 use serde_json::json;
 
 use super::{SlugPath, invalid, log};
-use crate::auth::{AttemptLock, guest_cookie, new_token, verify_limited};
+use crate::auth::{AttemptLock, GuestSession, guest_cookie, new_token, verify_limited};
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
@@ -180,6 +181,56 @@ pub(super) async fn enter(
             link_label,
         }),
     ))
+}
+
+/// `POST /link`: a guest who is already in opens a person or family link on the same browser
+/// (the general album link first, their own link later; or a shared tablet). While the link is
+/// live it becomes the guest's link, replacing any other, with an access-log row and its photo
+/// set at once, exactly as if they had entered through it. 410 `link_gone` when it is not live
+/// (the guest keeps what they had). The same link again changes nothing.
+pub(super) async fn attach_link(
+    State(state): State<AppState>,
+    session: GuestSession,
+    client: ClientInfo,
+    body: Result<Json<LinkAttachRequest>, JsonRejection>,
+) -> ApiResult<Json<GuestSessionInfo>> {
+    let Json(req) = body.map_err(|_| invalid("Send the link."))?;
+    let token = req.link.trim().to_string();
+    let event = session.event.clone();
+    let guest = session.guest.id;
+    let found = db(&state, move |s| {
+        if token.is_empty() {
+            return Ok(None);
+        }
+        let Some(link) = super::link::live_by_token(s, &event, &token)? else {
+            return Ok(None);
+        };
+        let set = super::link::photo_set(s, &event, link.id)?;
+        let label = super::link::live_label(s, &event, Some(link.id))?;
+        Ok(Some((link.id, set, label)))
+    })
+    .await?;
+    let (link, (ids, stamp), link_label) = found.ok_or_else(super::link::link_gone)?;
+    if session.guest.link_id != Some(link) {
+        db(&state, move |s| s.set_guest_link(guest, link)).await?;
+        let entry = super::log_entry(
+            session.event.id,
+            Some(guest),
+            LogKind::Enter,
+            json!({ "link_id": link }),
+            &client,
+        );
+        log(&state, entry).await;
+    }
+    state.guest_mem.set_link_allowed_at(guest, ids, stamp);
+    Ok(Json(GuestSessionInfo {
+        has_selfie: state.guest_mem.selfie(guest).is_some(),
+        family_count: Some(state.guest_mem.family(guest).len())
+            .filter(|&n| n > 0 && session.event.features.guest_family)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+        name: session.guest.name,
+        link_label,
+    }))
 }
 
 /// 429 `rate_limited` for the shared (IP, event) password limit. Everyone on the venue Wi-Fi

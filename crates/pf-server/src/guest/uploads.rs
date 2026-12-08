@@ -14,12 +14,17 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use axum::extract::multipart::MultipartRejection;
 use axum::extract::{Json, Multipart, State};
 use axum::http::StatusCode;
-use pf_core::api::{GuestUploads, LogKind, UploadReceipt};
-use pf_core::config::{MAX_DECODE_PIXELS, THUMB_LONG_EDGE, THUMB_QUALITY, TUNNEL_INFLIGHT_SOFT};
+use pf_core::api::{GuestUploads, LogKind, UploadReceipt, UploadStatus};
+use pf_core::config::{
+    MAX_DECODE_PIXELS, THUMB_LONG_EDGE, THUMB_QUALITY, TUNNEL_INFLIGHT_SOFT,
+    UPLOAD_CHUNK_IDLE_SECS, UPLOAD_FREE_SPACE_MIN, UPLOAD_MIN_BYTES_PER_SEC,
+    UPLOAD_SPEED_GRACE_SECS, UPLOADS_PENDING_EVENT_MAX,
+};
 use pf_core::sources::pending_dir;
 use pf_store::{EventRow, NewUpload};
 use serde_json::json;
@@ -58,6 +63,24 @@ fn upload_limit(n: u32) -> ApiError {
         StatusCode::CONFLICT,
         "upload_limit",
         format!("You have added the most photos this album allows ({n})."),
+    )
+}
+
+/// 409 `upload_limit` for the whole event: as many uploads wait for the owner as it takes.
+fn event_full() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "upload_limit",
+        "This album has as many photos waiting as it can take. Please try again later.",
+    )
+}
+
+/// 503 `storage_full`: the data folder's disk is nearly full.
+fn storage_full() -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "storage_full",
+        "There is no room for more photos right now.",
     )
 }
 
@@ -122,7 +145,8 @@ pub(super) async fn info(
 
 /// `POST /uploads`: one photo, as a multipart part named `photo`. The checks run in this order:
 /// session, uploads on, uploads open, the free link's budget, the upload slots, the guest's
-/// count, then the content (type, size, a full decode).
+/// count, the event's waiting uploads (`UPLOADS_PENDING_EVENT_MAX`), the disk's free space
+/// (`UPLOAD_FREE_SPACE_MIN`), then the content (type, size, a full decode).
 pub(super) async fn receive(
     State(state): State<AppState>,
     session: GuestSession,
@@ -161,6 +185,21 @@ pub(super) async fn receive(
     let used = db(&state, move |s| s.count_guest_uploads(guest_id)).await?;
     if used >= limit {
         return Err(upload_limit(limit));
+    }
+    // Every correct `/enter` makes a fresh guest with a fresh allowance, so the event and the
+    // disk have ceilings of their own, checked before any file is made.
+    let event_id = event.id;
+    let waiting = db(&state, move |s| {
+        s.count_uploads(event_id, UploadStatus::Pending)
+    })
+    .await?;
+    if waiting >= UPLOADS_PENDING_EVENT_MAX {
+        return Err(event_full());
+    }
+    let room = state.upload_gate.free_space(&state.cfg.data_dir);
+    if room.is_some_and(|free| free < UPLOAD_FREE_SPACE_MIN) {
+        tracing::warn!("guest upload refused: the data folder's disk has {room:?} bytes free");
+        return Err(storage_full());
     }
 
     let mut multipart = multipart.map_err(|_| no_photo())?;
@@ -283,9 +322,9 @@ async fn receive_part(
     pending: &Path,
     event: &EventRow,
 ) -> ApiResult<Received> {
-    let unreadable = |_| invalid("The photo could not be received. Please try again.");
     let max = max_bytes(event);
-    while let Some(mut field) = multipart.next_field().await.map_err(unreadable)? {
+    let mut pace = Pace::new();
+    while let Some(mut field) = pace.read(multipart.next_field()).await? {
         if field.name() != Some("photo") {
             continue;
         }
@@ -294,8 +333,9 @@ async fn receive_part(
         // Created once the first bytes have passed the sniff.
         let mut out: Option<(PartFile, tokio::fs::File, &'static str)> = None;
         let mut size = 0u64;
-        while let Some(chunk) = field.chunk().await.map_err(unreadable)? {
+        while let Some(chunk) = pace.read(field.chunk()).await? {
             size += chunk.len() as u64;
+            pace.bytes = size;
             if size > max {
                 return Err(too_large(event.features.upload_max_mb));
             }
@@ -324,6 +364,47 @@ async fn receive_part(
         });
     }
     Err(no_photo())
+}
+
+/// How fast a request body arrives: it must not go quiet for `UPLOAD_CHUNK_IDLE_SECS`, and
+/// after `UPLOAD_SPEED_GRACE_SECS` its average must stay at `UPLOAD_MIN_BYTES_PER_SEC` or more.
+/// Either way a slow or stalled client cannot hold an upload slot.
+struct Pace {
+    start: tokio::time::Instant,
+    /// Photo bytes received so far.
+    bytes: u64,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            start: tokio::time::Instant::now(),
+            bytes: 0,
+        }
+    }
+
+    /// When the next read must have answered: the idle limit, or the moment the average speed
+    /// would fall below the minimum, whichever is first.
+    fn deadline(&self) -> tokio::time::Instant {
+        let idle = tokio::time::Instant::now() + Duration::from_secs(UPLOAD_CHUNK_IDLE_SECS);
+        let earned = Duration::from_secs_f64(self.bytes as f64 / UPLOAD_MIN_BYTES_PER_SEC as f64)
+            .max(Duration::from_secs(UPLOAD_SPEED_GRACE_SECS));
+        idle.min(self.start + earned)
+    }
+
+    /// One read of the request body. A read that does not answer by [`Self::deadline`] drops
+    /// the request like an unreadable one (422 `invalid`); the part file goes with it.
+    async fn read<T, E>(
+        &self,
+        read: impl std::future::Future<Output = Result<T, E>>,
+    ) -> ApiResult<T> {
+        match tokio::time::timeout_at(self.deadline(), read).await {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(_)) | Err(_) => Err(invalid(
+                "The photo could not be received. Please try again.",
+            )),
+        }
+    }
 }
 
 /// Sniffs `head`, then creates the part file (and the pending folder) and writes `head` to it.
@@ -1106,5 +1187,204 @@ mod tests {
         .await;
         let resp = upload(&app.local, "alpha", &cookie, "a.jpg", &photo).await;
         assert_eq!(resp.status(), StatusCode::CREATED);
+    }
+
+    /// Adds `n` pending uploads by `guest` straight to the store.
+    fn waiting(app: &TestApp, ev: &EventRow, guest: GuestId, n: u32) {
+        for i in 0..n {
+            app.state
+                .store
+                .insert_upload(pf_store::NewUpload {
+                    event_id: ev.id,
+                    guest_id: guest,
+                    guest_name: "Someone".into(),
+                    file_name: format!("{i}.jpg"),
+                    ext: "jpg".into(),
+                    file_size: 10,
+                    width: 8,
+                    height: 8,
+                    created_at: now(),
+                })
+                .unwrap();
+        }
+    }
+
+    /// Every correct `/enter` makes a fresh guest with a fresh allowance, so the event as a
+    /// whole has a ceiling too.
+    #[tokio::test]
+    async fn the_event_takes_at_most_500_waiting_uploads() {
+        let (app, ev, cookie, _) = alpha().await;
+        let (_, other) = guest(&app, "Someone").await;
+        waiting(
+            &app,
+            &ev,
+            other,
+            pf_core::config::UPLOADS_PENDING_EVENT_MAX - 1,
+        );
+        let photo = jpeg(16, 16);
+        let resp = upload(&app.public, "alpha", &cookie, "a.jpg", &photo).await;
+        assert_eq!(resp.status(), StatusCode::CREATED, "the 500th is taken");
+        let before = names_in(&pending(&app, &ev));
+        assert_refused(
+            upload(&app.public, "alpha", &cookie, "b.jpg", &photo).await,
+            StatusCode::CONFLICT,
+            "upload_limit",
+            "This album has as many photos waiting as it can take. Please try again later.",
+        )
+        .await;
+        assert_eq!(
+            names_in(&pending(&app, &ev)),
+            before,
+            "no part file was made"
+        );
+        assert_eq!(app.state.upload_gate.in_flight(), 0);
+    }
+
+    #[tokio::test]
+    async fn uploads_stop_while_the_data_folder_is_nearly_full() {
+        let (app, ev, cookie, guest) = alpha().await;
+        let photo = jpeg(16, 16);
+        app.state
+            .upload_gate
+            .set_free_space(|_| Some(pf_core::config::UPLOAD_FREE_SPACE_MIN - 1));
+        assert_refused(
+            upload(&app.public, "alpha", &cookie, "a.jpg", &photo).await,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage_full",
+            "There is no room for more photos right now.",
+        )
+        .await;
+        assert!(names_in(&pending(&app, &ev)).is_empty(), "no part file");
+        assert_eq!(app.state.store.count_guest_uploads(guest).unwrap(), 0);
+        assert_eq!(app.state.upload_gate.in_flight(), 0);
+
+        // Room again, or a disk that cannot say: taken.
+        app.state
+            .upload_gate
+            .set_free_space(|_| Some(pf_core::config::UPLOAD_FREE_SPACE_MIN));
+        let resp = upload(&app.public, "alpha", &cookie, "a.jpg", &photo).await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        app.state.upload_gate.set_free_space(|_| None);
+        let resp = upload(&app.public, "alpha", &cookie, "b.jpg", &photo).await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+    }
+
+    /// The real check reads the disk the data folder is on.
+    #[test]
+    fn free_space_is_read_from_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let free = crate::uploads::free_space(dir.path()).expect("a size");
+        assert!(free > 0);
+        assert_eq!(
+            crate::uploads::free_space(&dir.path().join("missing")),
+            None
+        );
+    }
+
+    /// A guest whose bytes stop coming gives the slot back after `UPLOAD_CHUNK_IDLE_SECS`
+    /// without a chunk, even when what it sent so far earned more time at the minimum speed
+    /// (2 MiB is two minutes at 16 KiB/s).
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_upload_frees_its_slot() {
+        let (app, ev, cookie, guest) = alpha().await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<Bytes, std::io::Error>>();
+        let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        });
+        let mut head = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"photo\"; \
+             filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+        )
+        .into_bytes();
+        head.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0]);
+        head.resize(head.len() + 2 * 1024 * 1024, 0);
+        tx.send(Ok(Bytes::from(head))).unwrap();
+        let req = post("/e/alpha/api/uploads", &cookie, Body::from_stream(stream));
+        let router = app.public.clone();
+        let task = tokio::spawn(async move { call(&router, req).await });
+        let dir = pending(&app, &ev);
+        // Time stands still here unless every task waits, so the part file appears long before
+        // the idle limit (and if it did not, the end state below is the same).
+        while !task.is_finished() && !names_in(&dir).iter().any(|n| n.ends_with(".part")) {
+            tokio::task::yield_now().await;
+        }
+        let limit = std::time::Duration::from_secs(pf_core::config::UPLOAD_CHUNK_IDLE_SECS + 1);
+        let resp = tokio::time::timeout(limit, task)
+            .await
+            .expect("the request ends at the idle limit")
+            .unwrap();
+        assert_refused(
+            resp,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid",
+            "The photo could not be received. Please try again.",
+        )
+        .await;
+        assert_eq!(app.state.upload_gate.in_flight(), 0);
+        assert!(names_in(&dir).is_empty(), "{:?}", names_in(&dir));
+        assert_eq!(app.state.store.count_guest_uploads(guest).unwrap(), 0);
+        drop(tx);
+    }
+
+    /// A client that sends one byte just inside the idle limit, again and again, is cut off once
+    /// its average falls below `UPLOAD_MIN_BYTES_PER_SEC` after the grace period.
+    #[tokio::test(start_paused = true)]
+    async fn a_trickling_upload_is_cut_off() {
+        use pf_core::config::{
+            UPLOAD_CHUNK_IDLE_SECS, UPLOAD_MIN_BYTES_PER_SEC, UPLOAD_SPEED_GRACE_SECS,
+        };
+        let (app, ev, cookie, guest) = alpha().await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<Bytes, std::io::Error>>();
+        let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        });
+        let mut head = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"photo\"; \
+             filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+        )
+        .into_bytes();
+        head.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0]);
+        head.resize(head.len() + 64 * 1024, 0);
+        tx.send(Ok(Bytes::from(head))).unwrap();
+        let req = post("/e/alpha/api/uploads", &cookie, Body::from_stream(stream));
+        let router = app.public.clone();
+        let started = tokio::time::Instant::now();
+        let task = tokio::spawn(async move { call(&router, req).await });
+        // One byte every `UPLOAD_CHUNK_IDLE_SECS - 1` seconds: never idle for long enough.
+        let trickle = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(UPLOAD_CHUNK_IDLE_SECS - 1))
+                    .await;
+                if tx.send(Ok(Bytes::from_static(&[0]))).is_err() {
+                    break;
+                }
+            }
+        });
+        // 64 KiB at 16 KiB/s is 4 s of credit: the grace period decides, so the request ends
+        // within the grace period plus one trickle step.
+        let limit =
+            std::time::Duration::from_secs(UPLOAD_SPEED_GRACE_SECS + UPLOAD_CHUNK_IDLE_SECS);
+        const { assert!(64 * 1024 / UPLOAD_MIN_BYTES_PER_SEC < UPLOAD_SPEED_GRACE_SECS) };
+        let resp = tokio::time::timeout(limit, task)
+            .await
+            .expect("a trickle is cut off")
+            .unwrap();
+        assert!(
+            started.elapsed() >= std::time::Duration::from_secs(UPLOAD_SPEED_GRACE_SECS),
+            "not before the grace period: {:?}",
+            started.elapsed()
+        );
+        assert_refused(
+            resp,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid",
+            "The photo could not be received. Please try again.",
+        )
+        .await;
+        assert_eq!(app.state.upload_gate.in_flight(), 0);
+        let dir = pending(&app, &ev);
+        assert!(names_in(&dir).is_empty(), "{:?}", names_in(&dir));
+        assert_eq!(app.state.store.count_guest_uploads(guest).unwrap(), 0);
+        trickle.abort();
     }
 }
