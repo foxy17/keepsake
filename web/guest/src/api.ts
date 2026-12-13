@@ -39,6 +39,7 @@ export interface PhotosRequest {
   adjust: number;
   showHidden?: boolean;
   ungrouped?: boolean;
+  best?: boolean;
 }
 
 export interface GuestApi {
@@ -54,7 +55,7 @@ export interface GuestApi {
   uploadSelfie(jpeg: Blob, opts?: { member?: boolean }): Promise<SelfieTicket>;
   selfieStatus(ticket: string): Promise<SelfieStatus>;
   photos(q: PhotosRequest): Promise<PhotoPage>;
-  photoIds(scope: Scope, adjust: number, showHidden?: boolean, ungrouped?: boolean): Promise<PhotoIds>;
+  photoIds(scope: Scope, adjust: number, showHidden?: boolean, ungrouped?: boolean, best?: boolean): Promise<PhotoIds>;
   /** How many family members the guest added, and how many they may. */
   family(): Promise<FamilyInfo>;
   /** Forgets every family member the guest added. */
@@ -249,14 +250,16 @@ export function httpGuestApi(slug: string): GuestApi {
     },
     // The selfie screen polls every second and backs off on its own.
     selfieStatus: (ticket) => json(`${base}/selfie/${encodeURIComponent(ticket)}`),
-    photos: ({ scope, offset, limit, adjust, showHidden, ungrouped }) => {
+    photos: ({ scope, offset, limit, adjust, showHidden, ungrouped, best }) => {
       const q = new URLSearchParams({ scope, offset: `${offset}`, limit: `${limit}`, adjust: `${adjust}` });
+      if (best) q.set('best', 'true');
       if (ungrouped) q.set('ungrouped', 'true');
       if (showHidden !== undefined) q.set('show_hidden', `${showHidden}`);
       return get(`${base}/photos?${q}`);
     },
-    photoIds: (scope, adjust, showHidden, ungrouped) => {
+    photoIds: (scope, adjust, showHidden, ungrouped, best) => {
       const q = new URLSearchParams({ scope, adjust: `${adjust}` });
+      if (best) q.set('best', 'true');
       if (ungrouped) q.set('ungrouped', 'true');
       if (showHidden !== undefined) q.set('show_hidden', `${showHidden}`);
       return get(`${base}/photo-ids?${q}`);

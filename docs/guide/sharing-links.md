@@ -17,11 +17,11 @@ Cloudflare connector (`cloudflared`) into its `data` folder.
 
 Things to know:
 
-- **The link changes every time Keepsake restarts** (or you stop and start the link).
+- **The Quick Tunnel link changes every time Keepsake restarts** (or you stop and start the link).
   The address looks like `https://some-random-words.trycloudflare.com/e/your-event/`. When it
   changes, the Sharing tab shows "Your public link changed since you last shared it". Send
   the new link to your guests.
-- **The link only works while the black Keepsake window is open** and your computer is
+- **The link only works while Keepsake is running** and your computer is
   awake and online. Turn off sleep while guests are using it
   (Settings > System > Power & battery > Screen and sleep).
 - **Event settings → Clear password** signs current guests out and lets anyone with the
@@ -60,10 +60,19 @@ Things to know:
 
 ## A permanent link (optional, manual)
 
-If you want a link that never changes, for example `https://photos.yourname.com`, you need a
-domain name. Keepsake doesn't set this up for you; pick one of these. Either way, point it
-at the **guest port, 8471** (the dashboard port, 8470, should stay private), and don't also
-use **Start public link**.
+To keep printed QR codes working after a restart, use a permanent HTTPS address.
+An old [Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+address expires when the connector stops.
+
+1. Set up one of the routes below to the **guest port** shown in Sharing (default 8471).
+   Keep the dashboard port private. Configure your tunnel or proxy to restart with the computer.
+2. Open **Sharing → Permanent domain for all events**. Enter just the HTTPS origin,
+   for example `https://photos.yourname.com`, and choose **Save domain**.
+3. Test an event link from a different network before sending it out. Keepsake remembers
+   the domain and uses it for links, invitations and QR codes across all events.
+   Saving a domain does not configure DNS or start a named tunnel.
+4. Use **Clear domain** to switch back to temporary links. This does not stop your
+   external tunnel or reverse proxy.
 
 ### Option 1: a Cloudflare named tunnel
 

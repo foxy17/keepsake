@@ -80,6 +80,19 @@ describe('SharePanel link states', () => {
 });
 
 describe('SharePanel invite', () => {
+  it('uses the saved domain for links, QR and invitations with the temporary tunnel stopped', async () => {
+    const api = mockAdminApi();
+    await show(api);
+    fireEvent.input(await screen.findByLabelText('Permanent HTTPS domain'), { target: { value: 'https://photos.example.org/' } });
+    fireEvent.click(screen.getByText('Save domain'));
+    const link = 'https://photos.example.org/e/asha-rohan/';
+    expect((await screen.findByTestId('share-link')).textContent).toBe(link);
+    expect(screen.getByTestId('share-qr').getAttribute('data-value')).toBe(link);
+    expect(screen.getByTestId('share-invite-text').textContent).toContain(link);
+    fireEvent.click(screen.getByText('Clear domain'));
+    await waitFor(() => expect(screen.queryByTestId('share-link')).toBeNull());
+  });
+
   it('shares a PNG with the public link and acknowledges the link', async () => {
     const share = vi.fn(async (_data: ShareData) => {});
     vi.stubGlobal('navigator', { canShare: () => true, share });

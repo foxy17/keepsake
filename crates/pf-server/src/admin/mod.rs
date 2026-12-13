@@ -52,6 +52,7 @@ pub fn router() -> Router<AppState> {
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
         .route("/pick-folder", post(folder::pick))
+        .route("/folders", post(folder::list))
         .route("/events", get(events::list).post(events::create))
         .route(
             "/events/{id}",
@@ -96,6 +97,7 @@ pub fn router() -> Router<AppState> {
         .route("/events/{id}/links/{lid}/revoke", post(links::revoke))
         .route("/events/{id}/photos/unhide", post(cleanup::unhide))
         .route("/tunnel", get(tunnel::status).post(tunnel::command))
+        .route("/tunnel/origin", post(tunnel::set_origin))
         .route("/tunnel/ack", post(tunnel::ack))
         .route("/live", get(live::live))
         .route("/guests", get(guests::list))

@@ -128,15 +128,15 @@ function linkIds(): number[] {
  * photo) or else the first listed; `similar` holds the rest in list order. A tile sits where its
  * lead sorts in the list.
  */
-function collapse(ids: number[], score: (id: number) => number | null, mode: EventPublic['cleanup'], own: boolean, showHidden: boolean, ungrouped: boolean) {
+function collapse(ids: number[], score: (id: number) => number | null, mode: EventPublic['cleanup'], own: boolean, showHidden: boolean, ungrouped: boolean, best: boolean) {
   const hiding = mode === 'collapse_hide' && !own;
   const hidden = new Set(
     hiding
       ? ids.filter((id) => isHiddenShot(id) && ids.some((o) => burstOf(o) === burstOf(id) && !isHiddenShot(o)))
       : [],
   );
-  const rows = showHidden ? ids : ids.filter((id) => !hidden.has(id));
-  const collapsing = !ungrouped && mode !== undefined && mode !== 'off';
+  const rows = !best && showHidden ? ids : ids.filter((id) => !hidden.has(id));
+  const collapsing = best || (!ungrouped && mode !== undefined && mode !== 'off');
   const groups: number[][] = [];
   const groupOf = new Map<number, number[]>();
   for (const id of rows) {
@@ -161,10 +161,11 @@ function collapse(ids: number[], score: (id: number) => number | null, mode: Eve
       const lead = group.find((id) => id === burstOf(id)) ?? group[0];
       const tile = toItem(lead);
       const rest = group.filter((id) => id !== lead);
-      if (rest.length > 0) tile.similar = rest.map(toItem);
+      if (!best && rest.length > 0) tile.similar = rest.map(toItem);
       return tile;
     })
     .sort((a, b) => position.get(a.id)! - position.get(b.id)!);
+  if (best) return { tiles, hiddenCount: 0, allCount: tiles.length };
   return { tiles, hiddenCount: hidden.size, allCount: ids.length };
 }
 
@@ -278,21 +279,21 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}, settings: Partia
       if (polls === 5 && session) session = { ...session, has_selfie: true };
       return { state: 'done', match_count: addingMember ? familyIds(0).length : mineIds(0).length };
     },
-    async photos({ scope, offset, limit, adjust, showHidden = false, ungrouped = false }): Promise<PhotoPage> {
+    async photos({ scope, offset, limit, adjust, showHidden = false, ungrouped = false, best = false }): Promise<PhotoPage> {
       await delay(300);
       const ids = listIds(scope, adjust);
-      const { tiles, hiddenCount, allCount } = collapse(ids, score(scope, ids), event.cleanup, own(scope), showHidden, ungrouped);
+      const { tiles, hiddenCount, allCount } = collapse(ids, score(scope, ids), event.cleanup, own(scope), showHidden, ungrouped, best);
       const slice = tiles.slice(offset, offset + limit);
       const end = offset + slice.length;
       const page: PhotoPage = { items: slice, total: tiles.length, next_offset: end < tiles.length ? end : null };
       if (event.cleanup !== undefined && event.cleanup !== 'off') Object.assign(page, { hidden_count: hiddenCount, all_count: allCount });
       return page;
     },
-    async photoIds(scope, adjust, showHidden = false, ungrouped = false) {
+    async photoIds(scope, adjust, showHidden = false, ungrouped = false, best = false) {
       await delay(200);
       const ids = listIds(scope, adjust);
-      if (own(scope)) return { ids };
-      return { ids: collapse(ids, () => null, event.cleanup, false, showHidden, ungrouped).tiles.map((t) => t.id) };
+      if (!best && own(scope)) return { ids };
+      return { ids: collapse(ids, () => null, event.cleanup, own(scope), showHidden, ungrouped, best).tiles.map((t) => t.id) };
     },
     async family() {
       await delay(100);

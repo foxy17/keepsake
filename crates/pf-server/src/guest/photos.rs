@@ -25,7 +25,6 @@ use pf_core::api::{CleanupMode, PhotoIds, PhotoItem, PhotoPage, PhotosQuery, Sco
 use pf_core::config::{PAGE_DEFAULT, PAGE_MAX};
 use pf_core::types::PhotoId;
 use pf_search::PhotoMatch;
-use serde::Deserialize;
 
 use super::collapse::{Collapsed, collapse, to_item};
 use super::family::family_matches;
@@ -52,27 +51,6 @@ fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// The event's whole shared list, collapsed (403 when "All photos" is off).
-async fn all_tiles(
-    state: &AppState,
-    session: &GuestSession,
-    show_hidden: bool,
-    ungrouped: bool,
-) -> ApiResult<Collapsed> {
-    if !session.event.allow_all_photos {
-        return Err(all_photos_disabled());
-    }
-    let event = session.event.id;
-    let rows = db(state, move |s| s.list_shared_cleanup(event)).await?;
-    Ok(collapse(
-        rows,
-        session.event.features.cleanup,
-        false,
-        show_hidden,
-        ungrouped,
-    ))
-}
-
 /// The guest's own matches for `scope` (`mine`, `family` or `together`), without their "Not me"
 /// photos, best score first.
 async fn own_matches(
@@ -89,23 +67,59 @@ async fn own_matches(
     without_not_me(state, session, matches).await
 }
 
-/// The link's photos, collapsed like `all` (404 without a link, 410 `link_gone`).
-async fn link_tiles(
+/// Apply the view to the complete authorised list before paging or selecting all.
+async fn listing(
     state: &AppState,
     session: &GuestSession,
-    show_hidden: bool,
-    ungrouped: bool,
-) -> ApiResult<Collapsed> {
-    let ids: Vec<PhotoId> = link_photos(state, session).await?;
+    q: &PhotosQuery,
+) -> ApiResult<(Collapsed, HashMap<PhotoId, f32>)> {
     let event = session.event.id;
-    let rows = db(state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?;
-    Ok(collapse(
+    let own = !matches!(q.scope, Scope::All | Scope::Link);
+    let mut scores = HashMap::new();
+    let rows = match q.scope {
+        Scope::All => {
+            if !session.event.allow_all_photos {
+                return Err(all_photos_disabled());
+            }
+            db(state, move |s| s.list_shared_cleanup(event)).await?
+        }
+        scope => {
+            let ids = if scope == Scope::Link {
+                link_photos(state, session).await?
+            } else {
+                let matches = own_matches(state, session, scope, q.adjust).await?;
+                scores.extend(matches.iter().map(|m| (m.photo_id, m.score)));
+                matches.iter().map(|m| m.photo_id).collect()
+            };
+            db(state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?
+        }
+    };
+    let best = q.best.unwrap_or(false);
+    let mut mode = session.event.features.cleanup;
+    if best && mode == CleanupMode::Off {
+        mode = CleanupMode::Collapse;
+    }
+    let mut list = collapse(
         rows,
-        session.event.features.cleanup,
-        false,
-        show_hidden,
-        ungrouped,
-    ))
+        mode,
+        own,
+        !best && q.show_hidden.unwrap_or(false),
+        !best && q.ungrouped.unwrap_or(false),
+    );
+    if best {
+        for tile in &mut list.tiles {
+            tile.similar.clear();
+        }
+        list.tiles.sort_by(|a, b| {
+            b.lead
+                .score
+                .partial_cmp(&a.lead.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        list.all_count = to_u32(list.tiles.len());
+        list.hidden_count = 0;
+    }
+    Ok((list, scores))
 }
 
 pub(super) async fn photos(
@@ -114,29 +128,10 @@ pub(super) async fn photos(
     query: Result<Query<PhotosQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoPage>> {
     let Query(q) = query.map_err(bad_query)?;
-    let show_hidden = q.show_hidden.unwrap_or(false);
-    let ungrouped = q.ungrouped.unwrap_or(false);
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let event = session.event.id;
     let mode = session.event.features.cleanup;
-    let (list, scores) = match q.scope {
-        Scope::All => (
-            all_tiles(&state, &session, show_hidden, ungrouped).await?,
-            HashMap::new(),
-        ),
-        Scope::Link => (
-            link_tiles(&state, &session, show_hidden, ungrouped).await?,
-            HashMap::new(),
-        ),
-        scope @ (Scope::Mine | Scope::Family | Scope::Together) => {
-            let matches = own_matches(&state, &session, scope, q.adjust).await?;
-            let scores: HashMap<i64, f32> = matches.iter().map(|m| (m.photo_id, m.score)).collect();
-            let ids: Vec<i64> = matches.iter().map(|m| m.photo_id).collect();
-            let rows = db(&state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?;
-            (collapse(rows, mode, true, show_hidden, ungrouped), scores)
-        }
-    };
+    let (list, scores) = listing(&state, &session, &q).await?;
     let total = to_u32(list.tiles.len());
     let score_of = |id: i64| scores.get(&id).copied();
     let items: Vec<PhotoItem> = list
@@ -157,45 +152,27 @@ pub(super) async fn photos(
     }))
 }
 
-#[derive(Deserialize)]
-pub(super) struct IdsQuery {
-    scope: Scope,
-    adjust: Option<i8>,
-    show_hidden: Option<bool>,
-    ungrouped: Option<bool>,
-}
-
-/// `all`, `link`: the ids of the tiles' leads under the same `show_hidden`, what browsing shows.
-/// `mine`, `family`, `together`: every matched id, collapsed frames included, without the
-/// guest's "Not me" photos.
+/// A guest's ordinary match lists select every frame. Best shots select only their leads.
 pub(super) async fn photo_ids(
     State(state): State<AppState>,
     session: GuestSession,
-    query: Result<Query<IdsQuery>, QueryRejection>,
+    query: Result<Query<PhotosQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoIds>> {
     let Query(q) = query.map_err(bad_query)?;
-    let show_hidden = q.show_hidden.unwrap_or(false);
-    let ungrouped = q.ungrouped.unwrap_or(false);
-    let ids = match q.scope {
-        Scope::All => all_tiles(&state, &session, show_hidden, ungrouped)
+    let ids = if !q.best.unwrap_or(false) && !matches!(q.scope, Scope::All | Scope::Link) {
+        own_matches(&state, &session, q.scope, q.adjust)
             .await?
+            .into_iter()
+            .map(|m| m.photo_id)
+            .collect()
+    } else {
+        listing(&state, &session, &q)
+            .await?
+            .0
             .tiles
             .into_iter()
             .map(|t| t.lead.photo.id)
-            .collect(),
-        Scope::Link => link_tiles(&state, &session, show_hidden, ungrouped)
-            .await?
-            .tiles
-            .into_iter()
-            .map(|t| t.lead.photo.id)
-            .collect(),
-        scope @ (Scope::Mine | Scope::Family | Scope::Together) => {
-            own_matches(&state, &session, scope, q.adjust)
-                .await?
-                .into_iter()
-                .map(|m| m.photo_id)
-                .collect()
-        }
+            .collect()
     };
     Ok(Json(PhotoIds { ids }))
 }
@@ -373,6 +350,22 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn best_shots_page_and_select_only_authorised_leads() {
+        let fx = fixture(CleanupMode::CollapseHide).await;
+        let [_, a2, _, b1, _, c] = RELS.map(|r| fx.id(r));
+        let cookie = fx.guest("Ann", true).await;
+        let query = "scope=all&best=true&show_hidden=true&ungrouped=true";
+        let page = fx.page(&cookie, &format!("{query}&limit=1&offset=1")).await;
+        assert_eq!(
+            (page.total, page.next_offset, page.all_count),
+            (2, None, Some(2))
+        );
+        assert_eq!(shape(&page.items), [(b1, false, vec![])]);
+        assert_eq!(fx.ids(&cookie, query).await, [a2, b1]);
+        assert_eq!(fx.ids(&cookie, "scope=mine&best=true").await, [a2, c]);
     }
 
     #[tokio::test]

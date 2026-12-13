@@ -184,9 +184,12 @@ pub(crate) async fn create(
     ApiJson(body): ApiJson<EventCreate>,
 ) -> ApiResult<Json<EventAdmin>> {
     let name = check_name(&body.name)?;
-    check_guest_password(&body.password)?;
     let photo_dir = check_folder(&body.photo_dir).await?;
-    let password_hash = hash_password(body.password).await?;
+    let password_hash = if body.password.is_empty() {
+        crate::auth::PASSWORDLESS.to_owned()
+    } else {
+        hash_password(body.password).await?
+    };
     let base = pf_services::slugify(&name);
     for n in 1..=MAX_SLUG_TRIES {
         let slug = if n == 1 {

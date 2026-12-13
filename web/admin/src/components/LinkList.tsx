@@ -2,6 +2,7 @@ import type { EventAdmin, LinkKind, ShareLink, TunnelStatus } from '@photofinder
 import { Dialog } from '@photofinder/shared/navigation';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
+import { guestOrigin } from '../lib/invite';
 import { plural } from '../lib/format';
 import './People.css';
 
@@ -63,8 +64,9 @@ export function useShareData(event: EventAdmin): ShareData {
  * trimming as `guestLink` in `lib/invite.ts`). Null while the public link is off.
  */
 export function linkAddress(t: TunnelStatus | undefined, path: string): string | null {
-  if (t?.state !== 'running' || !t.url) return null;
-  return `${t.url.replace(/\/+$/, '')}${path}`;
+  const origin = guestOrigin(t);
+  if (!origin) return null;
+  return `${origin.replace(/\/+$/, '')}${path}`;
 }
 
 /** Puts text on the clipboard; falls back to a hidden textarea where the async API is missing or refused. */
@@ -121,7 +123,7 @@ export function LinkList({ event, kind, targetId, share }: LinkListProps) {
 
   const links = (share.links ?? []).filter((l) => l.kind === kind && l.target_id === targetId);
   const t = share.tunnel;
-  const tunnelOn = t?.state === 'running' && !!t.url;
+  const tunnelOn = !!guestOrigin(t);
 
   async function run(work: () => Promise<void>) {
     if (busy) return;

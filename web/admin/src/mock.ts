@@ -153,6 +153,11 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
   }
 
   let tunnel: TunnelStatus = { state: 'stopped', url: null, url_changed: false, error: null };
+  let permanentUrl: string | undefined;
+  function tunnelStatus() {
+    const current = permanentUrl || tunnel.url;
+    return { ...tunnel, permanent_url: permanentUrl, public_port: 8471, url_changed: !!current && !!lastSharedUrl && current !== lastSharedUrl };
+  }
   let tunnelTicks = 0;
   let lastSharedUrl: string | null = 'https://old-meadow-cards.trycloudflare.com';
   const TUNNEL_URL = 'https://quiet-river-lamp.trycloudflare.com';
@@ -526,12 +531,17 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       return clone(events);
     },
     pickFolder: async () => 'C:\\Users\\owner\\Pictures',
+    folders: async (path = 'C:\\Users\\owner') => ({
+      path,
+      parent: path === 'C:\\' ? null : path.slice(0, Math.max(3, path.lastIndexOf('\\'))),
+      folders: path === 'C:\\Users\\owner' ? ['C:\\Users\\owner\\Pictures'] : [],
+      drives: ['C:\\'],
+    }),
     async createEvent(body) {
       if (!body.name.trim()) throw new ApiError(422, 'name_required', 'name required');
       if (!body.photo_dir.trim() || /missing|nowhere/i.test(body.photo_dir)) {
         throw new ApiError(422, 'folder_not_found', 'folder not found');
       }
-      if (!body.password) throw new ApiError(422, 'invalid', 'The guest password is required.');
       const stem =
         body.name
           .toLowerCase()
@@ -544,6 +554,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         features: { ...DEFAULT_FEATURES },
         pending_uploads: 0,
         unanalysed_count: 0,
+        passwordless: !body.password,
         id: nextEventId++,
         slug,
         name: body.name.trim(),
@@ -687,7 +698,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
           tunnel = { state: 'running', url: TUNNEL_URL, url_changed: lastSharedUrl !== null && lastSharedUrl !== TUNNEL_URL, error: null };
         }
       }
-      return clone(tunnel);
+      return tunnelStatus();
     },
     async tunnelCommand(action) {
       if (action === 'stop') tunnel = { state: 'stopped', url: null, url_changed: false, error: null };
@@ -695,10 +706,14 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         tunnelTicks = 0;
         tunnel = { state: 'downloading', url: null, url_changed: false, error: null };
       }
-      return clone(tunnel);
+      return tunnelStatus();
+    },
+    async setOrigin(origin) {
+      permanentUrl = origin ? new URL(origin).origin : undefined;
+      return tunnelStatus();
     },
     async tunnelAck() {
-      if (tunnel.url) lastSharedUrl = tunnel.url;
+      lastSharedUrl = permanentUrl || tunnel.url;
       tunnel = { ...tunnel, url_changed: false };
     },
     async live() {

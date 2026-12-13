@@ -83,6 +83,7 @@ describe('the Photos selection bar', () => {
       'photos-select-page',
       'photos-exclude-selected',
       'photos-include-selected',
+      'photos-set-banner',
       'photos-clear',
     ]);
     expect(count.textContent).toBe('');

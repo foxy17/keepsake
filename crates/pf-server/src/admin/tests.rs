@@ -638,6 +638,7 @@ async fn every_route_requires_admin_session() {
     let routes: Vec<(&str, String, Option<Value>)> = vec![
         ("POST", "/logout".into(), None),
         ("POST", "/pick-folder".into(), None),
+        ("POST", "/folders".into(), Some(json!({}))),
         ("GET", "/events".into(), None),
         (
             "POST",
@@ -855,6 +856,27 @@ async fn every_route_requires_admin_session() {
 
     // And a valid session opens them (spot check on the public listener while exposed).
     let cookie = app.admin_cookie().await;
+    let resp = call(
+        &app.public,
+        request("POST", "/folders", Some(&cookie), Some(json!({}))),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("Party")).unwrap();
+    std::fs::write(dir.path().join("photo.jpg"), []).unwrap();
+    let resp = api(
+        &app,
+        "POST",
+        "/folders",
+        Some(&cookie),
+        Some(json!({"path": dir.path()})),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let listing = body_json(resp).await;
+    assert_eq!(listing["folders"], json!([dir.path().join("Party")]));
+    assert_eq!(listing["parent"], json!(dir.path().parent()));
     let resp = call(&app.public, request("GET", "/events", Some(&cookie), None)).await;
     assert_eq!(resp.status(), StatusCode::OK);
 }
@@ -943,12 +965,16 @@ async fn create_event_slugifies_and_dedupes() {
     )
     .await;
     assert_eq!(ok["slug"], "event");
-    expect_error(
+    let open = expect_json(
         api(&app, "POST", "/events", Some(&cookie), body("Party", "")).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "invalid",
+        StatusCode::OK,
     )
     .await;
+    assert_eq!(open["passwordless"], true);
+    assert_eq!(
+        guest_enter(&app, "party", "Sam", "").await.status(),
+        StatusCode::OK
+    );
     let resp = api(
         &app,
         "PATCH",
@@ -985,7 +1011,7 @@ async fn create_event_slugifies_and_dedupes() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(list.as_array().unwrap().len(), 4);
+    assert_eq!(list.as_array().unwrap().len(), 5);
 }
 
 #[tokio::test]
@@ -2008,6 +2034,67 @@ async fn wait_tunnel(app: &TestApp, cookie: &str, state: &str) -> Value {
 }
 
 #[tokio::test]
+async fn permanent_origin_survives_status_reads_without_a_quick_tunnel() {
+    let app = test_app().await;
+    let cookie = app.admin_cookie().await;
+    for bad in [
+        "http://photos.example.org",
+        "https://host.example/path",
+        "https://user@host.example",
+        "https://quick.trycloudflare.com",
+        "https://a.test:65536",
+    ] {
+        assert_eq!(
+            api(
+                &app,
+                "POST",
+                "/tunnel/origin",
+                Some(&cookie),
+                Some(json!({"origin":bad}))
+            )
+            .await
+            .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    for origin in ["https://Photos.Example.org/", ""] {
+        let saved = expect_json(
+            api(
+                &app,
+                "POST",
+                "/tunnel/origin",
+                Some(&cookie),
+                Some(json!({"origin":origin})),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let read = expect_json(
+            api(&app, "GET", "/tunnel", Some(&cookie), None).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(read, saved);
+        assert_eq!(read["state"], "stopped");
+        if origin.is_empty() {
+            assert!(read.get("permanent_url").is_none());
+        } else {
+            assert_eq!(read["permanent_url"], "https://photos.example.org");
+            api(&app, "POST", "/tunnel/ack", Some(&cookie), None).await;
+            assert_eq!(
+                app.state
+                    .store
+                    .get_setting(keys::LAST_SHARED_URL)
+                    .unwrap()
+                    .as_deref(),
+                Some("https://photos.example.org")
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn tunnel_start_status_stop() {
     let app = test_app().await;
     let cookie = app.admin_cookie().await;
@@ -2018,7 +2105,7 @@ async fn tunnel_start_status_stop() {
     .await;
     assert_eq!(
         st,
-        json!({"state": "stopped", "url": null, "url_changed": false, "error": null})
+        json!({"state": "stopped", "url": null, "url_changed": false, "error": null, "public_port": app.state.cfg.public_port})
     );
 
     let st = expect_json(
@@ -2055,7 +2142,7 @@ async fn tunnel_start_status_stop() {
     .await;
     assert_eq!(
         st,
-        json!({"state": "stopped", "url": null, "url_changed": false, "error": null})
+        json!({"state": "stopped", "url": null, "url_changed": false, "error": null, "public_port": app.state.cfg.public_port})
     );
 }
 

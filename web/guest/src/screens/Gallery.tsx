@@ -279,6 +279,7 @@ export function Gallery(props: Props) {
   /** Ids of the tiles whose burst is opened in place. */
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   /** "Show hidden" in All photos: hidden shots are listed too, marked. */
+  const [best, setBest] = useState(false);
   const [ungrouped, setUngrouped] = useState(() => {
     try {
       return localStorage.getItem(UNGROUPED_KEY) === 'true';
@@ -320,14 +321,17 @@ export function Gallery(props: Props) {
   const canAddMember = familyOn && !familyFull;
   const scope: Scope = current === 'mine' ? (hasFamily ? who : 'mine') : current;
   // Hidden shots are only ever left out of the lists that are not the guest's own, so only there can they be asked for.
-  const hiddenOn = leadsOnly(scope) && showHidden;
-  const photoIds = () => ungrouped
-    ? api.photoIds(scope, adjust, hiddenOn, true)
-    : hiddenOn ? api.photoIds(scope, adjust, true) : api.photoIds(scope, adjust);
+  const hiddenOn = !best && leadsOnly(scope) && showHidden;
+  const view = best ? { best } : { ...(ungrouped ? { ungrouped } : {}), ...(hiddenOn ? { showHidden: true } : {}) };
+  function photoIds() {
+    if (best) return api.photoIds(scope, adjust, false, false, true);
+    if (ungrouped) return api.photoIds(scope, adjust, hiddenOn, true);
+    return hiddenOn ? api.photoIds(scope, adjust, true) : api.photoIds(scope, adjust);
+  }
 
   // Read after an await, so the answer is applied to what is on screen by then.
-  const latest = useRef({ list, viewer, scope, adjust, selecting, open, hiddenOn });
-  latest.current = { list, viewer, scope, adjust, selecting, open, hiddenOn };
+  const latest = useRef({ list, viewer, scope, adjust, selecting, open, hiddenOn, best });
+  latest.current = { list, viewer, scope, adjust, selecting, open, hiddenOn, best };
 
   /** Errors the gallery recovers from by itself. Returns true when handled. */
   function recover(e: unknown): boolean {
@@ -378,7 +382,7 @@ export function Gallery(props: Props) {
       if (offset === 0) setRefreshing(true);
       setError(null);
       try {
-        const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust, ...(ungrouped ? { ungrouped } : {}), ...(hiddenOn ? { showHidden: true } : {}) });
+        const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust, ...view });
         if (id !== request.current) return false;
         setList((prev) => ({
           items: offset === 0 ? page.items : [...prev.items, ...page.items],
@@ -402,7 +406,7 @@ export function Gallery(props: Props) {
         }
       }
     },
-    [api, scope, adjust, ungrouped, hiddenOn],
+    [api, scope, adjust, best, ungrouped, hiddenOn],
   );
 
   /**
@@ -423,7 +427,7 @@ export function Gallery(props: Props) {
         let offset = 0;
         do {
           const limit = Math.min(PAGE_MAX, Math.max(PAGE_SIZE, want - items.length));
-          page = await api.photos({ scope, offset, limit, adjust, ...(ungrouped ? { ungrouped } : {}), ...(hiddenOn ? { showHidden: true } : {}) });
+          page = await api.photos({ scope, offset, limit, adjust, ...view });
           if (id !== request.current) return null;
           items.push(...page.items);
           if (page.next_offset === null || page.items.length === 0) break;
@@ -465,7 +469,7 @@ export function Gallery(props: Props) {
         }
       }
     },
-    [api, scope, adjust, ungrouped, hiddenOn],
+    [api, scope, adjust, best, ungrouped, hiddenOn],
   );
 
   useEffect(() => {
@@ -506,7 +510,7 @@ export function Gallery(props: Props) {
         return;
       }
       const now = latest.current;
-      if (token !== request.current || now.scope !== scope || now.adjust !== adjust || now.hiddenOn !== hiddenOn) return;
+      if (token !== request.current || now.scope !== scope || now.adjust !== adjust || now.hiddenOn !== hiddenOn || now.best !== best) return;
       const shared = new Set(ids);
       // A list with bursts or hidden shots: the ids alone can't say how its tiles regroup, so it starts over below.
       const cleaned = now.list.allCount !== undefined || now.list.items.some((p) => p.similar);
@@ -571,7 +575,7 @@ export function Gallery(props: Props) {
       // The revision moved on while this ran: go again.
       if (applied && latestRev.current !== appliedRev.current) setStale(true);
     }
-  }, [api, scope, adjust, ungrouped, hiddenOn, reloadInPlace, store]);
+  }, [api, scope, adjust, best, ungrouped, hiddenOn, reloadInPlace, store]);
 
   // Sync once the list is loaded and no restart is under way (a restart brings fresh data anyway).
   useEffect(() => {
@@ -701,6 +705,8 @@ export function Gallery(props: Props) {
         if (viewerAt === null && after.length === 0) focusCountSoon();
         setSelection((sel) => sel.keepOnly(dropped.items.flatMap(framesOf)));
         latest.current = { ...now, list: pruned, open: dropped.open, viewer: viewerAt };
+        // A different frame can take the removed pick's place anywhere in the ranked list.
+        if (now.best) await reloadRef.current(was.items.length);
       }
     }
     say(NOT_ME_DONE, () => void undoNotMe(id));
@@ -804,6 +810,7 @@ export function Gallery(props: Props) {
   const photoCount =
     list.allCount === undefined ? list.total : list.allCount - (list.hiddenLeftOut ? (list.hiddenCount ?? 0) : 0);
   const countText = list.loaded ? (photoCount === 1 ? '1 photo' : `${photoCount} photos`) : ' ';
+  const countLabel = <span class="photo-count" data-testid="photo-count" ref={countRef} tabIndex={-1}>{countText}</span>;
   const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;
   const dock = phone && !single;
@@ -928,9 +935,12 @@ export function Gallery(props: Props) {
 
       <section class="toolbar">
         {(single || phone) && (
-          <h1 class="gallery-heading" data-testid={single ? `${current}-heading` : undefined}>
-            {tabLabel(current)}
-          </h1>
+          <div class="gallery-title-row">
+            <h1 class="gallery-heading" data-testid={single ? `${current}-heading` : undefined}>
+              {tabLabel(current)}
+            </h1>
+            {phone && countLabel}
+          </div>
         )}
         {hasFamily && current === 'mine' && (
           <div class="who-switch" role="group" aria-label="Whose photos">
@@ -943,16 +953,21 @@ export function Gallery(props: Props) {
           </div>
         )}
         <div class="toolbar-row">
-          <span class="photo-count" data-testid="photo-count" ref={countRef} tabIndex={-1}>
-            {countText}
-          </span>
+          {!phone && countLabel}
           {phone && closedNote}
-          {list.allCount !== undefined && (
+          <button type="button" class="chip best-shots" aria-pressed={best} onClick={() => {
+            setBest(!best);
+            resetList();
+          }}>
+            Best shots
+          </button>
+          {best && <span class="best-explanation">Highest quality first, one photo per burst.</span>}
+          {!best && list.allCount !== undefined && (
             <button type="button" class="chip group-similar" aria-pressed={!ungrouped} onClick={toggleGrouping}>
               Group similar photos
             </button>
           )}
-          {leadsOnly(scope) && (list.hiddenCount ?? 0) > 0 && (
+          {!best && leadsOnly(scope) && (list.hiddenCount ?? 0) > 0 && (
             <button type="button" class="chip show-hidden" data-testid="show-hidden" aria-pressed={showHidden} onClick={toggleHidden}>
               Show hidden ({list.hiddenCount})
             </button>
@@ -966,7 +981,7 @@ export function Gallery(props: Props) {
                 onClick={() => changeAdjust(-1)}
                 disabled={adjust <= -ADJUST_MAX}
               >
-                Show fewer
+                {phone && <span aria-hidden="true">&minus; </span>}Show fewer
               </button>
               <button
                 type="button"
@@ -975,7 +990,7 @@ export function Gallery(props: Props) {
                 onClick={() => changeAdjust(1)}
                 disabled={adjust >= ADJUST_MAX}
               >
-                Show more
+                {phone && <span aria-hidden="true">+ </span>}Show more
               </button>
             </div>
           )}

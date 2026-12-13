@@ -56,6 +56,11 @@ guests see of bursts and weak shots:
 Guests can turn **Group similar photos** off and back on when grouping is enabled.
 Their browser remembers the choice. Hidden shots stay hidden.
 
+**Best shots** shows one visible pick per burst alongside single photos, sorted by
+quality with unscored photos last. **Select all** applies to this view. Turn Best shots
+off to return to the previous grouping. On phones, **Show fewer** and **Show more**
+adjust how closely a selfie must match.
+
 Things to know:
 
 - **Nothing is deleted.** Hiding only changes what the gallery lists, and never touches your

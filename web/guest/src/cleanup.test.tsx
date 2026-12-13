@@ -109,6 +109,30 @@ afterEach(() => {
 });
 
 describe('cleanup in the gallery', () => {
+  it('Best shots selects just the ranked picks and restores the full gallery when turned off', async () => {
+    const posted = zipPosts();
+    const picks = [5, 1, 4];
+    const api = mockGuestApi({
+      photos: async ({ best }) => best ? page(picks.map((id) => tile(id)), { all_count: 3 }) : MINE,
+      photoIds: async (_scope, _adjust, _hidden, _ungrouped, best) => ({ ids: best ? picks : MINE_IDS }),
+      zipUrl: () => '/zip',
+    });
+    show(api);
+    await screen.findByText('Group similar photos');
+    fireEvent.click(screen.getByText('Best shots'));
+    await waitFor(() => expect(shownIds()).toEqual(picks));
+    expect(screen.queryByText('Group similar photos')).toBeNull();
+    expect(screen.getByTestId('photo-count').textContent).toBe('3 photos');
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toBe('3 selected'));
+    fireEvent.click(screen.getByTestId('download-selected'));
+    expect(posted[0].split(',').map(Number).sort()).toEqual([1, 4, 5]);
+    fireEvent.click(screen.getByText('Best shots'));
+    await waitFor(() => expect(shownIds()).toEqual([1, 4, 5]));
+    expect(screen.getAllByTestId('similar-stack')).toHaveLength(2);
+  });
+
   it('remembers when a guest turns off grouping and lets them turn it back on', async () => {
     const { api } = cleanupApi({
       photos: async ({ ungrouped }) => ungrouped ? page(MINE_IDS.map((id) => tile(id)), { all_count: 6 }) : MINE,

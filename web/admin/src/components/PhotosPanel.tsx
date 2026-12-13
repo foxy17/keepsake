@@ -4,10 +4,12 @@ import { errorText, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import { Dialog } from '@photofinder/shared/navigation';
 import { AnalysisPanel, folderLabel } from './AnalysisPanel';
+import { CoverPreview } from './CoverPicker';
 import './PhotosPanel.css';
 import './PhotosPanel.hidden.css';
 
-const PAGE = 60;
+const PAGE = 200;
+const BANNER_UPDATED = 'Event banner updated.';
 
 const FILTERS: { value: PhotoFilter; label: string }[] = [
   { value: 'all', label: 'All photos' },
@@ -173,10 +175,26 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const toHide = selected.filter((p) => !p.excluded).map((p) => p.id);
   const toShare = selected.filter((p) => p.excluded).map((p) => p.id);
   const n = selected.length;
+  const banner = n === 1 && !selected[0].excluded ? selected[0].id : null;
   const summary = plural(event.photo_count, 'photo') + (excludedCount > 0 ? ` · ${excludedCount.toLocaleString('en')} not shared` : '');
   const total = page.data?.total ?? 0;
   const folderInfo = folder ? folders.data?.find((f) => f.path === folder) : undefined;
   const nextOffset = page.data?.next_offset ?? null;
+
+  async function setBanner() {
+    if (busy || banner === null || banner === event.cover_photo_id) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patchEvent(event.id, { cover_photo_id: banner });
+      setStatus(BANNER_UPDATED);
+      onChange();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function shareFolder() {
     // Sharing a folder again also shares photos in it that were marked one by one: say how many first.
@@ -188,7 +206,8 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
     <div class="card photos-panel">
       <h2 data-testid="photos-summary">{summary}</h2>
       <p class="muted small">
-        Photos marked "Not shared" are never shown to guests: not in their own photos, not in All photos, not in downloads.
+        Select one shared photo to set the event banner. Anyone with the link can see the banner before signing in.
+        Photos marked "Not shared" are never shown to guests.
       </p>
 
       <div class="photos-toolbar">
@@ -303,6 +322,10 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
         >
           {toShare.length > 0 ? `Share ${plural(toShare.length, 'photo')}` : 'Share'}
         </button>
+        <button type="button" class="btn small" data-testid="photos-set-banner"
+          disabled={busy || banner === null || banner === event.cover_photo_id} onClick={setBanner}>
+          Set as event banner
+        </button>
         <button
           type="button"
           class="btn small ghost"
@@ -320,6 +343,8 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
       <p class="photos-status" role="status" data-testid="photos-status">
         {status}
       </p>
+      {status === BANNER_UPDATED && banner !== null && banner === event.cover_photo_id &&
+        <CoverPreview key={banner} event={event} cover={banner} />}
       {error && (
         <p class="error" role="alert">
           {error}
@@ -354,6 +379,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                   </button>
                   <span class="photo-check" aria-hidden="true" />
                   {p.excluded && <span class="photo-badge">Not shared</span>}
+                  {!p.excluded && event.cover_photo_id === p.id && <span class="photo-badge">Banner</span>}
                   {filter === 'hidden' && p.hidden && (
                     <div class="photo-unhide">
                       {p.unhidden && <span class="photo-unhide-note">Shown again by you</span>}

@@ -298,7 +298,7 @@ function Details({ event, patch, fb }: { event: EventAdmin; patch: Patch; fb: Sa
         <div class="field">
           <label>
             <span>Event name</span>
-            <input data-testid="setting-name" value={name} onInput={(e) => setName(e.currentTarget.value)} />
+            <input id="event-name" data-testid="setting-name" value={name} onInput={(e) => setName(e.currentTarget.value)} />
           </label>
           <small class="hint">The link stays the same when you rename.</small>
         </div>
@@ -313,7 +313,7 @@ function Details({ event, patch, fb }: { event: EventAdmin; patch: Patch; fb: Sa
               onInput={(e) => setFolder(e.currentTarget.value)}
             />
           </label>
-          <BrowseFolder onPick={setFolder} />
+          <BrowseFolder value={folder} onPick={setFolder} />
           <small class="hint">After changing the folder, run Rescan folder on the Indexing tab.</small>
         </div>
       </div>

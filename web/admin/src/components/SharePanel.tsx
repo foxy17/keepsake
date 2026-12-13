@@ -1,7 +1,7 @@
 import { APP_NAME, type EventAdmin, type TunnelAction, type TunnelStatus } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
-import { guestLink, inviteMessage } from '../lib/invite';
+import { guestLink, guestOrigin, inviteMessage } from '../lib/invite';
 import { QrCode, qrCanvas } from './QrCode';
 import './SharePanel.css';
 
@@ -53,17 +53,20 @@ export function SharePanel({ event }: { event: EventAdmin }) {
   const tunnel = usePoll(() => api.tunnel(), (t) => (settling(t) ? 2000 : 10_000), [api]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string>();
   const [password, setPassword] = useState('');
   const [copied, setCopied] = useState<'link' | 'invite' | 'failed' | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
-  async function command(action: TunnelAction) {
+  async function command(action: TunnelAction | { origin: string }) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      tunnel.set(await api.tunnelCommand(action));
+      tunnel.set(await (typeof action === 'string' ? api.tunnelCommand(action) : api.setOrigin(action.origin)));
+      setDraft(undefined);
+      setCopied(null);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -94,11 +97,12 @@ export function SharePanel({ event }: { event: EventAdmin }) {
     return <div class="card">{tunnel.error ? <p class="error">{errorText(tunnel.error)}</p> : <p class="muted">Loading…</p>}</div>;
   }
 
-  const running = t.state === 'running' && !!t.url;
-  const link = running ? guestLink(t.url!, event.slug) : '';
+  const origin = guestOrigin(t);
+  const domain = draft ?? t.permanent_url ?? '';
+  const link = origin ? guestLink(origin, event.slug) : '';
   const guestPassword = event.passwordless ? '' : password;
-  const qrLink = running ? guestLink(t.url!, event.slug, guestPassword) : '';
-  const invite = running ? inviteMessage(event.name, link, guestPassword || undefined) : '';
+  const qrLink = origin ? guestLink(origin, event.slug, guestPassword) : '';
+  const invite = origin ? inviteMessage(event.name, link, guestPassword || undefined) : '';
 
   const fileName = `${event.slug}-qr.png`;
   async function exportQr(share: boolean) {
@@ -123,8 +127,11 @@ export function SharePanel({ event }: { event: EventAdmin }) {
     }
   }
 
-  const message = stateMessage(t);
+  const message = t.permanent_url
+    ? 'Guest links use your permanent domain. Keep this computer, Keepsake and your routing service running.'
+    : stateMessage(t);
   const action =
+    t.permanent_url && (t.state === 'stopped' || t.state === 'error') ? null :
     t.state === 'stopped' || t.state === 'error' ? (
       <button class="btn primary" data-testid="tunnel-start" disabled={busy} onClick={() => command('start')}>
         {t.state === 'error' ? 'Try again' : 'Start public link'}
@@ -132,7 +139,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
     ) : (
       // The server has no separate cancel: stopping also ends a download or start in progress.
       <button class="btn" data-testid="tunnel-stop" disabled={busy} onClick={() => command('stop')}>
-        {t.state === 'running' ? 'Stop public link' : 'Cancel'}
+        {t.permanent_url ? 'Stop temporary tunnel' : t.state === 'running' ? 'Stop public link' : 'Cancel'}
       </button>
     );
 
@@ -156,7 +163,24 @@ export function SharePanel({ event }: { event: EventAdmin }) {
           <div class="actions">{action}</div>
         </div>
 
-        {t.state === 'error' && t.error && (
+        <details class="share-details">
+          <summary>Permanent domain for all events</summary>
+          <p>
+            Route your HTTPS domain to the guest server at <code>http://127.0.0.1:{t.public_port}</code> using a named tunnel
+            or reverse proxy. Keep the admin port private. Quick Tunnel addresses change after a restart.
+          </p>
+          <p>Saving changes the links Keepsake generates. Set up routing separately and test your link before sending it.</p>
+          <label class="field">
+            <span>Permanent HTTPS domain</span>
+            <input type="url" value={domain} placeholder="https://photos.example.com" onInput={(e) => setDraft(e.currentTarget.value)} />
+          </label>
+          <div class="actions">
+            <button class="btn" disabled={busy || !domain.trim() || domain === t.permanent_url}
+              onClick={() => command({ origin: domain.trim() })}>Save domain</button>
+            {t.permanent_url && <button class="btn" disabled={busy} onClick={() => command({ origin: '' })}>Clear domain</button>}
+          </div>
+        </details>
+        {t.state === 'error' && t.error && !t.permanent_url && (
           <details class="share-details" data-testid="tunnel-error-details">
             <summary>Technical details</summary>
             <pre>{t.error}</pre>
@@ -171,7 +195,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
           <p class="note">This event is closed, so guests who open the link will see that it's closed. Change it in Event settings.</p>
         )}
 
-        {running && (
+        {origin && (
           <>
             {t.url_changed && (
               <p class="notice" data-testid="link-changed-notice" role="status">
@@ -191,7 +215,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
         )}
       </div>
 
-      {running && (
+      {origin && (
         <div class="share-grid">
           <div class="card">
             <h2>QR code</h2>

@@ -1,4 +1,12 @@
-/* "Show hidden (N)" in All photos: a chip that reads as on while hidden shots are listed. */
+.best-explanation {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.best-shots[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+}
 .group-similar[aria-pressed='true'],
 .show-hidden[aria-pressed='true'] {
   border-color: var(--accent);

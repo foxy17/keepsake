@@ -22,6 +22,45 @@
   .gallery .toolbar { padding-block: 14px 8px; }
   .gallery .gallery-heading { font: 700 1.65rem/1.15 var(--serif); letter-spacing: -.04em; }
   .gallery .photo-count { color: var(--muted); font: 580 .9375rem/1.4 var(--sans); letter-spacing: 0; }
+  .gallery-title-row { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+  .gallery .toolbar-row { gap: 4px 8px; }
+  .gallery .best-shots { padding-inline: 9px; }
+  .gallery .chip.group-similar {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+    color: var(--ink);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-control);
+  }
+  .gallery .group-similar::after {
+    content: '';
+    width: 36px;
+    height: 22px;
+    flex-shrink: 0;
+    border-radius: 12px;
+    background: radial-gradient(circle at 11px 50%, var(--surface) 7px, transparent 8px) var(--muted);
+  }
+  .gallery .group-similar[aria-pressed='true']::after {
+    background: radial-gradient(circle at 25px 50%, var(--on-accent) 7px, transparent 8px) var(--accent);
+  }
+  .gallery .adjust {
+    flex: 1 0 100%;
+    gap: 0;
+  }
+  .gallery .adjust .chip {
+    flex: 1;
+    padding-inline: 4px;
+    color: var(--accent);
+    border-radius: var(--radius-control) 0 0 var(--radius-control);
+  }
+  .gallery .adjust .chip + .chip {
+    margin-left: -1px;
+    border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  }
+  .gallery .adjust .chip:focus-visible { z-index: 1; }
   .gallery.has-dock { padding-bottom: calc(5rem + var(--safe-bottom)); }
   .gallery.has-dock > .toast { bottom: calc(4.75rem + var(--safe-bottom)); }
   .gallery.has-selectbar > .toast { bottom: calc(8rem + var(--safe-bottom)); }

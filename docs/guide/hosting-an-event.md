@@ -136,3 +136,10 @@ Things to know:
   sent, with their EXIF details, including the place a phone recorded (GPS) if it did. This is
   true of guests' photos and of your own photos alike: anyone who may download an original gets
   them. In a guest's zip, a guest's photo is named by number and file name, not by who sent it.
+
+## Access log storage
+
+Keepsake stores a guest's browser details once and reuses them for new activity from
+the same browser. It keeps changes in browser details separately. This reduces growth
+without deleting history. The log has no automatic cutoff. Export CSV includes the
+retained entries for the selected filters.

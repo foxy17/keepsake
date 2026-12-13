@@ -109,6 +109,14 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
             <span class="mono">{event.photo_dir}</span>
           </details>
         </div>
+        <button class="btn small" type="button" onClick={() => {
+          setTab('settings');
+          requestAnimationFrame(() => {
+            const name = document.querySelector<HTMLInputElement>('#event-name');
+            name?.focus();
+            name?.select();
+          });
+        }}>Rename event</button>
       </div>
       <nav aria-label="Event navigation">
         <div class={phone ? 'dock event-dock' : 'tabs'} role="tablist" aria-label="Event sections" ref={tabsRef}>

@@ -83,6 +83,13 @@ export interface PersonPhotoQuery {
   limit?: number;
 }
 
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  folders: string[];
+  drives: string[];
+}
+
 /** One method per row of the Admin HTTP table (base `/admin/api`). */
 export interface AdminApi {
   state(): Promise<AdminState>;
@@ -92,6 +99,7 @@ export interface AdminApi {
   events(): Promise<EventAdmin[]>;
   createEvent(body: EventCreate): Promise<EventAdmin>;
   pickFolder?: () => Promise<string | null>;
+  folders?: (path?: string) => Promise<FolderListing>;
   event(id: number): Promise<EventAdmin>;
   patchEvent(id: number, patch: EventPatch): Promise<EventAdmin>;
   deleteEvent(id: number): Promise<void>;
@@ -106,6 +114,7 @@ export interface AdminApi {
   setExclusion(id: number, body: ExclusionRequest): Promise<ExclusionResult>;
   tunnel(): Promise<TunnelStatus>;
   tunnelCommand(action: TunnelAction): Promise<TunnelStatus>;
+  setOrigin(origin: string): Promise<TunnelStatus>;
   tunnelAck(): Promise<void>;
   live(): Promise<LiveStatus>;
   guests(eventId?: number): Promise<GuestAdmin[]>;
@@ -197,6 +206,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
   const get = <T>(path: string) => call<T>('GET', path);
   const post = <T>(path: string, body?: unknown) => call<T>('POST', path, body);
 
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   return {
     state: () => get('/state'),
     setup: (password) => post('/setup', { password }),
@@ -204,7 +214,8 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     logout: () => post('/logout'),
     events: () => get('/events'),
     createEvent: (body) => post('/events', body),
-    pickFolder: /Windows/i.test(navigator.userAgent) && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+    folders: local ? (path) => post<FolderListing>('/folders', { path }) : undefined,
+    pickFolder: /Windows/i.test(navigator.userAgent) && local
       ? () => post<string | null>('/pick-folder')
       : undefined,
     event: (id) => get(`/events/${id}`),
@@ -222,6 +233,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     setExclusion: (id, body) => post(`/events/${id}/photos/exclusion`, body),
     tunnel: () => get('/tunnel'),
     tunnelCommand: (action) => post('/tunnel', { action }),
+    setOrigin: (origin) => post('/tunnel/origin', { origin }),
     tunnelAck: () => post('/tunnel/ack'),
     live: () => get('/live'),
     guests: (eventId) => get(`/guests${query({ event_id: eventId })}`),

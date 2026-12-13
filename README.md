@@ -68,9 +68,9 @@ You need Windows 10 or 11 (64-bit) and an internet connection the first time.
    models (about 280 MB). The dashboard shows the progress. You can carry on meanwhile.
 6. **Create an event.** Under **Events**, fill in:
    - **Event name**, for example "Priya & Sam's engagement".
-   - **Photo folder on this computer**. Use **Browse folders…** on Windows or paste a path such as `D:\Photos\Engagement`. Subfolders are
+   - **Photo folder on this computer**. Use **Browse folders…** in the local dashboard or paste a path such as `D:\Photos\Engagement`. Subfolders are
      included. Keepsake only reads your photos; it never changes, moves or deletes them.
-   - **Guest password**: what guests type to get in.
+   - **Guest password (optional)**. Leave it blank to allow anyone with the link to enter.
 7. **Index the photos.** Open the event and click **Start indexing** on the Indexing tab.
    This finds the faces in every photo. It can take a while for thousands of photos, but
    guests can already search the photos that are done.
@@ -78,6 +78,11 @@ You need Windows 10 or 11 (64-bit) and an internet connection the first time.
    seconds a link appears. Click **Copy link** or **Copy invite message** and send it to your
    guests. Use **Share QR image** on supported devices or **Download QR image** to save a PNG.
    To let anyone with the same link enter without a password, choose **Event settings → Clear password**.
+   For printed invitations, set up a [permanent domain](docs/guide/sharing-links.md#a-permanent-link-optional-manual) first. Quick Tunnel links change after restart.
+
+Use **Rename event** to change the displayed name without changing existing links.
+The **Photos** tab shows up to 200 photos per page. Select one shared photo and choose
+**Set as event banner**. Anyone with the link sees this photo before signing in.
 
 The guest theme is saved per event. **Settings → Dashboard appearance** changes only this browser.
 

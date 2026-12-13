@@ -587,7 +587,9 @@ fn log_filters_by_event_and_guest_newest_first() {
     let s = store();
     let e1 = s.create_event(new_event("one", 1)).unwrap();
     let e2 = s.create_event(new_event("two", 2)).unwrap();
-    let ann = s.create_guest(new_guest(e1.id, "ann", 1, 10)).unwrap();
+    let mut guest = new_guest(e1.id, "ann", 1, 10);
+    guest.user_agent = Some("UA".into());
+    let ann = s.create_guest(guest).unwrap();
     let bob = s.create_guest(new_guest(e2.id, "bob", 2, 10)).unwrap();
 
     log(&s, 100, e1.id, Some(ann.id), LogKind::Enter);

@@ -55,7 +55,7 @@ export function CoverPicker({ event, onPick }: { event: EventAdmin; onPick: (pho
 }
 
 /** Two frames, computer and phone, cropped the way the guest landing page crops the cover. */
-function CoverPreview({ event, cover }: { event: EventAdmin; cover: number }) {
+export function CoverPreview({ event, cover }: { event: EventAdmin; cover: number }) {
   const api = useApi();
   // The guest page's own cover image, served on this origin too; `v` skips a cached older cover.
   const guestUrl = `/e/${encodeURIComponent(event.slug)}/api/cover?v=${cover}`;

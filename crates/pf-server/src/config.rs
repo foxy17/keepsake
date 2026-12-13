@@ -45,6 +45,7 @@ pub mod keys {
     pub const INDEX_THREADS: &str = "index_threads";
     pub const USE_DIRECTML: &str = "use_directml";
     pub const EXPOSE_ADMIN: &str = "expose_admin";
+    pub const PERMANENT_URL: &str = "permanent_url";
     pub const LAST_SHARED_URL: &str = "last_shared_url";
     pub const EXTRA_MODELS: &str = "extra_models";
 }

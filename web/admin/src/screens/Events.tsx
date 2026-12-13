@@ -1,6 +1,7 @@
 import type { EventAdmin } from '@photofinder/shared';
+import { Dialog } from '@photofinder/shared/navigation';
 import { useState } from 'preact/hooks';
-import { errorText, useApi, usePoll } from '../api';
+import { errorText, type FolderListing, useApi, usePoll } from '../api';
 import { closesIn, plural } from '../lib/format';
 import { hrefFor } from '../router';
 
@@ -16,7 +17,7 @@ export function Events() {
       <header class="events-intro">
         <div>
           <h1>Events</h1>
-          <p class="muted">One event per celebration. Each has its own photo folder, guest password and link.</p>
+          <p class="muted">One event per celebration. Each has its own photo folder, link and optional guest password.</p>
         </div>
       </header>
       <section aria-label="Event list">
@@ -82,19 +83,28 @@ function EventCard({ ev }: { ev: EventAdmin }) {
   );
 }
 
-export function BrowseFolder({ onPick }: { onPick: (path: string) => void }) {
-  const { pickFolder } = useApi();
+export function BrowseFolder({ value, onPick }: { value: string; onPick: (path: string) => void }) {
+  const { pickFolder, folders } = useApi();
+  const [open, setOpen] = useState(false);
+  const [listing, setListing] = useState<FolderListing | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!pickFolder) return null;
+  const parent = listing?.parent;
+  if (!folders && !pickFolder) return null;
 
-  async function browse() {
-    if (!pickFolder || busy) return;
+  async function browse(path?: string, native = false) {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const path = await pickFolder();
-      if (path) onPick(path);
+      if (native && pickFolder) {
+        const selected = await pickFolder();
+        if (selected) onPick(selected);
+      } else if (folders) {
+        if (!open) setListing(null);
+        setOpen(true);
+        setListing(await folders(path));
+      }
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -104,10 +114,38 @@ export function BrowseFolder({ onPick }: { onPick: (path: string) => void }) {
 
   return (
     <div>
-      <button class="btn" type="button" disabled={busy} onClick={browse}>
-        {busy ? 'Choosing folder…' : 'Browse folders…'}
-      </button>
-      {error && <p class="error" role="alert">{error}</p>}
+      <div class="row">
+        {folders && <button class="btn" type="button" disabled={busy} onClick={() => browse(cleanPath(value) || undefined)}>Browse folders…</button>}
+        {pickFolder && <button class="btn" type="button" disabled={busy} onClick={() => browse(undefined, true)}>
+          {busy && !open ? 'Choosing folder…' : 'Windows picker…'}
+        </button>}
+      </div>
+      {!open && error && <p class="error" role="alert">{error}</p>}
+      {open && <Dialog title="Choose a photo folder" onClose={() => setOpen(false)}>
+        <div class="row">
+          <button class="btn" type="button" disabled={busy} onClick={() => browse()}>Home</button>
+          {parent && <button class="btn" type="button" disabled={busy} onClick={() => browse(parent)}>Up</button>}
+          {listing?.drives.map((drive) => <button class="btn" key={drive} type="button" disabled={busy} onClick={() => browse(drive)}>{drive}</button>)}
+        </div>
+        {error && <p class="error" role="alert">{error}</p>}
+        {busy && <p role="status">Opening folder…</p>}
+        {listing && <>
+          <p class="mono" style={{ overflowWrap: 'anywhere' }}>{listing.path}</p>
+          <div key={listing.path} style={{ display: 'grid', gap: '4px', maxHeight: '40vh', overflow: 'auto' }}>
+            {listing.folders.map((path) => <button key={path} class="btn" type="button" disabled={busy}
+              style={{ justifyContent: 'start', overflowWrap: 'anywhere', whiteSpace: 'normal' }}
+              onClick={() => browse(path)}>{path.slice(listing.path.length).replace(/^[/\\]/, '')}</button>)}
+            {!listing.folders.length && <p class="muted">No subfolders</p>}
+          </div>
+        </>}
+        <div class="dialog-actions">
+          <button class="btn" type="button" onClick={() => setOpen(false)}>Cancel</button>
+          {listing && <button class="btn primary" type="button" disabled={busy} onClick={() => {
+            onPick(listing.path);
+            setOpen(false);
+          }}>Use this folder</button>}
+        </div>
+      </Dialog>}
     </div>
   );
 }
@@ -129,7 +167,6 @@ function CreateEvent({ onCreated }: { onCreated: (ev: EventAdmin) => void }) {
     if (!name.trim()) return setError('Give the event a name.');
     const dir = cleanPath(folder);
     if (!dir) return setError('Paste the path of the folder that holds the photos.');
-    if (!password) return setError('Choose a password for guests.');
     setBusy(true);
     try {
       const ev = await api.createEvent({ name: name.trim(), photo_dir: dir, password });
@@ -169,15 +206,15 @@ function CreateEvent({ onCreated }: { onCreated: (ev: EventAdmin) => void }) {
             onInput={(e) => setFolder(e.currentTarget.value)}
           />
         </label>
-        <BrowseFolder onPick={setFolder} />
-        <small class="hint">You can paste a path from File Explorer using "Copy as path". Your photos are never moved or changed.</small>
+        <BrowseFolder value={folder} onPick={setFolder} />
+        <small class="hint">You can also paste a folder path. Your photos are never moved or changed.</small>
       </div>
       <div class="field">
         <label>
-          <span>Guest password</span>
+          <span>Guest password (optional)</span>
           <input data-testid="event-create-password" value={password} onInput={(e) => setPassword(e.currentTarget.value)} />
         </label>
-        <small class="hint">Guests type this to see the photos.</small>
+        <small class="hint">Leave blank to let anyone with the link enter without a password.</small>
       </div>
       {error && (
         <p class="error" role="alert" data-testid="event-create-error">

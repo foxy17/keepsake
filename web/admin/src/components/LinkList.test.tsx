@@ -34,6 +34,14 @@ afterEach(() => {
 });
 
 describe('LinkList', () => {
+  it('uses the permanent domain for a person link without a temporary tunnel', async () => {
+    const api = mockAdminApi();
+    await api.setOrigin('https://photos.example.org');
+    await show(api, 'person', 3);
+    expect((await screen.findByTestId('link-address')).textContent).toContain('https://photos.example.org/e/');
+    expect(screen.queryByTestId('links-tunnel-off')).toBeNull();
+  });
+
   it('creates and shows the full address', async () => {
     const api = running();
     const create = vi.spyOn(api, 'createLink');

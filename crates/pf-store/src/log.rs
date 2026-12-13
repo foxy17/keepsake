@@ -9,10 +9,13 @@ use crate::{
 
 impl Store {
     pub fn log_access(&self, e: NewLogEntry) -> Result<()> {
+        // An empty marker reuses the immutable guest user agent. NULL still means absent.
         self.conn()
             .execute(
                 "INSERT INTO access_log (ts, event_id, guest_id, kind, detail, ip, country, user_agent)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                    CASE WHEN ?8 = (SELECT user_agent FROM guests WHERE id = ?3)
+                         THEN '' ELSE ?8 END)",
                 params![
                     e.ts,
                     e.event_id,
@@ -34,7 +37,8 @@ impl Store {
         let mut stmt = conn
             .prepare(
                 "SELECT a.id, a.ts, a.event_id, e.name, a.guest_id, g.name, g.contact, a.kind,
-                        a.detail, a.ip, a.country, a.user_agent
+                        a.detail, a.ip, a.country,
+                        CASE WHEN a.user_agent = '' THEN g.user_agent ELSE a.user_agent END
                  FROM access_log a
                  JOIN events e ON e.id = a.event_id
                  LEFT JOIN guests g ON g.id = a.guest_id

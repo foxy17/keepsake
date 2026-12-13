@@ -202,6 +202,9 @@ pub struct PhotosQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ungrouped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub best: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -1101,6 +1104,12 @@ pub struct TunnelStatus {
     pub state: TunnelPhase,
     pub url: Option<String>,
     pub url_changed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permanent_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub public_port: Option<u16>,
     pub error: Option<String>,
 }
 

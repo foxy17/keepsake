@@ -5,4 +5,4 @@ export type PhotosQuery = { scope: Scope, offset: number | null, limit: number |
 /**
  * List hidden shots too (marked `hidden`).
  */
-show_hidden?: boolean, ungrouped?: boolean, };
+show_hidden?: boolean, ungrouped?: boolean, best?: boolean, };

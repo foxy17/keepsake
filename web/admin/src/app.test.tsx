@@ -94,32 +94,63 @@ describe('auth', () => {
 });
 
 describe('events', () => {
+  it('opens the event name editor and saves without changing the link', async () => {
+    const api = mockAdminApi();
+    const original = await api.event(1);
+    show(api, '#/events/1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename event' }));
+    const input = await screen.findByTestId('setting-name');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.input(input, { target: { value: 'New reception name' } });
+    fireEvent.click(screen.getByTestId('setting-details-save'));
+    await screen.findByRole('heading', { name: 'New reception name' });
+    expect((await api.event(1)).slug).toBe(original.slug);
+  });
+
+  it('navigates server folders without changing the path until confirmed', async () => {
+    const folders = vi.fn(async (path = '/home') => {
+      if (path === '/missing') throw new Error('Missing folder');
+      return { path, parent: '/', folders: path === '/home' ? ['/home/Party'] : [], drives: ['/'] };
+    });
+    show(mockAdminApi({ folders }));
+    const input = await screen.findByTestId<HTMLInputElement>('event-create-folder');
+    fireEvent.input(input, { target: { value: '/missing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Browse folders…' }));
+    await screen.findByText('Missing folder');
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Party' }));
+    await screen.findByText('/home/Party');
+    expect(input.value).toBe('/missing');
+    fireEvent.click(screen.getByRole('button', { name: 'Use this folder' }));
+    expect(input.value).toBe('/home/Party');
+  });
+
   it('keeps the current photo path when the Windows picker is cancelled', async () => {
     const pickFolder = vi.fn().mockResolvedValueOnce('D:\\Photos\\Party').mockResolvedValueOnce(null);
     show(mockAdminApi({ pickFolder }));
     const input = await screen.findByTestId<HTMLInputElement>('event-create-folder');
-    fireEvent.click(screen.getByRole('button', { name: 'Browse folders…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Windows picker…' }));
     await waitFor(() => expect(input.value).toBe('D:\\Photos\\Party'));
-    fireEvent.click(screen.getByRole('button', { name: 'Browse folders…' }));
-    await screen.findByRole('button', { name: 'Browse folders…' });
+    fireEvent.click(screen.getByRole('button', { name: 'Windows picker…' }));
+    await screen.findByRole('button', { name: 'Windows picker…' });
     expect(input.value).toBe('D:\\Photos\\Party');
     expect(pickFolder).toHaveBeenCalledTimes(2);
   });
 
-  it('creates an event and shows it in the list', async () => {
+  it.each(['henna', ''])('creates and lists an event with guest password %j', async (password) => {
     const api = mockAdminApi();
     const create = vi.spyOn(api, 'createEvent');
     show(api);
     await screen.findAllByTestId('event-card');
     fireEvent.input(screen.getByTestId('event-create-name'), { target: { value: 'Mehndi Afternoon' } });
     fireEvent.input(screen.getByLabelText('Photo folder on this computer'), { target: { value: 'D:\\Photos\\Mehndi' } });
-    fireEvent.input(screen.getByTestId('event-create-password'), { target: { value: 'henna' } });
+    if (password) fireEvent.input(screen.getByTestId('event-create-password'), { target: { value: password } });
     fireEvent.click(screen.getByTestId('event-create-submit'));
     await waitFor(() => {
       const names = screen.getAllByTestId('event-card').map((c) => c.textContent);
       expect(names.some((n) => n?.includes('Mehndi Afternoon'))).toBe(true);
     });
-    expect(create).toHaveBeenCalledWith({ name: 'Mehndi Afternoon', photo_dir: 'D:\\Photos\\Mehndi', password: 'henna' });
+    expect(create).toHaveBeenCalledWith({ name: 'Mehndi Afternoon', photo_dir: 'D:\\Photos\\Mehndi', password });
   });
 
   it('shows the folder_not_found message', async () => {
@@ -404,15 +435,33 @@ describe('photos', () => {
     expect(statusText()).toBe('3 photos are shared again.');
   });
 
+  it('sets and previews a single shared photo as the event banner', async () => {
+    const api = mockAdminApi();
+    await api.setExclusion(1, { excluded: true, photo_ids: [2], folder: null });
+    const patch = vi.spyOn(api, 'patchEvent');
+    const [shared, excluded] = await openPhotos(api);
+    const set = screen.getByTestId<HTMLButtonElement>('photos-set-banner');
+    fireEvent.click(excluded);
+    expect(set.disabled).toBe(true);
+    fireEvent.click(shared);
+    expect(set.disabled).toBe(true);
+    fireEvent.click(excluded);
+    fireEvent.click(set);
+    expect(patch).toHaveBeenCalledWith(1, { cover_photo_id: 1 });
+    await screen.findByTestId('cover-preview');
+    expect(shared.textContent).toContain('Banner');
+    expect(set.disabled).toBe(true);
+  });
+
   it('pages through the photos and clears the selection on a page change', async () => {
     const api = mockAdminApi();
     const photos = vi.spyOn(api, 'eventPhotos');
     const all = await openPhotos(api);
-    expect(all).toHaveLength(60);
+    expect(all).toHaveLength(200);
     fireEvent.click(all[0]);
     fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-next'));
-    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(1, expect.objectContaining({ offset: 60, limit: 60 })));
-    await waitFor(() => expect(idOf(tiles()[0])).toBe(61));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(1, expect.objectContaining({ offset: 200, limit: 200 })));
+    await waitFor(() => expect(idOf(tiles()[0])).toBe(201));
     expect((screen.getByTestId('photos-exclude-selected') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-prev'));
     await waitFor(() => expect(idOf(tiles()[0])).toBe(1));
@@ -424,12 +473,12 @@ describe('photos', () => {
     try {
       await openPhotos(mockAdminApi());
       const bottom = screen.getByTestId('photos-pager-bottom');
-      expect(bottom.textContent).toContain('1–60 of 300');
+      expect(bottom.textContent).toContain('1–200 of 300');
       fireEvent.click(within(bottom).getByTestId('photos-next'));
-      await waitFor(() => expect(idOf(tiles()[0])).toBe(61));
+      await waitFor(() => expect(idOf(tiles()[0])).toBe(201));
       expect(scroll).toHaveBeenCalledTimes(1);
       expect(scroll.mock.instances[0]).toBe(document.querySelector('.photo-grid'));
-      expect(screen.getByTestId('photos-pager-top').textContent).toContain('61–120 of 300');
+      expect(screen.getByTestId('photos-pager-top').textContent).toContain('201–300 of 300');
 
       fireEvent.click(within(screen.getByTestId('photos-pager-top')).getByTestId('photos-prev'));
       await waitFor(() => expect(idOf(tiles()[0])).toBe(1));

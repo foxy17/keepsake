@@ -1,3 +1,9 @@
+import type { TunnelStatus } from '@photofinder/shared';
+
+export function guestOrigin(t?: TunnelStatus): string | null {
+  return t?.permanent_url || (t?.state === 'running' ? t.url : null);
+}
+
 /** The guest link for an event. A password goes in the fragment, so it never reaches the server or its logs. */
 export function guestLink(tunnelUrl: string, slug: string, password?: string): string {
   const base = `${tunnelUrl.replace(/\/+$/, '')}/e/${slug}/`;
