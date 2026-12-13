@@ -45,3 +45,7 @@ jpeg-encoder.workspace = true
 zip.workspace = true
 http-body-util.workspace = true
 pf-tunnel = { workspace = true, features = ["testing"] }
+
+[target.'cfg(windows)'.dependencies]
+tray-item = "0.10"
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }

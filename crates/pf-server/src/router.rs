@@ -248,6 +248,25 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     println!("Data:   {}", cfg.data_dir.display());
     println!("Close this window or press Ctrl+C to stop.");
 
+    #[cfg(windows)]
+    let tray_stop = std::sync::Arc::new(tokio::sync::Notify::new());
+    #[cfg(windows)]
+    let _tray = if cfg.open_browser {
+        Some(
+            tray::start(admin_url.clone(), tray_stop.clone()).map_err(|e| {
+                std::io::Error::other(format!(
+                    "Cannot start the Windows tray: {e}. Run with --no-open for console mode."
+                ))
+            })?,
+        )
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let quit = tray_stop.notified();
+    #[cfg(not(windows))]
+    let quit = std::future::pending::<()>();
+
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let serve_on = |listener: TcpListener, surface: Surface| {
         let app = build_router(state.clone(), surface);
@@ -272,6 +291,7 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
 
     tokio::select! {
         () = shutdown_signal() => {}
+        () = quit => {}
         r = &mut local_task => return listener_stopped(r),
         r = &mut public_task => return listener_stopped(r),
     }
@@ -659,3 +679,7 @@ mod tests {
         drop(held);
     }
 }
+
+#[cfg(windows)]
+#[path = "tray.rs"]
+mod tray;

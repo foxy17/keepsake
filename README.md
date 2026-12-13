@@ -43,21 +43,24 @@ not for paid photography work. See [Model licence](docs/guide/model-licence.md).
 
 You need Windows 10 or 11 (64-bit) and an internet connection the first time.
 
-1. **Download** `keepsake-vX.Y.Z-windows-x64.zip` (X.Y.Z is the version) from the
+1. **Download** `keepsake-vX.Y.Z-windows-x64.exe` (X.Y.Z is the version) from the
    [Releases](../../releases) page, or [build it yourself](docs/guide/building-from-source.md).
    The same page has `SHA256SUMS.txt`, with which you can check the download.
-2. **Extract All** and open the `Keepsake-windows-x64` folder. Keep the DLLs with the exe.
+2. **Save the EXE anywhere.** It unpacks its runtime into `%LOCALAPPDATA%\Keepsake\runtime`
+   on first launch. The ZIP is an alternative for command-line use. Extract it and keep
+   the DLLs with `Keepsake.exe`.
    New installations store the database, models and previews in `%LOCALAPPDATA%\Keepsake`.
    To choose another drive, use `Keepsake.exe --data-dir "D:\KeepsakeData"` or set
    the user environment variable `PHOTOFINDER_DATA_DIR` for double-click launches.
    Keep data outside synced folders and the photos being indexed. When upgrading, Keepsake
    still uses an existing `data\photofinder.db` beside the exe. If extracting to a new
    location, point it at the old data directory before starting.
-3. **Double-click `Keepsake.exe`.**
+3. **Double-click the downloaded EXE.**
    - If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
      This appears because the app isn't signed by a big publisher.
-   - A black window opens. **Leave it open.** That window is Keepsake; closing it stops
-     the app (and the Cloudflare connector with it) and takes the link offline.
+   - Keepsake runs in the Windows notification area. Closing the browser leaves the gallery
+     online. Click the Keepsake icon near the clock (check hidden icons) and choose
+     **Open dashboard** to return or **Quit Keepsake** to stop sharing.
    - Your web browser opens the dashboard. If it doesn't, go to
      <http://localhost:8470/admin/>.
 4. **Choose an admin password.** This protects the dashboard. Guests never see it.
@@ -80,7 +83,7 @@ The guest theme is saved per event. **Settings → Dashboard appearance** change
 
 That's it. Leave Keepsake running for as long as you want guests to have access.
 
-To start it again later, double-click `Keepsake.exe` again. Your events, settings and
+To start it again later, double-click the same EXE. Your events, settings and
 indexed faces are kept in your data folder.
 
 ## Quick start with Docker

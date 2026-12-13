@@ -16,7 +16,11 @@ Contents:
 
 ## The black window flashes and closes straight away
 
-Something stopped Keepsake from starting, and the window closed before you could read why.
+Check the notification area near the Windows clock first. If the Keepsake icon is there,
+choose **Open dashboard**. Closing the browser leaves the server running. Choose **Quit
+Keepsake** before starting a different version.
+
+If the app exited, use the ZIP download to read the error in a terminal.
 Open the Keepsake folder, click the address bar, type `cmd` and press Enter. In the window
 that opens, type `Keepsake.exe` and press Enter. The message stays on screen.
 If Windows instead says a `.dll` file was not found, the files were separated: unzip the

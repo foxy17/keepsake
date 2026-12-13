@@ -7,7 +7,7 @@ Needs Rust (stable, via rustup, with the MSVC build tools on Windows) and Node.j
 
 ```powershell
 pwsh scripts/build.ps1      # web front ends, then target\release\Keepsake.exe
-pwsh scripts/package.ps1    # build.ps1, then dist\Keepsake-windows-x64\ and a .zip of it
+pwsh scripts/package.ps1    # build.ps1, then dist\Keepsake.exe and the Windows ZIP
 ```
 
 The web front ends are compiled into the program, so build the web part first (the scripts

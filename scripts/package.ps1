@@ -193,3 +193,15 @@ if ($code -ne 0 -or -not $formats.Contains($expected)) {
 Compress-Archive -Path $out -DestinationPath $zip -CompressionLevel Optimal
 Write-Host "Packaged $out" -ForegroundColor Green
 Write-Host "Zipped   $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)" -ForegroundColor Green
+
+# The .NET Framework compiler and runtime ship with Windows 10/11.
+$single = Join-Path $dist 'Keepsake.exe'
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$icon = Join-Path $root 'web\admin\public\assets\ribbon-v1\favicon.ico'
+& $csc /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$single" "/resource:$zip,Keepsake.zip" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll (Join-Path $PSScriptRoot 'Keepsake.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Single EXE build failed.' }
+$check = Start-Process -FilePath $single -ArgumentList 'formats' -WindowStyle Hidden -PassThru
+if (-not $check.WaitForExit(30000) -or $check.ExitCode -ne 0) {
+    throw 'Single EXE formats check failed.'
+}
+Write-Host "Standalone $single" -ForegroundColor Green

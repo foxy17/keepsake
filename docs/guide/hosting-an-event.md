@@ -42,7 +42,7 @@ On the day:
 - **Keep the PC awake and online**: turn off sleep, and pause Windows Update so it does not
   restart the PC (Settings > Windows Update > Pause updates). A restart takes the gallery
   offline and changes the free link.
-- **Don't close the black Keepsake window.**
+- **Leave Keepsake running in the tray.** You can close the browser. Choosing **Quit Keepsake** stops sharing.
 
 ## Choosing what guests see
 
