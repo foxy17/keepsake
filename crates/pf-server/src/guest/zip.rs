@@ -237,7 +237,9 @@ async fn start(
                 let Some(guest) = s.get_guest(guest_id)? else {
                     return Ok(None);
                 };
-                Ok((guest.revoked_at.is_none() && guest.event_id == event_id)
+                Ok((guest.revoked_at.is_none()
+                    && guest.event_id == event_id
+                    && guest.password_version == event.password_version)
                     .then_some(GuestSession { guest, event }))
             })
             .await
