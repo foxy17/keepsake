@@ -3,7 +3,7 @@
 #   - attaches the tested Windows EXE, ZIP and
 #     SHA256SUMS.txt to a GitHub Release with generated notes,
 #   - pushes the Docker image to ghcr.io/<owner>/keepsake with the tags <version> and latest
-#     (linux/amd64 only; arm64 is not confirmed to work yet).
+#     (linux/amd64 and linux/arm64).
 # The tag must match the workspace version in Cargo.toml (v0.1.0 <-> version = "0.1.0").
 name: Release
 
@@ -62,8 +62,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: docker-image
-      - run: docker load --input keepsake.tar
+          pattern: docker-*
+          path: images
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -76,10 +77,17 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/keepsake"
-          docker tag keepsake:ci "$image:$VERSION"
-          docker tag keepsake:ci "$image:latest"
-          docker push "$image:$VERSION"
-          docker push "$image:latest"
+          for arch in amd64 arm64; do
+            docker load -i "images/docker-$arch/keepsake.tar"
+            test "$(docker image inspect keepsake:ci --format '{{.Architecture}}')" = "$arch"
+            docker tag keepsake:ci "$image:$VERSION-$arch"
+            docker push "$image:$VERSION-$arch"
+            docker image rm keepsake:ci
+          done
+          docker buildx imagetools create -t "$image:$VERSION" -t "$image:latest" \
+            "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          docker buildx imagetools inspect "$image:$VERSION" --raw |
+            jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'
 
   release:
     name: GitHub Release
@@ -105,4 +113,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "Keepsake $GITHUB_REF_NAME" \
             --generate-notes \
-            --notes "Windows: double-click keepsake-$GITHUB_REF_NAME-windows-x64.exe or extract the ZIP. Use the Keepsake tray icon to reopen the dashboard or quit. Docker: docker pull ghcr.io/$GITHUB_REPOSITORY_OWNER/keepsake:${GITHUB_REF_NAME#v} (linux/amd64). The face models are for non-commercial use only."
+            --notes "Windows: double-click keepsake-$GITHUB_REF_NAME-windows-x64.exe or extract the ZIP. Use the Keepsake tray icon to reopen the dashboard or quit. Docker: docker pull ghcr.io/$GITHUB_REPOSITORY_OWNER/keepsake:${GITHUB_REF_NAME#v} (linux/amd64 and linux/arm64). The face models are for non-commercial use only."

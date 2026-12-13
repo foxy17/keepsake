@@ -15,11 +15,6 @@ on:
         type: string
         default: ""
   workflow_dispatch:
-    inputs:
-      arm64:
-        description: Also build the Docker image for linux/arm64 (emulated, slow)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -197,8 +192,16 @@ jobs:
           if-no-files-found: error
 
   docker:
-    name: Docker image (Linux, no push)
-    runs-on: ubuntu-latest
+    name: Linux image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -226,38 +229,23 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           tags: keepsake:ci
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=keepsake-amd64
-          cache-to: type=gha,scope=keepsake-amd64,mode=max,ignore-error=true
-          outputs: ${{ inputs.release_version && 'type=docker,dest=keepsake.tar' || 'type=cacheonly' }}
+          cache-from: type=gha,scope=keepsake-${{ matrix.arch }}
+          cache-to: type=gha,scope=keepsake-${{ matrix.arch }},mode=max,ignore-error=true
+          load: true
+
+      - name: Check offline gallery on one CPU
+        run: bash scripts/test-headless.sh keepsake:ci ${{ matrix.arch }}
+
+      - if: inputs.release_version
+        run: docker save keepsake:ci -o keepsake.tar
 
       - uses: actions/upload-artifact@v4
         if: inputs.release_version
         with:
-          name: docker-image
+          name: docker-${{ matrix.arch }}
           path: keepsake.tar
           retention-days: 3
           if-no-files-found: error
-
-  # Manual only (Actions tab, "Run workflow", tick "arm64"): the Rust build runs under QEMU
-  # emulation and takes much longer than the amd64 image.
-  docker-arm64:
-    name: Docker image (linux/arm64, emulated, no push)
-    if: github.event_name == 'workflow_dispatch' && inputs.arm64
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: docker buildx build --platform linux/arm64
-        run: docker buildx build --platform linux/arm64 -f docker/Dockerfile -t keepsake:ci-arm64 .

@@ -1,56 +1,21 @@
-# Keepsake on a VPS or any Docker host. From this folder:
-#   mkdir -p photos data && sudo chown -R 1000:1000 data
-#   docker compose pull && docker compose up -d --wait
-# That runs the prebuilt image (linux/amd64). To build it from this source instead (the whole
-# project folder is needed then): docker compose up -d --build --wait
-# Put the event photos in ./photos. Everything Keepsake creates goes in ./data.
-# See docs/guide/docker-and-vps.md, "Running on a VPS with Docker".
-#
-# Compose, not the dashboard, decides the ports. Inside the container the app always listens
-# on 8470 (dashboard) and 8471 (guests); the Port setting in the dashboard has no effect here.
-# To use other ports on this machine, change the host side (the left number) below, or set
-# KEEPSAKE_ADMIN_PORT / KEEPSAKE_GUEST_PORT in the shell or in a .env file next to this file.
 services:
   photofinder:
-    image: ghcr.io/foxy17/keepsake:latest
+    image: ghcr.io/foxy17/keepsake:${KEEPSAKE_VERSION:-latest}
     build:
       context: .
       dockerfile: docker/Dockerfile
     restart: unless-stopped
     environment:
-      # Keep the listeners on the container ports published below, whatever Port is saved in
-      # the database. Don't change it: change the host-side ports instead.
       PHOTOFINDER_PORT: "8470"
+      PHOTOFINDER_GALLERY_ONLY: "${KEEPSAKE_GALLERY_ONLY:-false}"
     ports:
-      # Dashboard (admin): this machine only. From your own computer, use an SSH tunnel:
-      #   ssh -L 8470:localhost:8470 you@your-vps   then open http://localhost:8470/admin/
       - "127.0.0.1:${KEEPSAKE_ADMIN_PORT:-8470}:8470"
-      # Guest pages. Also this machine only: the built-in public link (cloudflared) runs inside
-      # the container and does not need this port published at all, and a reverse proxy on
-      # this machine (Caddy, nginx) reaches it on 127.0.0.1.
-      #
-      # Port 8471 takes the visitor's IP address from the Cf-Connecting-Ip and X-Forwarded-For
-      # headers when the connection comes from this container or a private address (the image
-      # sets PHOTOFINDER_TRUST_PRIVATE_PROXY=1, because a proxy on this machine arrives from
-      # the Docker bridge gateway). Your proxy must overwrite those headers.
-      #
-      # Only remove the "127.0.0.1:" if something on ANOTHER machine must connect directly,
-      # and then put a reverse proxy in front that overwrites those headers. Anyone on a
-      # private network who can reach the port directly can otherwise fake their IP in the
-      # access log and slip past the per-IP rate limits.
       - "127.0.0.1:${KEEPSAKE_GUEST_PORT:-8471}:8471"
     volumes:
-      # Read-only: Keepsake never changes your photos. In the dashboard the event's photo
-      # folder is /photos (or a subfolder such as /photos/engagement).
       - ${KEEPSAKE_PHOTOS_DIR:-./photos}:/photos:ro
-      # Database, face models (downloaded on first start, about 280 MB), thumbnails. Must be
-      # writable by user 1000 (sudo chown -R 1000:1000 data).
-      # Photos that guests add are stored here too, under /data/uploads (never in /photos).
-      # "Export guest uploads" in the dashboard writes to a path inside the container, so give
-      # it a folder under /data, for example /data/export (create it first), and collect the
-      # files from ./data/export on this machine.
       - ${KEEPSAKE_DATA_DIR:-./data}:/data
-    # The image's healthcheck (an HTTP request to the dashboard inside the container) is what
-    # `docker compose up --wait` and `docker compose ps` report. It turns healthy within
-    # seconds of starting, before the admin password is set and while the face models are still
-    # downloading.
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "3"

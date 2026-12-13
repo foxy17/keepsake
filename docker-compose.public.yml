@@ -1,0 +1,23 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      photofinder:
+        condition: service_healthy
+    environment:
+      GUEST_DOMAIN: ${KEEPSAKE_GUEST_DOMAIN:?Set the guest hostname}
+      ADMIN_DOMAIN: ${KEEPSAKE_ADMIN_DOMAIN:?Set a separate dashboard hostname}
+      ADMIN_HASH: ${KEEPSAKE_ADMIN_HASH:?Set the Caddy bcrypt hash}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: local
+volumes:
+  caddy-data:
+  caddy-config:

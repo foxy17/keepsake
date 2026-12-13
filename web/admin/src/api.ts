@@ -214,7 +214,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     logout: () => post('/logout'),
     events: () => get('/events'),
     createEvent: (body) => post('/events', body),
-    folders: local ? (path) => post<FolderListing>('/folders', { path }) : undefined,
+    folders: (path) => post<FolderListing>('/folders', { path }),
     pickFolder: /Windows/i.test(navigator.userAgent) && local
       ? () => post<string | null>('/pick-folder')
       : undefined,
