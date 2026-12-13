@@ -122,6 +122,9 @@ pub struct EventPublic {
     pub link_ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub gallery_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub passwordless: Option<bool>,
 }
 
@@ -1271,6 +1274,7 @@ pub struct GlobalSettingsPatch {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum ModelsState {
+    GalleryOnly,
     Missing,
     Downloading,
     Loading,

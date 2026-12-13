@@ -308,7 +308,7 @@ pub(crate) async fn patch(
         }
     }
     drop(op);
-    if regroup {
+    if regroup && !state.cfg.gallery_only {
         // People follow the new settings in the background (the People tab shows
         // `regrouping` meanwhile).
         state.indexer.regroup(id);

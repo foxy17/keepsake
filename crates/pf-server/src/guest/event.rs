@@ -72,6 +72,7 @@ pub(super) async fn event_info(
         guest_family: Some(ev.features.guest_family),
         cleanup: Some(ev.features.cleanup),
         link_ok,
+        gallery_only: state.cfg.gallery_only.then_some(true),
         slug: ev.slug,
         name: ev.name,
         status: ev.status,
