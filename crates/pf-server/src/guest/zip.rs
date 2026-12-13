@@ -1141,6 +1141,42 @@ mod expiry_tests {
     use crate::testing::{body_bytes, body_json};
 
     #[tokio::test]
+    async fn password_rotation_skips_unopened_zip_entries() {
+        use futures_util::StreamExt;
+        let (app, first) = zips().await;
+        let store = &app.state.store;
+        let event = store.get_event_by_slug("zips").unwrap().unwrap();
+        let second = app.seed_photo(
+            &event,
+            crate::testing::SeedPhoto {
+                rel_path: "second.png",
+                left: [0; 3],
+                right: [0; 3],
+            },
+            false,
+        );
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        let response = post_zip(&app.public, &cookie, &format!("{first}%2C{second}"), false).await;
+        let mut stream = response.into_body().into_data_stream();
+        let mut bytes = stream.next().await.unwrap().unwrap().to_vec();
+        store
+            .update_event(
+                event.id,
+                pf_store::EventUpdate {
+                    password_hash: Some(crate::auth::PASSWORDLESS.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        while let Some(chunk) = stream.next().await {
+            bytes.extend(chunk.unwrap());
+        }
+        let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.len(), 1);
+        assert_eq!(archive.by_index(0).unwrap().name().unwrap(), "big.png");
+    }
+
+    #[tokio::test]
     async fn a_zip_in_flight_finishes() {
         let (app, ids) = zips().await;
         let ev: EventRow = app.state.store.get_event_by_slug("zips").unwrap().unwrap();
