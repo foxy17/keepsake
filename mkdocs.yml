@@ -3,6 +3,10 @@ site_url: https://foxy17.github.io/keepsake/
 repo_url: https://github.com/foxy17/keepsake
 edit_uri: edit/main/docs/
 theme: readthedocs
+extra_css: [guides.css]
+validation:
+  links:
+    anchors: warn
 exclude_docs: |
   superpowers/
   images/
@@ -11,13 +15,16 @@ exclude_docs: |
   refactor-audit.md
 nav:
   - Start here: index.md
-  - Product roadmap: roadmap.md
-  - Community research: research.md
+  - First steps:
+      - Start on Windows: guide/windows.md
+      - Guest instructions: guide/guest.md
+      - FAQ: guide/faq.md
   - Run an event:
       - Hosting: guide/hosting-an-event.md
       - People and family links: guide/people-and-families.md
       - Photo visibility and quality: guide/photo-cleanup.md
       - Share links: guide/sharing-links.md
+      - Backups and moving data: guide/backup.md
   - Server:
       - Linux and Docker: guide/docker-and-vps.md
       - VPS diagnostics: guide/vps-diagnostics.md
@@ -28,3 +35,6 @@ nav:
       - Evaluation: eval-baseline.md
       - Model licensing: guide/model-licence.md
       - Build from source: guide/building-from-source.md
+  - Project:
+      - Product roadmap: roadmap.md
+      - Community research: research.md

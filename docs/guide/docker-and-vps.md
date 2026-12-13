@@ -25,13 +25,16 @@ size, downloads and concurrent guests all affect memory. Allow space for origina
 ## Running on a VPS with Docker
 
 Install [Docker Engine with Compose](https://docs.docker.com/engine/install/) and Python 3.
-Use a new private directory on the server. For a review build, copy the server archive
-to this directory instead of running curl. For a published release download it as shown.
+Use a new private directory on the server. For the v0.4.0 review build, copy the server archive and the Linux image for your CPU into this directory. For published versions, check the [release files](https://github.com/foxy17/keepsake/releases) first. Earlier versions may have no server archive.
 
 ```sh
 umask 077
 mkdir ~/keepsake && cd ~/keepsake
-curl -fLO https://github.com/foxy17/keepsake/releases/download/v0.4.0/keepsake-v0.4.0-server.tar.gz
+```
+
+After copying the files, run the following in `~/keepsake`.
+
+```sh
 tar -xzf keepsake-v0.4.0-server.tar.gz
 printf 'KEEPSAKE_VERSION=0.4.0\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
 ```
@@ -81,14 +84,20 @@ sudo chown -R 1000:1000 data photos
 sudo chmod -R u+rwX,go-rwx data
 sudo chmod -R u+rX,go-rwx photos
 docker compose config -q
-docker compose pull
-docker compose up -d --wait
-python3 scripts/vps-doctor.py
 ```
 
-For a local review archive, run `docker load -i keepsake-v0.4.0-linux-amd64.tar.gz`
-(or the arm64 file on an ARM server) **instead of** pulling. Start with
-`docker compose up -d --no-build --pull never --wait`.
+Choose **one** image source:
+
+- Review on AMD or Intel: `docker load -i keepsake-v0.4.0-linux-amd64.tar.gz`
+- Review on ARM64: `docker load -i keepsake-v0.4.0-linux-arm64.tar.gz`
+- Published image: set `KEEPSAKE_VERSION` in `.env` to the published version and run `docker compose pull`.
+
+Then start Keepsake and check both ports:
+
+```sh
+docker compose up -d --no-build --pull never --wait
+python3 scripts/vps-doctor.py
+```
 
 Keep ports 8470 and 8471 on loopback. From your PC run
 `ssh -N -L 8470:127.0.0.1:8470 user@server` and open <http://127.0.0.1:8470/admin/>.
@@ -122,7 +131,7 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
    has been configured. Confirm it under **Sharing → Permanent domain for all events**.
    If you change the hostname later, update both Compose and this setting.
    Test a guest link from a phone on mobile data. Only the dashboard should ask for the outer login.
-4. If you cannot open inbound web ports, use the [named tunnel instructions](sharing-links.md#a-permanent-link-optional-manual)
+4. If you cannot open inbound web ports, use the [named tunnel instructions](sharing-links.md#named-cloudflare-tunnel)
    with the guest listener and keep dashboard access over SSH.
 
 ## Operations

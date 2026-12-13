@@ -4,17 +4,25 @@
 
 ## Guides
 
-- [Proposed product roadmap and research](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/roadmap.md)
-- [Community research and sources](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/research.md)
-
+- [Start here](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/index.md)
+- [Set up Windows](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/windows.md)
+- [Find and save guest photos](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/guest.md)
+- [Frequently asked questions](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/faq.md)
+- [Backups and moves](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/backup.md)
 - [Building from source](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/building-from-source.md)
 - [Command-line options](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/command-line.md)
 - [Serve a gallery on a Linux VPS](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/docker-and-vps.md)
-- [Hosting an event](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/hosting-an-event.md)
-- [Model licence](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/model-licence.md)
+- [Host an event](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/hosting-an-event.md)
+- [Code and model licences](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/model-licence.md)
 - [People and families](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/people-and-families.md)
 - [Photo analysis and cleanup](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/photo-cleanup.md)
-- [Sharing links](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/sharing-links.md)
+- [Share a gallery](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/sharing-links.md)
 - [Troubleshooting](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/troubleshooting.md)
-- [Tuning the matching](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/tuning-matching.md)
+- [Adjust selfie matching](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/tuning-matching.md)
 - [VPS network checks](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/vps-diagnostics.md)
+
+## Project background
+
+- [Evaluation results](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/eval-baseline.md)
+- [Proposed product roadmap and research](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/roadmap.md)
+- [Community research and sources](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/research.md)

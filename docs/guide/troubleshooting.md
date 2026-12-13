@@ -1,96 +1,74 @@
 # Troubleshooting
 
-[All guides](../index.md)
+[All guides](../index.md) · [Guest help](guest.md) · [Server and network checks](vps-diagnostics.md)
 
-Contents:
+## The dashboard will not open
 
-- [The black window flashes and closes straight away](#the-black-window-flashes-and-closes-straight-away)
-- ["Port 8470 is already in use"](#port-8470-is-already-in-use)
-- [Indexing is slow / the graphics card isn't used](#indexing-is-slow-on-windows)
-- [iPhone (HEIC) photos](#iphone-heic-photos)
-- ["Face models are still loading" for a long time](#face-models-are-still-loading-for-a-long-time)
-- [The public link won't start](#the-public-link-wont-start)
-- [Guests say the page is closed or locked](#guests-say-the-page-is-closed-or-locked)
-- [A guest sees "Your download is already running"](#a-guest-sees-your-download-is-already-running)
-- [I forgot the admin password](#i-forgot-the-admin-password)
+1. Look for the Keepsake icon near the Windows clock, including hidden icons. Choose **Open dashboard**. A console window can disappear while the server keeps running.
+2. On the same computer, try <http://localhost:8470/admin/>. If you changed the port, use that port instead.
+3. If the icon is missing, open PowerShell in the extracted ZIP folder and run `.\Keepsake.exe --no-open`. Read the startup message. A missing DLL usually means the ZIP was only partly extracted.
 
-## The black window flashes and closes straight away
+If the dashboard unexpectedly asks you to create a new password, check the [data folder](windows.md#find-the-data-folder) before continuing.
 
-Check the notification area near the Windows clock first. If the Keepsake icon is there,
-choose **Open dashboard**. Closing the browser leaves the server running. Choose **Quit
-Keepsake** before starting a different version.
+## Port already in use
 
-If the app exited, use the ZIP download to read the error in a terminal.
-Open the Keepsake folder, click the address bar, type `cmd` and press Enter. In the window
-that opens, type `Keepsake.exe` and press Enter. The message stays on screen.
-If Windows instead says a `.dll` file was not found, the files were separated: unzip the
-whole download again and keep every file in the same folder as `Keepsake.exe`.
+First check for another running copy. Keepsake needs two consecutive ports, one for the dashboard and one for guests. To use 8480 and 8481 for this run, open PowerShell in the ZIP folder:
 
-## "Port 8470 is already in use"
-
-Another program (or a second copy of Keepsake) is using the port. Close the other copy, or
-start Keepsake on different ports from a terminal in its folder:
-
-```
-Keepsake.exe --port 8480
+```powershell
+.\Keepsake.exe --port 8480
 ```
 
-The dashboard is then at <http://localhost:8480/admin/> and guests use port 8481.
-A launch override such as `--port` or `PHOTOFINDER_PORT` controls both ports for that run.
-In Docker, change the Compose port mappings.
+Open <http://localhost:8480/admin/>. When a launch option or environment variable sets the port, you cannot change it in the dashboard. Docker users should change the [Compose port mappings](docker-and-vps.md#operations).
 
-Without an override, change **App settings → Port** while Keepsake runs. Choose two free
-consecutive ports. Stop any temporary public link first. Starting it again generates a new URL.
-Keepsake checks both ports before switching. A local dashboard follows the change automatically.
-Update any SSH forward, direct guest address or reverse proxy that uses the old ports.
+Without an override, use **App settings → Port**. Choose two free ports and stop any temporary public link first. The dashboard follows the change when opened directly on the host. Update SSH forwarding, direct links or reverse proxies that still use the old ports.
 
 ## Indexing is slow on Windows
 
-On Windows, Keepsake tries the graphics card first (DirectML). If the card or its driver
-can't run the models, Keepsake quietly switches to the CPU. Everything still works; it is
-just slower. **Settings > Face recognition** shows what it is currently running on.
-To fix it:
-- Update your graphics driver from AMD, NVIDIA or Intel.
-- On a laptop with two graphics chips, Keepsake uses the main display adapter, which may
-  be the slower built-in one.
-- Turn off **Use the graphics card (DirectML)** to switch to CPU. Changes to the face
-  finder, graphics acceleration and indexing threads apply to new work. Existing jobs
-  finish with their current models. During the switch, both model sets can occupy memory.
-  If memory is tight, wait for indexing to finish first. A failed switch keeps the old settings.
+**App settings → Face recognition** shows whether Keepsake is using DirectML or the CPU. If the graphics driver cannot run the models, Keepsake falls back to the CPU.
 
-## iPhone (HEIC) photos
+- Install the current driver for your graphics card. On laptops, check which adapter drives the main display.
+- If graphics acceleration causes errors, turn off **Use the graphics card (DirectML)**.
+- If the PC runs low on memory, reduce **Photos indexed at once (CPU threads)**. Wait for a current job to finish before switching models on a low-memory computer.
 
-Keepsake reads HEIC/HEIF photos and makes a full-size JPEG copy of each one while it indexes,
-in `data\cache\<event>\full\`. Guests see and download the JPEG, named like `IMG_1234.jpg`.
-Keepsake never changes the files in your photo folder. The copies need disk space: plan for
-about twice the size of your HEIC files. Marking a HEIC photo "Not shared" works as for any
-other photo. Camera RAW files and AVIF photos are still skipped. A HEIC that can't be read
-is listed under the event's Indexing tab, like any other damaged file. Some HEIF files from
-other cameras (for example Canon .HIF photos shot in HDR) carry no ICC colour profile, so their
-JPEG copies can look flatter than they did on the camera.
+New jobs use the updated settings. During a switch, old and new models can briefly occupy memory together. If the replacement fails, the previous settings stay active.
 
-## "Face models are still loading" for a long time
+## The Indexing tab is missing
 
-The first run downloads about 280 MB. Check the internet connection; the dashboard shows the
-progress and any error. After a failed download, choose **App settings → Retry face recognition**.
+Check the dashboard for **Gallery-only mode**. That mode serves already processed photos. To add more, use the [processing computer](docker-and-vps.md#index-on-your-pc-serve-from-the-vps). To process photos on a capable VPS instead, set `KEEPSAKE_GALLERY_ONLY=false` in `.env` and run `docker compose up -d --wait`.
 
-## The public link won't start
+## iPhone HEIC photos
 
-Check the internet connection. Some company or school networks block Cloudflare tunnels; try
-another network. Antivirus software sometimes blocks the downloaded `cloudflared.exe`
-(in `data\bin`).
+**Host indexing:** A build with HEIC support creates a full-size JPEG copy under `cache/<event>/full/` in the data folder. Guests receive that JPEG. The original stays in its folder. Allow extra disk space for the copies.
 
-## Guests say the page is closed or locked
+**Guest uploads:** Choose a JPEG or PNG copy. Changing the file extension does not convert the photo.
 
-Check the event status in the event's **Settings** tab.
+For a skipped image, open **Indexing** and read the file error. Run `.\Keepsake.exe formats` in the Windows ZIP folder to check decoder support. Camera RAW and AVIF files are skipped.
 
-## A guest sees "Your download is already running"
+## Face recognition will not start
 
-On the free public link each guest can download one zip at a time. They should wait for the
-first zip to finish, then try again.
+The first model download is about 280 MB. Check the progress and error message in the dashboard. Confirm that the host can reach the internet and write to its data folder. After a failed download, choose **App settings → Retry face recognition**.
+
+## The camera is unavailable
+
+Open the HTTPS invitation in your phone's browser. Allow camera access if you want to take a selfie. You can also choose **Upload a photo instead** or **Choose photo**. Use a clear picture with one face. [Guest instructions](guest.md).
+
+## The invitation stopped working
+
+| What you see | What to check |
+| --- | --- |
+| Nobody can open the page | Check that the host is awake, online and running Keepsake. If the temporary tunnel restarted, copy a new link from **Sharing**. |
+| The page opens but says the album is locked or closed | Check **Event settings** for status and **Link works until**. Locked events let existing guests stay. |
+| Only one person cannot open their collection | Check the personal link under **People**. It may have been revoked. Verify that **Person links allowed** is on. |
+| The album opens but download buttons are gone | Check **Downloads close at** and the event's download mode. |
+| A ZIP is already running | Wait for it to finish or cancel it in the browser before starting another. |
+| A custom domain works locally but fails elsewhere | Run the [VPS checks](vps-diagnostics.md) from another network. |
 
 ## I forgot the admin password
 
-Close Keepsake, move `photofinder.db` from your data folder (normally `%LOCALAPPDATA%\Keepsake`) somewhere safe and start again. This starts from
-scratch: you set a new password and recreate the events (the photos themselves are not
-affected, and indexing has to run again).
+If you are still signed in and know the current password, change it under **App settings**. A guest password cannot unlock the dashboard.
+
+There is no built-in password recovery. **Keep the existing database.** [Back up the data and originals](backup.md) before trying a different installation. Restore a backup whose password you know, or use a new empty data folder and recreate the events. Recreating events requires reindexing and new invitations. It does not recover previous settings or guest uploads.
+
+## Report a problem
+
+Include the Keepsake version, operating system, install type, the action you took, the exact error and what you expected. Remove guest names, passwords, invitation tokens, private file paths and photos from screenshots or logs. [Search existing issues](https://github.com/foxy17/keepsake/issues) before opening a new one.

@@ -147,9 +147,9 @@ personal use.
 ## Face models, ONNX Runtime and the Windows runtime files
 
 Face detection and recognition run on ONNX Runtime (MIT, Microsoft), linked into the program.
-The face models it runs are licensed for non-commercial use only. The Windows download also
+InsightFace limits its pretrained models to [non-commercial research](https://github.com/deepinsight/insightface#license) under its standard terms. The Windows download also
 includes Microsoft's `DirectML.dll` and the Visual C++ runtime files. See
-[docs/guide/model-licence.md](docs/guide/model-licence.md) for the details.
+[the model guide](https://github.com/foxy17/keepsake/blob/main/docs/guide/model-licence.md) for the details.
 
 ## Photo analysis models (optional download)
 

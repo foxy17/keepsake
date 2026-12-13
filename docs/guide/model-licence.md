@@ -1,39 +1,25 @@
-# Model licence
+# Code and model licences
 
 [All guides](../index.md)
 
-The Keepsake code is MIT licensed (see [LICENSE](https://github.com/foxy17/keepsake/blob/main/LICENSE)). The face models are not.
+The [MIT licence](https://github.com/foxy17/keepsake/blob/main/LICENSE) covers Keepsake's code. Downloaded model files have their own terms.
 
-Keepsake uses the InsightFace **SCRFD** face detector and **ArcFace (glintr100)** face
-recogniser from the `antelopev2` model pack. The app downloads them on first run.
+## Face recognition
 
-**These model weights are licensed for non-commercial use only.** That covers personal events
-such as your own engagement or a family wedding. Using Keepsake for paid work (for
-example, as a photographer delivering client galleries) needs a different pair of models
-with a commercial-friendly licence, such as **YuNet + SFace** from the OpenCV Zoo. That swap
-isn't built in.
+Keepsake uses InsightFace models for face detection and matching. [InsightFace's published terms](https://github.com/deepinsight/insightface#license) restrict pretrained models to **non-commercial research**. A personal event does not automatically qualify as research. Check your intended use and obtain permission from the model provider if necessary.
 
-**The extra photo analysis models** are downloaded only if you turn **Extra photo analysis**
-on, and they have their own terms:
+Full mode downloads the models on first use. Gallery-only mode skips model loading. If you process photos on a different computer, the model terms still apply to that processing.
 
-- InsightFace **2d106det** (eye contours): non-commercial research use only, the same terms
-  as the face models above.
-- **eDifFIQA(T)** from the OpenCV Zoo (face quality): CC-BY-4.0.
-- **HSEmotion EfficientNet-B0** (smiles): the library's code is Apache-2.0, but the weights
-  come with no licence of their own and were trained on AffectNet, a dataset offered for
-  research use only.
+## Optional photo analysis
 
-So the extra analysis, like the face models, is for personal, non-commercial events. Sources,
-pinned versions and the full terms are in [THIRD-PARTY-NOTICES.md](https://github.com/foxy17/keepsake/blob/main/THIRD-PARTY-NOTICES.md).
+Turning on **Extra photo analysis** downloads three more models.
 
-Keepsake's Windows build also includes Microsoft's `DirectML.dll` and the Visual C++
-runtime files (`MSVCP140*.dll`, `VCRUNTIME140*.dll`), which Microsoft allows applications to
-ship.
+| Model | Purpose | Terms to check |
+| --- | --- | --- |
+| InsightFace 2d106det | Eye contours | InsightFace pretrained model terms |
+| eDifFIQA(T) | Face quality | [OpenCV model licence](https://huggingface.co/opencv/face_image_quality_assessment_ediffiqa/blob/main/LICENSE) |
+| HSEmotion EfficientNet-B0 | Expressions | The code and weights have different licensing considerations. See the project notices before use. |
 
-**Third-party licences.** HEIC support uses libheif and libde265 (both LGPL-3.0). The Windows
-download ships them as `heif.dll` and `libde265.dll`, with their licence texts in `licenses\`.
-The Docker image uses Debian's packages, which also bring an AV1 decoder plugin (dav1d);
-Keepsake still doesn't read AVIF. HEVC, the codec inside HEIC, is covered by patents that
-these licences don't grant. Versions, sources and how to replace the libraries are in
-[THIRD-PARTY-NOTICES.md](https://github.com/foxy17/keepsake/blob/main/THIRD-PARTY-NOTICES.md), which also ships in the Windows zip and the
-Docker image.
+## Included libraries
+
+The Windows ZIP includes licence files for the HEIC decoder libraries. The Docker image uses Debian packages. See [third-party notices](https://github.com/foxy17/keepsake/blob/main/THIRD-PARTY-NOTICES.md) for model sources, versions and library details.

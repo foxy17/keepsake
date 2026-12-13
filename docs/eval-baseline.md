@@ -1,7 +1,8 @@
 # Evaluation baseline
 
-Measured on 2026-12-06 (Task 19) with the release build of `photofinder` and the default
-models (SCRFD-10G detector, glintr100 ArcFace embedder).
+[All guides](index.md) · [Check your own photos](guide/tuning-matching.md)
+
+These results come from a 6 December 2026 test on one PC with the default SCRFD-10G detector and glintr100 ArcFace embedder. The executable was called `photofinder` at the time. Use `Keepsake.exe` in the current Windows ZIP build.
 
 ## Machine
 
@@ -160,7 +161,7 @@ With **All photos** turned off, "Only your own photos are shared" is only as tig
 "show more" floor (0.24 at the default strictness), so guests may still see some photos of
 other people.
 
-**Before the event, run `photofinder eval folder` on a few hundred of your own photos**, with
+**Before the event, run `Keepsake.exe eval folder` on a few hundred of your own photos**, with
 5 or more labelled people including at least two relatives (siblings, or a parent and child).
 [Check the matching on your own photos](guide/tuning-matching.md#check-the-matching-on-your-own-photos)
 gives the exact steps. Set the event's **Matching strictness** from that table: the highest
