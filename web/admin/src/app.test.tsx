@@ -94,18 +94,6 @@ describe('auth', () => {
 });
 
 describe('events', () => {
-  it('keeps manual entry but hides both folder pickers on the public listener', async () => {
-    show(mockAdminApi({ state: async () => ({ can_browse_folders: false, can_pick_folder: false, needs_setup: false, authenticated: true, version: '0.4.0' }) }));
-    await screen.findByTestId('event-create-folder');
-    expect(screen.queryByRole('button', { name: /Browse folders|Windows picker/ })).toBeNull();
-  });
-
-  it('offers only server browsing when the host has no Windows picker', async () => {
-    show(mockAdminApi({ state: async () => ({ can_browse_folders: true, can_pick_folder: false, needs_setup: false, authenticated: true, version: '0.4.0' }) }));
-    await screen.findByRole('button', { name: 'Browse folders…' });
-    expect(screen.queryByRole('button', { name: 'Windows picker…' })).toBeNull();
-  });
-
   it('opens precomputed photos directly in gallery-only mode and keeps settings accessible', async () => {
     const api = mockAdminApi({ models: async () => ({ state: 'gallery_only', files: [], error: null, provider: null }) });
     show(api, '#/events/1');
@@ -134,8 +122,12 @@ describe('events', () => {
       if (path === '/missing') throw new Error('Missing folder');
       return { path, parent: '/', folders: path === '/home' ? ['/home/Party'] : [], drives: ['/'] };
     });
-    show(mockAdminApi({ folders }));
+    show(mockAdminApi({
+      folders,
+      state: async () => ({ can_browse_folders: true, can_pick_folder: false, needs_setup: false, authenticated: true, version: '0.4.0' }),
+    }));
     const input = await screen.findByTestId<HTMLInputElement>('event-create-folder');
+    expect(screen.queryByRole('button', { name: 'Windows picker…' })).toBeNull();
     fireEvent.input(input, { target: { value: '/missing' } });
     fireEvent.click(screen.getByRole('button', { name: 'Browse folders…' }));
     await screen.findByText('Missing folder');

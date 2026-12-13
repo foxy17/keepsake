@@ -130,11 +130,9 @@ pub fn export(data: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn export_retains_analysis_and_removes_admin_secrets() -> Result<()> {
+#[cfg(test)]
+fn seed_library(data: &Path, converted: bool) -> Result<(Store, pf_store::EventRow, i64)> {
     use pf_store::{NewEvent, NewPhoto};
-    let root = tempfile::tempdir()?;
-    let data = root.path();
     let source = Store::open(&data.join("photofinder.db"))?;
     source.set_setting("admin_password_hash", "private")?;
     let event = source.create_event(NewEvent {
@@ -151,6 +149,7 @@ fn export_retains_analysis_and_removes_admin_secrets() -> Result<()> {
             event_id: event.id,
             rel_path: "party.jpg".into(),
             file_size: 3,
+            converted,
             mtime_ms: file
                 .metadata()?
                 .modified()?
@@ -166,6 +165,15 @@ fn export_retains_analysis_and_removes_admin_secrets() -> Result<()> {
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, b"preview")?;
     }
+    Ok((source, event, id))
+}
+
+#[test]
+fn export_retains_analysis_and_removes_admin_secrets() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let data = root.path();
+    let (source, event, id) = seed_library(data, false)?;
+    let file = data.join("party.jpg");
     let dest = data.join("export");
     export(data, &dest)?;
     assert!(export(data, &dest).is_err());
@@ -187,25 +195,33 @@ fn export_retains_analysis_and_removes_admin_secrets() -> Result<()> {
 fn export_rejects_cache_redirects_between_events() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let cache = dir.path().join("cache");
-    let other = cache.join("2");
-    fs::create_dir_all(&other)?;
-    fs::write(other.join("7.jpg"), b"other event")?;
-    let link = cache.join("1");
+    let (_, event, id) = seed_library(dir.path(), true)?;
+    let expected = full_copy_path(&cache, event.id, id);
+    let other_file = full_copy_path(&cache, event.id + 1, id);
+    let other = other_file.parent().unwrap();
+    fs::create_dir_all(other)?;
+    fs::write(&other_file, b"other event")?;
+    let link = expected.parent().unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&other, &link)?;
+    std::os::unix::fs::symlink(other, link)?;
     #[cfg(windows)]
     ensure!(
         std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .arg(&link)
-            .arg(&other)
+            .arg(link)
+            .arg(other)
             .output()?
             .status
             .success()
     );
     let target = dir.path().join("export");
-    assert!(copy(&cache, Path::new("1/7.jpg"), &target, None).is_err());
+    assert_eq!(fs::read(&expected)?, b"other event");
+    let error = export(dir.path(), &target).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::PermissionDenied
+    );
     assert!(!target.exists());
-    copy(&cache, Path::new("2/7.jpg"), &target, None)?;
+    assert_eq!(fs::read(other_file)?, b"other event");
     Ok(())
 }

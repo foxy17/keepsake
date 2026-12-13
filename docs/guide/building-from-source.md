@@ -33,8 +33,8 @@ The v0.4.0 review build passed these checks on Windows x64.
 
 | Suite | Passed | Lines covered |
 |---|---:|---:|
-| Rust workspace unit and integration tests | 926 | 24,796 of 26,873 (92.27%) |
-| Dashboard, guest and shared UI tests | 497 | 3,280 of 3,643 (90.03%) |
+| Rust workspace unit and integration tests | 926 | 24,814 of 26,890 (92.28%) |
+| Dashboard, guest and shared UI tests | 495 | 3,280 of 3,643 (90.03%) |
 | Chromium end-to-end tests against the Windows package | 46 | Measured separately from line coverage |
 
 Run these from the repository root after building. The first command runs Rust unit
@@ -70,6 +70,6 @@ cargo llvm-cov --workspace --locked --html
 
 Open `target/llvm-cov/html/index.html` and `web/coverage/index.html` for file-level
 reports. The README's CI badge tracks the main branch. Coverage badges are measured
-snapshots. Rust uses the default workspace tests. Web coverage uses V8 and excludes
+snapshots. Rust uses the default workspace tests and includes inline test modules in its line counts. Web coverage uses V8 and excludes
 generated types, mocks, test files and setup code. Browser runs are counted separately.
 Run CI manually on GitHub to collect both coverage artifacts.

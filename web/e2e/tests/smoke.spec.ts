@@ -585,10 +585,18 @@ test('only the dashboard listener offers folder browsing', async () => {
   };
   try {
     await page.goto(ADMIN + '/admin/#/events');
-    await expect(page.getByRole('button', { name: 'Browse folders…' })).toBeVisible();
+    const folder = page.getByTestId('event-create-folder');
+    await folder.fill(dirname(PHOTOS));
+    await page.getByRole('button', { name: 'Browse folders…' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'photos', exact: true }).click();
+    await expect(dialog.getByText(PHOTOS, { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Use this folder' }).click();
+    await expect(folder).toHaveValue(PHOTOS);
     await expose(true);
     await page.goto(GUEST + '/admin/#/events');
-    await expect(page.getByTestId('event-create-folder')).toBeVisible();
+    await folder.fill(PHOTOS);
+    await expect(folder).toHaveValue(PHOTOS);
     await expect(page.getByRole('button', { name: /Browse folders|Windows picker/ })).toHaveCount(0);
     expect((await page.request.post(GUEST + '/admin/api/folders', { data: {} })).status()).toBe(404);
   } finally {

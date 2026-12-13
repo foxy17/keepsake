@@ -1142,8 +1142,7 @@ mod expiry_tests {
     use crate::expiry::test_times::set_expiry;
     use crate::testing::{body_bytes, body_json};
 
-    #[tokio::test]
-    async fn idle_expiry_keeps_later_matches_in_a_streaming_zip() {
+    async fn two_photos() -> (crate::testing::TestApp, EventRow, String, i64) {
         let (app, first) = zips().await;
         let store = &app.state.store;
         let event = store.get_event_by_slug("zips").unwrap().unwrap();
@@ -1156,6 +1155,13 @@ mod expiry_tests {
             },
             false,
         );
+        (app, event, first, second)
+    }
+
+    #[tokio::test]
+    async fn idle_expiry_keeps_later_matches_in_a_streaming_zip() {
+        let (app, event, first, second) = two_photos().await;
+        let store = &app.state.store;
         store
             .update_event(
                 event.id,
@@ -1174,25 +1180,21 @@ mod expiry_tests {
         // The unread first entry fills the pipe before the producer can check the second.
         mem.expire(std::time::Instant::now() + std::time::Duration::from_secs(3601));
         let bytes = body_bytes(response).await;
-        let archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        assert_eq!(archive.len(), 2);
+        let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut actual = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name("second.png").unwrap(), &mut actual)
+            .unwrap();
+        assert_eq!(
+            actual,
+            std::fs::read(app.photo_dir("zips").join("second.png")).unwrap()
+        );
     }
 
     #[tokio::test]
     async fn password_rotation_skips_unopened_zip_entries() {
         use futures_util::StreamExt;
-        let (app, first) = zips().await;
+        let (app, event, first, second) = two_photos().await;
         let store = &app.state.store;
-        let event = store.get_event_by_slug("zips").unwrap().unwrap();
-        let second = app.seed_photo(
-            &event,
-            crate::testing::SeedPhoto {
-                rel_path: "second.png",
-                left: [0; 3],
-                right: [0; 3],
-            },
-            false,
-        );
         let cookie = app.guest_cookie("zips", "Asha").await;
         let response = post_zip(&app.public, &cookie, &format!("{first}%2C{second}"), false).await;
         let mut stream = response.into_body().into_data_stream();
