@@ -162,6 +162,7 @@ pub(super) async fn cover(
     let event_id = ev.id;
     db(&state, move |s| s.get_shared_photo(event_id, photo_id))
         .await?
+        .filter(|photo| !photo.all_hidden)
         .ok_or_else(ApiError::not_found)?;
     let cache = state.cache_dir();
     let (_, preview) = pf_indexer::cache_paths(&cache, event_id, photo_id);

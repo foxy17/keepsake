@@ -3,4 +3,4 @@
 /**
  * Exactly one of a non-empty `photo_ids` or `folder`.
  */
-export type ExclusionRequest = { excluded: boolean, photo_ids: Array<number>, folder: string | null, };
+export type ExclusionRequest = { all_only?: boolean, excluded: boolean, photo_ids: Array<number>, folder: string | null, };

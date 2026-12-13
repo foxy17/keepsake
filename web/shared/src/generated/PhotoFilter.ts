@@ -3,4 +3,4 @@
 /**
  * Which photos the owner's photo list shows.
  */
-export type PhotoFilter = "all" | "shared" | "excluded" | "in_burst" | "hidden";
+export type PhotoFilter = "all" | "shared" | "excluded" | "all_hidden" | "in_burst" | "hidden";

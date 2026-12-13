@@ -28,7 +28,7 @@ pub struct ListRow {
     pub hidden: bool,
 }
 
-/// [`PHOTO_COLS`] (columns 0..=10) followed by `burst_best`, `photo_score` and the hidden flag.
+/// [`PHOTO_COLS`] (columns 0..=11) followed by `burst_best`, `photo_score` and the hidden flag.
 fn list_cols() -> String {
     format!(
         "{PHOTO_COLS}, burst_best, photo_score, auto_hidden AND NOT EXISTS (SELECT 1 FROM \
@@ -44,21 +44,21 @@ fn list_row(r: &Row<'_>) -> rusqlite::Result<ListRow> {
     let photo = photo_from_row(r)?;
     Ok(ListRow {
         burst_id: photo.burst_id,
-        burst_best: r.get(11)?,
-        score: r.get::<_, Option<f64>>(12)?.map(|v| v as f32),
-        hidden: r.get(13)?,
+        burst_best: r.get(12)?,
+        score: r.get::<_, Option<f64>>(13)?.map(|v| v as f32),
+        hidden: r.get(14)?,
         photo,
     })
 }
 
 impl Store {
-    /// The event's shared photos with their cleanup columns, by `rel_path`.
+    /// The event's browsable photos with their cleanup columns, by `rel_path`.
     pub fn list_shared_cleanup(&self, event: EventId) -> Result<Vec<ListRow>> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {} FROM photos WHERE event_id = ?1 AND {SHARED} ORDER BY rel_path",
-                list_cols()
+                "SELECT {} FROM photos WHERE event_id = ?1 AND {SHARED} AND NOT {} ORDER BY rel_path",
+                list_cols(), crate::photos::ALL_HIDDEN
             ))
             .db()?;
         let rows = stmt.query_map([event], list_row).db()?;

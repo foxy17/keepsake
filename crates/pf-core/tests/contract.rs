@@ -627,6 +627,7 @@ fn people_contract_json() {
         burst_id: None,
         hidden: None,
         unhidden: None,
+        all_hidden: None,
     };
     assert!(json(&photo).get("unhidden").is_none(), "{}", json(&photo));
 }

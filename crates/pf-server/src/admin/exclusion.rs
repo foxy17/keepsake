@@ -75,10 +75,17 @@ pub(crate) async fn set(
     ApiJson(req): ApiJson<ExclusionRequest>,
 ) -> ApiResult<Json<ExclusionResult>> {
     load_event(&state, id).await?;
+    let all_only = req.all_only.unwrap_or(false);
+    if all_only && req.folder.is_some() {
+        return Err(invalid(
+            "Select individual photos to change All photos visibility.",
+        ));
+    }
     let excluded = req.excluded;
     let target = target(req)?;
     let (change, counts) = db(&state, move |s| {
         let change = match &target {
+            Target::Photos(ids) if all_only => s.set_all_hidden(id, ids, excluded)?,
             Target::Photos(ids) => s.set_photos_excluded(id, ids, excluded, now())?,
             Target::Folder(folder) => s.set_folder_excluded(id, folder, excluded, now())?,
         };

@@ -182,6 +182,7 @@ mod tests {
                 face_count: 0,
                 converted: false,
                 excluded: false,
+                all_hidden: false,
                 burst_id: burst,
                 auto_hidden: hidden,
             },

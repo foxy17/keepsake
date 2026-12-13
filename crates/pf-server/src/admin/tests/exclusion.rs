@@ -71,6 +71,39 @@ async fn guest_get(app: &TestApp, cookie: &str, path: &str) -> Response {
 }
 
 #[tokio::test]
+async fn all_hidden_is_independent_of_global_exclusion_and_clears_the_cover() {
+    let app = test_app().await;
+    let cookie = app.admin_cookie().await;
+    let (ev, [a, ..]) = seed_alpha(&app).await;
+    let id = ev.id;
+    app.state
+        .store
+        .update_event(
+            id,
+            pf_store::EventUpdate {
+                cover_photo_id: Some(Some(a)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let body = json!({"all_only": true, "excluded": true, "photo_ids": [a]});
+    let res = expect_json(set_exclusion(&app, &cookie, id, body).await, StatusCode::OK).await;
+    assert_eq!(
+        res,
+        json!({"changed":1,"excluded_count":0,"cover_cleared":true})
+    );
+    let page = get_json(
+        &app,
+        &cookie,
+        &format!("/events/{id}/photos?filter=all_hidden"),
+    )
+    .await;
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["all_hidden"], true);
+    assert_eq!(page["items"][0]["excluded"], false);
+}
+
+#[tokio::test]
 async fn exclude_and_share_again_by_id() {
     let app = test_app().await;
     let cookie = app.admin_cookie().await;

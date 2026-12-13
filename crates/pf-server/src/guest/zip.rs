@@ -224,11 +224,28 @@ async fn start(
     let (writer, reader) = tokio::io::duplex(CHUNK);
     let (done_tx, done_rx) = oneshot::channel();
     let check_state = state.clone();
+    let filename = format!("{}-photos.zip", session.event.slug);
+    let guest_id = session.guest.id;
     let still_shared = move |id: PhotoId| {
         let state = check_state.clone();
         async move {
-            match db(&state, move |s| s.get_shared_photo(event_id, id)).await {
-                Ok(photo) => photo.is_some(),
+            // Long archives can outlive a change to browsing, family or link permissions.
+            let Ok(Some(session)) = db(&state, move |s| {
+                let Some(event) = s.get_event(event_id)? else {
+                    return Ok(None);
+                };
+                let Some(guest) = s.get_guest(guest_id)? else {
+                    return Ok(None);
+                };
+                Ok((guest.revoked_at.is_none() && guest.event_id == event_id)
+                    .then_some(GuestSession { guest, event }))
+            })
+            .await
+            else {
+                return false;
+            };
+            match accessible_photos(&state, &session, &[id]).await {
+                Ok(photos) => !photos.is_empty(),
                 // Fail closed: a photo whose state cannot be read is not sent.
                 Err(e) => {
                     tracing::warn!("zip share check for photo {id} failed: {}", e.message());
@@ -248,7 +265,6 @@ async fn start(
         let _ = done_tx.send(result);
     });
 
-    let filename = format!("{}-photos.zip", session.event.slug);
     let mut resp = Response::new(zip_body(reader, done_rx));
     let headers = resp.headers_mut();
     headers.insert(

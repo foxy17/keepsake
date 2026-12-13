@@ -14,6 +14,7 @@ use pf_core::types::{GuestId, PhotoId};
 /// computed again before it grants anything.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinkStamp {
+    pub link_id: i64,
     pub people_rev: i64,
     /// `pf_indexer::people_generation`: regroups do not move `people_rev`. It starts at 0 on
     /// boot, which is safe because link sets, like it, live only in memory.
@@ -159,6 +160,18 @@ impl GuestMemory {
         });
     }
 
+    /// Read membership and its stamp together when another tab may be switching links.
+    pub(crate) fn link_snapshot(
+        &self,
+        guest: GuestId,
+    ) -> Option<(Arc<HashSet<PhotoId>>, Option<LinkStamp>)> {
+        self.lock()
+            .get(&guest)?
+            .link_allowed
+            .as_ref()
+            .map(|set| (set.ids.clone(), set.stamp))
+    }
+
     /// False when the guest has no link set (none read since entering or since a restart).
     /// The set may be out of date: see [`Self::link_stamp`].
     pub fn link_allowed(&self, g: GuestId, photo: PhotoId) -> bool {
@@ -270,6 +283,7 @@ mod tests {
         mem.set_link_allowed(1, HashSet::from([10]));
         assert_eq!(mem.link_stamp(1), None, "unstamped");
         let stamp = LinkStamp {
+            link_id: 7,
             people_rev: 3,
             people_generation: 5,
             exclusion_rev: 4,
