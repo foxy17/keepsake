@@ -35,6 +35,7 @@ pub struct AppState {
     pub meter: Arc<BandwidthMeter>,
     pub selfie_jobs: Arc<JobQueue<SelfieStatus>>,
     pub guest_mem: Arc<GuestMemory>,
+    pub(crate) listing: Arc<tokio::sync::Mutex<()>>,
     /// Guest requests in flight on the public listener (tunnel budget mode).
     pub inflight: Arc<InFlight>,
     pub models: Arc<ModelsTracker>,
@@ -96,6 +97,7 @@ impl AppState {
             meter: BandwidthMeter::new(),
             selfie_jobs: JobQueue::new(SELFIE_WORKERS, SELFIE_QUEUE_CAP),
             guest_mem: GuestMemory::new(),
+            listing: Arc::default(),
             inflight: InFlight::new(),
             models: Arc::new(ModelsTracker::default()),
             grader,
@@ -103,6 +105,22 @@ impl AppState {
             upload_gate: UploadGate::new(),
             cookie_key,
         }
+    }
+
+    pub(crate) fn start_expiry(&self) {
+        let guests = Arc::downgrade(&self.guest_mem);
+        let presence = Arc::downgrade(&self.presence);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                let (Some(guests), Some(presence)) = (guests.upgrade(), presence.upgrade()) else {
+                    break;
+                };
+                let now = std::time::Instant::now();
+                guests.expire(now);
+                presence.expire(now);
+            }
+        });
     }
 
     /// `<data_dir>/cache`: thumbnails and previews (`pf_indexer::cache_paths`).

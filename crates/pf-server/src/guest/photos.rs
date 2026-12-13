@@ -73,6 +73,12 @@ async fn listing(
     session: &GuestSession,
     q: &PhotosQuery,
 ) -> ApiResult<(Collapsed, HashMap<PhotoId, f32>)> {
+    // Burst grouping needs the full event. Avoid simultaneous copies on small hosts.
+    let _guard = if state.cfg.gallery_only {
+        Some(state.listing.lock().await)
+    } else {
+        None
+    };
     let event = session.event.id;
     let own = !matches!(q.scope, Scope::All | Scope::Link);
     let mut scores = HashMap::new();

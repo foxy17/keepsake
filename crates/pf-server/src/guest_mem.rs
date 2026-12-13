@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use pf_core::config::FAMILY_MEMBERS_MAX;
 use pf_core::types::{GuestId, PhotoId};
@@ -29,6 +30,7 @@ struct LinkSet {
 
 #[derive(Default)]
 struct Entry {
+    last_seen: Option<Instant>,
     selfie: Option<Arc<Vec<f32>>>,
     allowed: Option<Arc<HashSet<PhotoId>>>,
     /// The family members' matches, kept apart from the guest's own so that turning "Guests can
@@ -52,6 +54,19 @@ impl GuestMemory {
 
     fn lock(&self) -> MutexGuard<'_, HashMap<GuestId, Entry>> {
         self.guests.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn touch(&self, guest: GuestId, now: Instant) {
+        if let Some(entry) = self.lock().get_mut(&guest) {
+            entry.last_seen = Some(now);
+        }
+    }
+
+    pub(crate) fn expire(&self, now: Instant) {
+        self.lock().retain(|_, entry| {
+            now.saturating_duration_since(*entry.last_seen.get_or_insert(now))
+                < Duration::from_secs(3600)
+        });
     }
 
     /// Replaces the guest's selfie embedding.
@@ -177,6 +192,20 @@ impl GuestMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_sessions_release_embeddings_and_photo_sets() {
+        let mem = GuestMemory::default();
+        let now = Instant::now();
+        mem.set_selfie(1, vec![1.0]);
+        mem.set_allowed(1, HashSet::from([2]));
+        mem.set_selfie(2, vec![2.0]);
+        mem.expire(now);
+        mem.touch(2, now + Duration::from_secs(60));
+        mem.expire(now + Duration::from_secs(3600));
+        assert!(mem.selfie(1).is_none() && !mem.allowed(1, 2));
+        assert!(mem.selfie(2).is_some());
+    }
 
     #[test]
     fn guest_memory_is_per_guest() {
