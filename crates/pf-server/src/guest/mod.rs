@@ -46,6 +46,7 @@ mod images;
 mod link;
 mod not_me;
 mod original;
+pub use original::{Exact as ExactPath, open_inside};
 mod photos;
 mod selfie;
 mod thumbs;

@@ -8,18 +8,17 @@ use std::time::UNIX_EPOCH;
 use anyhow::{Context, Result, ensure};
 use pf_core::sources::resolve;
 use pf_indexer::{cache_paths, full_copy_path};
+use pf_server::guest::{ExactPath, open_inside};
 use pf_store::{PhotoFile, Store};
 
 fn copy(root: &Path, relative: &Path, target: &Path, indexed: Option<&PhotoFile>) -> Result<()> {
     let path = root.join(relative);
-    let resolved = path.canonicalize()?;
-    ensure!(
-        resolved.starts_with(root.canonicalize()?),
-        "File outside library: {}",
-        path.display()
-    );
-    let mut source = File::open(resolved)?;
-    let meta = source.metadata()?;
+    let exact = if indexed.is_some() {
+        ExactPath::No
+    } else {
+        ExactPath::Yes
+    };
+    let (mut source, meta) = open_inside(root, relative.to_str().context("Invalid path")?, exact)?;
     ensure!(
         meta.is_file() && meta.len() > 0,
         "Missing or empty image: {}",
@@ -180,5 +179,33 @@ fn export_retains_analysis_and_removes_admin_secrets() -> Result<()> {
     let failed = data.join("failed");
     assert!(export(data, &failed).is_err());
     assert!(!failed.exists());
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn export_rejects_cache_redirects_between_events() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cache = dir.path().join("cache");
+    let other = cache.join("2");
+    fs::create_dir_all(&other)?;
+    fs::write(other.join("7.jpg"), b"other event")?;
+    let link = cache.join("1");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, &link)?;
+    #[cfg(windows)]
+    ensure!(
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&other)
+            .output()?
+            .status
+            .success()
+    );
+    let target = dir.path().join("export");
+    assert!(copy(&cache, Path::new("1/7.jpg"), &target, None).is_err());
+    assert!(!target.exists());
+    copy(&cache, Path::new("2/7.jpg"), &target, None)?;
     Ok(())
 }
