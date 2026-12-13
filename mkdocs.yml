@@ -11,6 +11,7 @@ exclude_docs: |
   refactor-audit.md
 nav:
   - Start here: index.md
+  - Product roadmap: roadmap.md
   - Run an event:
       - Hosting: guide/hosting-an-event.md
       - People and family links: guide/people-and-families.md

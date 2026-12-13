@@ -20,6 +20,8 @@ uses the photos and analysis you prepared on your computer.
 
 ## Reference
 
+[Product roadmap and research](roadmap.md)
+
 [Commands](guide/command-line.md) · [Troubleshooting](guide/troubleshooting.md) ·
 [Matching](guide/tuning-matching.md) · [Model licence](guide/model-licence.md) ·
 [Building](guide/building-from-source.md)

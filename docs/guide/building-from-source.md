@@ -73,3 +73,19 @@ reports. The README's CI badge tracks the main branch. Coverage badges are measu
 snapshots. Rust uses the default workspace tests and includes inline test modules in its line counts. Web coverage uses V8 and excludes
 generated types, mocks, test files and setup code. Browser runs are counted separately.
 Run CI manually on GitHub to collect both coverage artifacts.
+
+## Publish the guides on GitHub Pages
+
+1. In [Settings → Pages](https://github.com/foxy17/keepsake/settings/pages), choose
+   **GitHub Actions** under **Build and deployment → Source**. The repository already
+   includes a [Guides workflow](https://github.com/foxy17/keepsake/actions/workflows/guides.yml).
+2. Merge the reviewed documentation changes into `main`. Pull requests build the
+   site for validation and skip publication.
+3. If you enabled Pages after merging, open **Actions → Guides → Run workflow**,
+   choose `main`, and run it. Confirm that both **build** and **publish** succeeded.
+4. Open [the guide home](https://foxy17.github.io/keepsake/) and
+   [the agent index](https://foxy17.github.io/keepsake/llms.txt).
+
+To preview changes locally, install `mkdocs==1.6.1` in a Python virtual environment
+and run `python -m mkdocs serve` from the repository root.
+See [GitHub's publishing source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).

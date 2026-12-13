@@ -4,6 +4,8 @@
 
 ## Guides
 
+- [Proposed product roadmap and research](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/roadmap.md)
+
 - [Building from source](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/building-from-source.md)
 - [Command-line options](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/command-line.md)
 - [Serve a gallery on a Linux VPS](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/docker-and-vps.md)
