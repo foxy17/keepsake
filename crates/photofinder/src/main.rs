@@ -2,6 +2,8 @@
 //! `photofinder eval folder|lfw` measures matching accuracy and speed instead, and
 //! `photofinder formats` shows which photo formats the build can read.
 
+mod transfer;
+
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
@@ -75,6 +77,8 @@ enum Command {
     /// Show which photo formats this build can read (exit code 1 if HEIC is built in but
     /// no HEVC decoder was found)
     Formats,
+    /// With Keepsake stopped, copy all indexed events into a new private Docker data/photos folder.
+    ExportVps { destination: PathBuf },
 }
 
 /// The `HEIC: ...` line of `photofinder formats` and of the startup log, and whether HEIC
@@ -167,6 +171,9 @@ fn main() -> anyhow::Result<()> {
     let exe = exe_dir();
     match cli.command.take() {
         Some(Command::Eval(cmd)) => pf_eval::main(cmd, &cli.models_dir(&exe))?,
+        Some(Command::ExportVps { destination }) => {
+            transfer::export(&cli.data_dir(&exe), &destination)?
+        }
         Some(Command::Formats) => {
             if !print_formats() {
                 std::process::exit(1);

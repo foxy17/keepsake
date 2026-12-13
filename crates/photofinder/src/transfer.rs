@@ -1,0 +1,184 @@
+//! Offline export of indexed files and their matching SQLite snapshot.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+use anyhow::{Context, Result, ensure};
+use pf_core::sources::resolve;
+use pf_indexer::{cache_paths, full_copy_path};
+use pf_store::{PhotoFile, Store};
+
+fn copy(root: &Path, relative: &Path, target: &Path, indexed: Option<&PhotoFile>) -> Result<()> {
+    let path = root.join(relative);
+    let resolved = path.canonicalize()?;
+    ensure!(
+        resolved.starts_with(root.canonicalize()?),
+        "File outside library: {}",
+        path.display()
+    );
+    let mut source = File::open(resolved)?;
+    let meta = source.metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() > 0,
+        "Missing or empty image: {}",
+        path.display()
+    );
+    let modified = meta.modified()?;
+    if let Some(photo) = indexed {
+        let ms = modified
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        ensure!(
+            meta.len() == photo.file_size && ms == photo.mtime_ms as u128,
+            "Photo changed since indexing: {}. Rescan on the PC before export.",
+            path.display()
+        );
+    }
+    let destination = target.join(relative);
+    fs::create_dir_all(destination.parent().context("Invalid output path")?)?;
+    let mut output = File::create_new(destination)?;
+    let bytes = io::copy(&mut source, &mut output)?;
+    ensure!(
+        bytes == meta.len() && source.metadata()?.modified()? == modified,
+        "File changed during export: {}",
+        path.display()
+    );
+    output.set_modified(modified)?;
+    Ok(())
+}
+
+pub fn export(data: &Path, destination: &Path) -> Result<()> {
+    ensure!(
+        !destination.try_exists()?,
+        "Choose a new destination. {} already exists.",
+        destination.display()
+    );
+    let parent = destination
+        .parent()
+        .context("Choose a new destination folder")?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let stage = builder
+        .prefix(".keepsake-")
+        .tempdir_in(parent)
+        .context("Cannot create staging folder. Check the destination parent and free space.")?;
+    let out = stage.path().join("data");
+    fs::create_dir(&out)?;
+    let db = "photofinder.db";
+    let (snapshot, events) =
+        Store::vps_snapshot(&data.join(db), &out.join(db)).with_context(|| {
+            format!(
+                "Cannot snapshot {}. Stop Keepsake and check --data-dir.",
+                data.join(db).display()
+            )
+        })?;
+    let mut count = 0;
+    for event in events {
+        let target = stage.path().join("photos").join(event.id.to_string());
+        fs::create_dir_all(&target)?;
+        let files = snapshot.list_photo_files(event.id)?;
+        println!("Copying {} indexed photos for {}", files.len(), event.name);
+        for photo in files {
+            let (root, below) = resolve(
+                Path::new(&event.photo_dir),
+                &data.join("uploads"),
+                event.id,
+                &photo.rel_path,
+            );
+            let (output, _) = resolve(&target, &out.join("uploads"), event.id, &photo.rel_path);
+            ensure!(
+                below
+                    .split('/')
+                    .all(|p| !matches!(p, "" | "." | "..") && !p.contains(['\\', ':'])),
+                "Unsafe photo path: {}",
+                photo.rel_path
+            );
+            copy(&root, Path::new(below), &output, Some(&photo))
+                .with_context(|| format!("Cannot export {}", root.join(below).display()))?;
+            let (thumb, preview) = cache_paths(Path::new(""), event.id, photo.id);
+            let full = photo
+                .converted
+                .then(|| full_copy_path(Path::new(""), event.id, photo.id));
+            for file in [thumb, preview].into_iter().chain(full) {
+                copy(&data.join("cache"), &file, &out.join("cache"), None).with_context(|| {
+                    format!(
+                        "Cannot copy {}. Check the cache and rebuild previews before export.",
+                        file.display()
+                    )
+                })?;
+            }
+            count += 1;
+        }
+    }
+    ensure!(
+        count > 0,
+        "No indexed photos to export. Check --data-dir and finish indexing first."
+    );
+    drop(snapshot);
+    fs::rename(stage.path(), destination)?;
+    let _ = stage.keep();
+    println!(
+        "Exported {count} photos to {}. Keep private. Includes originals, face data, guest password hashes and sharing links.",
+        destination.display()
+    );
+    Ok(())
+}
+
+#[test]
+fn export_retains_analysis_and_removes_admin_secrets() -> Result<()> {
+    use pf_store::{NewEvent, NewPhoto};
+    let root = tempfile::tempdir()?;
+    let data = root.path();
+    let source = Store::open(&data.join("photofinder.db"))?;
+    source.set_setting("admin_password_hash", "private")?;
+    let event = source.create_event(NewEvent {
+        name: "Party".into(),
+        slug: "party".into(),
+        photo_dir: data.display().to_string(),
+        password_hash: "guest".into(),
+        created_at: 1,
+    })?;
+    let file = data.join("party.jpg");
+    fs::write(&file, b"jpg")?;
+    let (id, _) = source.insert_photo(
+        NewPhoto {
+            event_id: event.id,
+            rel_path: "party.jpg".into(),
+            file_size: 3,
+            mtime_ms: file
+                .metadata()?
+                .modified()?
+                .duration_since(UNIX_EPOCH)?
+                .as_millis() as i64,
+            analysis: Some(Default::default()),
+            ..Default::default()
+        },
+        &[],
+    )?;
+    let (thumb, preview) = cache_paths(&data.join("cache"), event.id, id);
+    for path in [thumb, preview] {
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, b"preview")?;
+    }
+    let dest = data.join("export");
+    export(data, &dest)?;
+    assert!(export(data, &dest).is_err());
+    let copy = Store::open(&dest.join("data/photofinder.db"))?;
+    assert_eq!(copy.get_setting("admin_password_hash")?, None);
+    assert_eq!(copy.get_event(event.id)?.unwrap().photo_dir, "/photos/1");
+    assert_eq!(fs::read(dest.join("photos/1/party.jpg"))?, b"jpg");
+    assert!(copy.analysis_state(id)?.unwrap().analysis_ver > 0);
+    assert_eq!(source.get_event(event.id)?.unwrap(), event);
+    fs::write(file, b"changed")?;
+    let failed = data.join("failed");
+    assert!(export(data, &failed).is_err());
+    assert!(!failed.exists());
+    Ok(())
+}

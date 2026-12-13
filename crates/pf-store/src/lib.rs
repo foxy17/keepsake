@@ -12,6 +12,7 @@ mod people;
 mod photos;
 mod rows;
 mod settings;
+mod transfer;
 mod uploads;
 
 use std::fmt;
