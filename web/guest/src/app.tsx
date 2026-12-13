@@ -5,7 +5,7 @@ import { closedText } from './lib/closed';
 import { clearThumbCache, openThumbCache } from './lib/thumbCache';
 import { createThumbStore, type ThumbStore } from './lib/thumbStore';
 import { Gallery, type PhotosRev } from './screens/Gallery';
-import { Landing } from './screens/Landing';
+import { Landing, LINK_REQUIRED } from './screens/Landing';
 import { Selfie } from './screens/Selfie';
 
 export const HEARTBEAT_MS = 15_000;
@@ -63,8 +63,11 @@ export function stripLinkToken() {
   }
 }
 
-/** A session can see a gallery without a selfie when it came in through a link. */
-const galleryFirst = (s: GuestSessionInfo) => s.has_selfie || !!s.link_label;
+function sessionView(event: EventPublic, session: GuestSessionInfo): View {
+  if (session.link_label || session.has_selfie) return { kind: 'gallery' };
+  if (!event.gallery_only) return { kind: 'selfie' };
+  return event.allow_all_photos ? { kind: 'gallery' } : { kind: 'message', text: LINK_REQUIRED, retry: true };
+}
 
 /** Handles errors every session route can return. Returns true when the error was dealt with. */
 export type SessionErrorHandler = (e: unknown) => boolean;
@@ -163,7 +166,7 @@ export function App({ api }: { api: GuestApi | null }) {
         forgetLink();
         setNotice(LINK_GONE);
       }
-      setView({ kind: galleryFirst(ev.session) ? 'gallery' : 'selfie' });
+      setView(sessionView(ev, ev.session));
     } else setView({ kind: 'landing' });
   }, [forgetLink]);
 
@@ -252,6 +255,14 @@ export function App({ api }: { api: GuestApi | null }) {
       void load();
       return true;
     }
+    if (e.code === 'gallery_only' || (e.code === 'no_selfie' && now.current.event?.gallery_only)) {
+      void load();
+      return true;
+    }
+    if (e.code === 'all_photos_disabled' && now.current.event?.gallery_only && !now.current.linkLabel) {
+      setView({ kind: 'message', text: LINK_REQUIRED, retry: true });
+      return true;
+    }
     if (e.code === 'link_gone') {
       // Handled once: a second 410 from a request already on its way changes nothing more.
       if (now.current.linkLabel === null) return true;
@@ -266,6 +277,8 @@ export function App({ api }: { api: GuestApi | null }) {
         setBrowsing(!selfie);
         setGalleryKey((k) => k + 1);
         setView({ kind: 'gallery' });
+      } else if (ev?.gallery_only) {
+        setView({ kind: 'message', text: LINK_REQUIRED, retry: true });
       } else {
         setView({ kind: 'selfie' });
       }
@@ -374,7 +387,7 @@ export function App({ api }: { api: GuestApi | null }) {
           setBrowsing(false);
           setFamilyGone(false);
           // A link visitor lands on the link's photos; anyone else takes a selfie first.
-          setView({ kind: galleryFirst(s) ? 'gallery' : 'selfie' });
+          setView(sessionView(ev, s));
         }}
       />
     );

@@ -213,6 +213,18 @@ async fn gallery_only_serves_existing_photos_without_starting_processing() {
         .unwrap();
     let resp = call(&app.public, req).await;
     assert_eq!(body_json(resp).await["error"], "gallery_only");
+    let path = format!("/events/{}", ev.id);
+    let resp = api(
+        &app,
+        "PATCH",
+        &path,
+        Some(&cookie),
+        Some(json!({"allow_all_photos":false})),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let denied = guest_enter(&app, &ev.slug, "Guest", "pw").await;
+    assert_eq!(body_json(denied).await["error"], "link_required");
 }
 
 fn live_guest(guest_id: i64, event_id: i64, name: &str) -> LiveGuest {

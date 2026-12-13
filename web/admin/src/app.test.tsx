@@ -94,6 +94,16 @@ describe('auth', () => {
 });
 
 describe('events', () => {
+  it('opens precomputed photos directly in gallery-only mode and keeps settings accessible', async () => {
+    const api = mockAdminApi({ models: async () => ({ state: 'gallery_only', files: [], error: null, provider: null }) });
+    show(api, '#/events/1');
+    expect((await screen.findByTestId('models-banner')).textContent).toContain('Gallery-only mode');
+    await screen.findByTestId('photos-summary');
+    expect(screen.queryByTestId('tab-indexing')).toBeNull();
+    await openTab('settings');
+    expect(await screen.findByTestId('setting-name')).toBeTruthy();
+  });
+
   it('opens the event name editor and saves without changing the link', async () => {
     const api = mockAdminApi();
     const original = await api.event(1);

@@ -1,7 +1,7 @@
 import type { EventAdmin, UploadAdmin, UploadStatus } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
-import { useEffect, useState } from 'preact/hooks';
-import { errorText, useApi, usePoll } from '../api';
+import { useContext, useEffect, useState } from 'preact/hooks';
+import { errorText, ModelsContext, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import './UploadsPanel.css';
 
@@ -41,6 +41,7 @@ export function sizeText(bytes: number): string {
 
 /** The event page's Uploads tab: guests' photos waiting for approval. */
 export function UploadsPanel({ event, onChange }: UploadsPanelProps) {
+  const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   const api = useApi();
   const [status, setStatus] = useState<UploadStatus>('pending');
   const [offset, setOffset] = useState(0);
@@ -117,8 +118,10 @@ export function UploadsPanel({ event, onChange }: UploadsPanelProps) {
     <div class="card uploads-panel">
       <h2>Photos from guests</h2>
       <p class="muted small">
-        Guests' photos wait here until you approve them. Approved photos join the album once they are indexed. Rejected
-        photos are deleted.
+        {galleryOnly
+          ? 'Approval saves uploads on this server. Export approved photos and index them on your processing computer to add them to the gallery.'
+          : "Guests' photos wait here until you approve them. Approved photos join the album once they are indexed."}
+        {' '}Rejected photos are deleted.
       </p>
 
       <div class="uploads-toolbar">

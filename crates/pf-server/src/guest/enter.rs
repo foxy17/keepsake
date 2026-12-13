@@ -128,6 +128,13 @@ pub(super) async fn enter(
 
     // After the password, so a wrong password says nothing about the link.
     let link = match req.link.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        None if state.cfg.gallery_only && !ev.allow_all_photos => {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "link_required",
+                "Ask the host for a personal or family link to this album.",
+            ));
+        }
         None => None,
         Some(token) => {
             let (event, token) = (ev.clone(), token.to_string());

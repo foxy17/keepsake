@@ -237,6 +237,12 @@ pub(crate) async fn patch(
     let (recompute, regroup) = match &p.features {
         Some(f) => {
             check_features(&current, f)?;
+            if changes_cleanup(&current, f)
+                || f.people_strictness
+                    .is_some_and(|v| v != current.people_strictness)
+            {
+                state.require_processing()?;
+            }
             (changes_cleanup(&current, f), changes_grouping(&current, f))
         }
         None => (false, false),
