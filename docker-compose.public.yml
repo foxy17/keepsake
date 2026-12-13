@@ -1,4 +1,7 @@
 services:
+  photofinder:
+    environment:
+      PHOTOFINDER_PUBLIC_URL: https://${KEEPSAKE_DOMAIN:?Set the public hostname}
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -6,8 +9,7 @@ services:
       photofinder:
         condition: service_healthy
     environment:
-      GUEST_DOMAIN: ${KEEPSAKE_GUEST_DOMAIN:?Set the guest hostname}
-      ADMIN_DOMAIN: ${KEEPSAKE_ADMIN_DOMAIN:?Set a separate dashboard hostname}
+      DOMAIN: ${KEEPSAKE_DOMAIN:?Set the public hostname}
       ADMIN_HASH: ${KEEPSAKE_ADMIN_HASH:?Set the Caddy bcrypt hash}
     ports:
       - "80:80"

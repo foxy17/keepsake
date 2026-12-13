@@ -2089,6 +2089,23 @@ async fn wait_tunnel(app: &TestApp, cookie: &str, state: &str) -> Value {
     }
 }
 
+#[test]
+fn public_proxy_domain_seeds_only_an_unconfigured_dashboard() {
+    let store = Store::open_in_memory().unwrap();
+    assert!(super::tunnel::seed_origin(&store, "http://bad.example").is_err());
+    super::tunnel::seed_origin(&store, "https://Photos.Example/").unwrap();
+    assert_eq!(
+        store.get_setting(keys::PERMANENT_URL).unwrap().as_deref(),
+        Some("https://photos.example")
+    );
+    store.set_setting(keys::PERMANENT_URL, "").unwrap();
+    super::tunnel::seed_origin(&store, "https://photos.example").unwrap();
+    assert_eq!(
+        store.get_setting(keys::PERMANENT_URL).unwrap().as_deref(),
+        Some("")
+    );
+}
+
 #[tokio::test]
 async fn permanent_origin_survives_status_reads_without_a_quick_tunnel() {
     let app = test_app().await;

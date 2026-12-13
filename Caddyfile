@@ -1,20 +1,23 @@
-{$GUEST_DOMAIN} {
+{$DOMAIN} {
+    @dashboard path /admin /admin/*
+    handle @dashboard {
+        basic_auth {
+            owner {$ADMIN_HASH}
+        }
+        reverse_proxy photofinder:8470 {
+            header_up -Authorization
+            header_down Set-Cookie "^(.+)$" "$1; Secure"
+        }
+    }
     @gallery path /e/* /_g/*
     handle @gallery {
         reverse_proxy photofinder:8471 {
+            header_up -Authorization
             header_up -Cf-Connecting-Ip
             header_up -Cf-Ipcountry
         }
     }
-    respond 404
-}
-
-{$ADMIN_DOMAIN} {
-    basic_auth {
-        owner {$ADMIN_HASH}
-    }
-    reverse_proxy photofinder:8470 {
-        header_up -Authorization
-        header_down Set-Cookie "^(.+)$" "$1; Secure"
+    handle {
+        respond 404
     }
 }

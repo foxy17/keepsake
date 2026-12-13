@@ -8,7 +8,7 @@ uses the photos and analysis you prepared on your computer.
 
 - [Windows downloads](https://github.com/foxy17/keepsake/releases/latest) and [first setup](https://github.com/foxy17/keepsake#quick-start-on-windows)
 - [Move an indexed event to a VPS](guide/docker-and-vps.md#index-on-your-pc-serve-from-the-vps)
-- [Configure HTTPS for guests and the dashboard](guide/docker-and-vps.md#two-public-https-addresses)
+- [Configure HTTPS for guests and the dashboard](guide/docker-and-vps.md#one-domain-for-guests-and-the-dashboard)
 - [Find a networking or memory problem](guide/vps-diagnostics.md)
 
 ## Before sharing an invitation

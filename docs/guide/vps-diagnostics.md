@@ -39,11 +39,11 @@ network with Python 3 and a copy of the script. Replace `weekend` with the slug 
 
 ```sh
 python3 scripts/vps-doctor.py --egress
-python3 scripts/vps-doctor.py --external --guest photos.example.org --admin owner.example.org --event weekend
+python3 scripts/vps-doctor.py --external --domain photos.example.org --event weekend
 ```
 
-The guest event must return 200. The guest host must reject the admin path with 404.
-The separate dashboard should challenge with 401 before the Keepsake login. These status
+On the same domain, the guest event must return 200 and `/admin/api/state` must return 401
+before the outer login. The container guest listener still returns 404 for the dashboard. These status
 checks assume the supplied Caddy configuration. A different proxy may use a different challenge.
 
 1. **DNS**. Check both A and AAAA records against the assigned addresses. Remove stale IPv6

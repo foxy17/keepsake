@@ -197,6 +197,9 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     cfg.data_dir = std::path::absolute(&cfg.data_dir)?;
     cfg.models_dir = std::path::absolute(&cfg.models_dir)?;
     let store = Store::open(&cfg.data_dir.join("photofinder.db"))?;
+    if let Ok(url) = std::env::var("PHOTOFINDER_PUBLIC_URL") {
+        admin::tunnel::seed_origin(&store, &url)?;
+    }
     let cookie_key = load_cookie_key(&store)?;
     let settings = StoredSettings::load(&store)?;
     if cfg.port == 0 {

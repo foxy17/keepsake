@@ -29,16 +29,15 @@ def check_http(host, port, path, expected, tls=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--guest", metavar="HOST", help="Guest domain, without https://")
+    parser.add_argument("--domain", metavar="HOST", help="Public hostname, without https://")
     parser.add_argument("--event", metavar="SLUG", help="Check a real event through the guest domain")
-    parser.add_argument("--admin", metavar="HOST", help="Caddy dashboard domain")
     parser.add_argument("--egress", action="store_true", help="Check outbound HTTPS from the host")
     parser.add_argument("--external", action="store_true", help="Only check domains, from another network")
     args = parser.parse_args()
-    if args.external and not (args.guest or args.admin):
-        parser.error("--external requires --guest or --admin")
-    if args.event and (not args.guest or not args.event.replace("-", "").isalnum()):
-        parser.error("--event requires --guest and an event slug")
+    if args.external and not args.domain:
+        parser.error("--external requires --domain")
+    if args.event and (not args.domain or not args.event.replace("-", "").isalnum()):
+        parser.error("--event requires --domain and an event slug")
     failures = []
 
     def check(name, probe, hint):
@@ -88,15 +87,13 @@ def main():
         for host in ("ghcr.io", "huggingface.co", "github.com"):
             check(host, lambda: check_http(host, 443, "/v2/" if host == "ghcr.io" else "/",
                   [200, 301, 302, 307, 308, 401], True), "Check DNS, outbound TCP 443, routes, clock and CA trust.")
-    for host, status in [(args.guest, 404), (args.admin, 401)]:
-        if not host:
-            continue
-        if check(f"DNS {host}", lambda: sorted({r[4][0] for r in socket.getaddrinfo(host, 443)}),
-                 "Check A/AAAA records and resolver settings."):
-            check(f"HTTPS {host}", lambda: check_http(host, 443, "/admin/api/state", [status], True),
-                  "Check public IP, cloud ingress, host firewall, certificate and reverse proxy routing.")
+    host = args.domain
+    if host and check(f"DNS {host}", lambda: sorted({r[4][0] for r in socket.getaddrinfo(host, 443)}),
+                      "Check A/AAAA records and resolver settings."):
+        check(f"HTTPS {host}/admin", lambda: check_http(host, 443, "/admin/api/state", [401], True),
+              "Check public IP, cloud ingress, host firewall, certificate and dashboard authentication.")
     if args.event:
-        check("Guest event", lambda: check_http(args.guest, 443, f"/e/{args.event}/api/event", [200], True),
+        check("Guest event", lambda: check_http(args.domain, 443, f"/e/{args.event}/api/event", [200], True),
               "Check the event slug, guest port and Caddy upstream.")
     return int(bool(failures))
 

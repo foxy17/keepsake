@@ -25,7 +25,8 @@ size, downloads and concurrent guests all affect memory. Allow space for origina
 ## Running on a VPS with Docker
 
 Install [Docker Engine with Compose](https://docs.docker.com/engine/install/) and Python 3.
-Use a new private directory on the server. The following commands target release 0.4.0.
+Use a new private directory on the server. For a review build, copy the server archive
+to this directory instead of running curl. For a published release download it as shown.
 
 ```sh
 umask 077
@@ -62,6 +63,10 @@ admin credentials, global settings, guest sessions, access logs and the pending 
 scp -pr "D:\KeepsakeExport\photos" "D:\KeepsakeExport\data" user@server:keepsake/
 ```
 
+Some versions of scp round modification times to seconds. The gallery still works, but
+a later full-server rescan may reprocess files. Use `rsync -a` from a compatible shell
+if preserving subsecond timestamps matters.
+
 The snapshot maps event folders to `/photos/<event-id>`. Do not rename these directories.
 For later updates, back up the whole server first. Export into a separate deployment and
 test it before switching the domain. Replacing a live database loses server-side changes.
@@ -81,6 +86,10 @@ docker compose up -d --wait
 python3 scripts/vps-doctor.py
 ```
 
+For a local review archive, run `docker load -i keepsake-v0.4.0-linux-amd64.tar.gz`
+(or the arm64 file on an ARM server) **instead of** pulling. Start with
+`docker compose up -d --no-build --pull never --wait`.
+
 Keep ports 8470 and 8471 on loopback. From your PC run
 `ssh -N -L 8470:127.0.0.1:8470 user@server` and open <http://127.0.0.1:8470/admin/>.
 Set a new admin password. Check the event and a few previews. For a new full server use
@@ -88,30 +97,31 @@ Set a new admin password. Check the event and a few previews. For a new full ser
 The dashboard's folder browser sees the container filesystem. Originals are mounted read-only.
 Guest uploads and exports go under `/data`.
 
-## Two public HTTPS addresses
+## One domain for guests and the dashboard
 
-Use two DNS names you control, for example `photos.example.org` and `owner.example.org`.
-Point both at the server. Allow inbound TCP 80 and 443 through the cloud and host firewalls.
+Point one hostname you control, such as `photos.example.org`, at the server.
+Guests use `/e/<event>/`. The dashboard uses `/admin/` on that same hostname.
+Allow inbound TCP 80 and 443 through the cloud and host firewalls.
 Keep SSH limited to your own addresses. Leave **Allow opening this dashboard through the public link** off.
 Caddy handles certificates and redirects. The dashboard requires a separate outer password.
 
 1. Run `docker run --rm -it caddy:2-alpine caddy hash-password` and enter a strong password
    different from the app password. Copy the resulting bcrypt hash.
-2. Append these lines to `.env`, replacing both hostnames and the hash. Keep the single
+2. Append these lines to `.env`, replacing the hostname and hash. Keep the single
    quotes around the hash so Compose does not expand its dollar signs.
 
 ```dotenv
 COMPOSE_FILE=docker-compose.yml:docker-compose.public.yml
-KEEPSAKE_GUEST_DOMAIN=photos.example.org
-KEEPSAKE_ADMIN_DOMAIN=owner.example.org
+KEEPSAKE_DOMAIN=photos.example.org
 KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
 ```
 
 3. Run `docker compose config -q && docker compose up -d --wait`.
-   Open `https://owner.example.org/admin/`. Use **owner** and the outer password,
-   then your Keepsake login. In **Sharing → Permanent domain for all events**, save
-   `https://photos.example.org`. Test a guest link from a phone on mobile data.
-   Check both domains after a restart. The guest domain serves only guest routes.
+   Open `https://photos.example.org/admin/`. Use **owner** and the outer password,
+   then your Keepsake login. The first start with the proxy sets the guest link domain if none
+   has been configured. Confirm it under **Sharing → Permanent domain for all events**.
+   If you change the hostname later, update both Compose and this setting.
+   Test a guest link from a phone on mobile data. Only the dashboard should ask for the outer login.
 4. If you cannot open inbound web ports, use the [named tunnel instructions](sharing-links.md#a-permanent-link-optional-manual)
    with the guest listener and keep dashboard access over SSH.
 
