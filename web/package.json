@@ -9,6 +9,10 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "test": "npm run test -w shared -w guest -w admin --if-present"
+    "test": "npm run test -w shared -w guest -w admin --if-present",
+    "coverage": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "4.1.12"
   }
 }

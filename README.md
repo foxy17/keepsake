@@ -4,6 +4,10 @@
 
 # Keepsake
 
+[![Tests on main](https://img.shields.io/github/actions/workflow/status/foxy17/keepsake/ci.yml?branch=main&label=tests)](https://github.com/foxy17/keepsake/actions/workflows/ci.yml)
+[![Rust line coverage 92.27%](https://img.shields.io/badge/Rust_lines-92.27%25-28754e)](docs/guide/building-from-source.md#tests-and-coverage)
+[![Web line coverage 90.03%](https://img.shields.io/badge/web_lines-90.03%25-28754e)](docs/guide/building-from-source.md#tests-and-coverage)
+
 Event photos, shared with every guest.
 
 You point Keepsake at the folder of photos from your wedding or engagement on your own PC. It gives

@@ -71,9 +71,18 @@ jobs:
       - name: Build web
         run: npm --prefix web run build
 
-      - name: Test web
+      - name: Web unit and integration tests with coverage
         if: matrix.mode == 'HEIC'
-        run: npm --prefix web test
+        run: |
+          npm --prefix web run coverage
+          jq -r '"Web line coverage: \(.total.lines.pct)%"' web/coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mode == 'HEIC'
+        with:
+          name: web-coverage
+          path: web/coverage
+          retention-days: 7
 
       # rust-toolchain.toml pins the stable channel with rustfmt and clippy.
       - uses: dtolnay/rust-toolchain@stable
@@ -94,6 +103,24 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace --locked ${{ matrix.flags }}
+
+      - name: Rust line coverage
+        if: matrix.mode == 'HEIC' && github.event_name == 'workflow_dispatch'
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --locked --version 0.9.4
+          cargo llvm-cov --workspace --locked --html
+          cargo llvm-cov report --json --summary-only --output-path target/coverage-summary.json
+          jq -r '"Rust line coverage: \(.data[0].totals.lines.percent * 100 | round / 100)%"' target/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mode == 'HEIC' && github.event_name == 'workflow_dispatch'
+        with:
+          name: rust-coverage
+          path: |
+            target/coverage-summary.json
+            target/llvm-cov/html
+          retention-days: 7
 
       # ts-rs regenerates the TypeScript bindings during cargo test; they must be committed.
       - name: Generated TS bindings are up to date
@@ -172,6 +199,25 @@ jobs:
       - name: Package
         shell: pwsh
         run: ./scripts/package.ps1 -SkipBuild
+
+      - name: Test Windows snapshot exports and cache junctions
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD/dist/Keepsake-windows-x64;$env:PATH"
+          cargo test -p photofinder --bin Keepsake --release --locked export_
+
+      - name: Prepare browser test fixtures
+        run: cargo run --release --locked -p xtask -- fetch-assets
+
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install chromium
+
+      - name: End-to-end tests against the packaged app
+        shell: pwsh
+        run: |
+          $env:PF_E2E_EXE = (Resolve-Path dist/Keepsake-windows-x64/Keepsake.exe).Path
+          npm --prefix web run test -w e2e
 
       - name: Name the Windows downloads after the tag
         if: inputs.release_version

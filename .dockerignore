@@ -12,6 +12,7 @@
 **/node_modules
 **/target
 web/*/dist
+web/coverage
 web/e2e/test-results
 web/e2e/playwright-report
 **/.env

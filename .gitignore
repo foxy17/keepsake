@@ -7,6 +7,7 @@ web/*/dist/*
 !web/*/dist/.gitkeep
 web/e2e/test-results/
 web/e2e/playwright-report/
+web/coverage/
 .superpowers/
 /photos/
 /docs/images/candidates/
