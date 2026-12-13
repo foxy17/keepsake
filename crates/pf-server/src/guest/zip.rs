@@ -146,6 +146,7 @@ async fn start(
         None
     };
     let Form(form) = form.map_err(|_| invalid("Choose the photos to download."))?;
+    let grants = state.guest_mem.hold_for_zip(session.guest.id);
     let requested = parse_ids(&form.ids);
 
     // Ids of other events, unknown ids and photos that are not shared drop out here; the
@@ -258,6 +259,7 @@ async fn start(
     };
     tokio::spawn(async move {
         let _permit = permit;
+        let _grants = grants;
         #[cfg(test)]
         let _active = Active::new();
         let result = produce(writer, items, &done_tx, still_shared).await;
@@ -1139,6 +1141,42 @@ mod expiry_tests {
     use crate::error::now;
     use crate::expiry::test_times::set_expiry;
     use crate::testing::{body_bytes, body_json};
+
+    #[tokio::test]
+    async fn idle_expiry_keeps_later_matches_in_a_streaming_zip() {
+        let (app, first) = zips().await;
+        let store = &app.state.store;
+        let event = store.get_event_by_slug("zips").unwrap().unwrap();
+        let second = app.seed_photo(
+            &event,
+            crate::testing::SeedPhoto {
+                rel_path: "second.png",
+                left: [0; 3],
+                right: [0; 3],
+            },
+            false,
+        );
+        store
+            .update_event(
+                event.id,
+                pf_store::EventUpdate {
+                    allow_all_photos: Some(false),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        let guest = store.list_guests(Some(event.id)).unwrap()[0].guest.id;
+        let mem = &app.state.guest_mem;
+        mem.set_allowed(guest, [first.parse().unwrap(), second].into());
+        let response = post_zip(&app.public, &cookie, &format!("{first}%2C{second}"), false).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        // The unread first entry fills the pipe before the producer can check the second.
+        mem.expire(std::time::Instant::now() + std::time::Duration::from_secs(3601));
+        let bytes = body_bytes(response).await;
+        let archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.len(), 2);
+    }
 
     #[tokio::test]
     async fn password_rotation_skips_unopened_zip_entries() {

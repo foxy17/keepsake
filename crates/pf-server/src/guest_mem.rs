@@ -32,6 +32,7 @@ struct LinkSet {
 #[derive(Default)]
 struct Entry {
     last_seen: Option<Instant>,
+    downloads: Arc<()>,
     selfie: Option<Arc<Vec<f32>>>,
     allowed: Option<Arc<HashSet<PhotoId>>>,
     /// The family members' matches, kept apart from the guest's own so that turning "Guests can
@@ -63,10 +64,16 @@ impl GuestMemory {
         }
     }
 
+    // Each producer holds one clone. Explicit revocation still removes the entry immediately.
+    pub(crate) fn hold_for_zip(&self, guest: GuestId) -> Option<Arc<()>> {
+        self.lock().get(&guest).map(|entry| entry.downloads.clone())
+    }
+
     pub(crate) fn expire(&self, now: Instant) {
         self.lock().retain(|_, entry| {
-            now.saturating_duration_since(*entry.last_seen.get_or_insert(now))
-                < Duration::from_secs(3600)
+            Arc::strong_count(&entry.downloads) > 1
+                || now.saturating_duration_since(*entry.last_seen.get_or_insert(now))
+                    < Duration::from_secs(3600)
         });
     }
 
@@ -205,6 +212,26 @@ impl GuestMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_delay_expiry_but_not_revocation() {
+        let mem = GuestMemory::default();
+        let now = Instant::now();
+        mem.set_allowed_with_family(1, HashSet::from([10]), HashSet::from([11]));
+        mem.touch(1, now);
+        let first = mem.hold_for_zip(1);
+        let second = mem.hold_for_zip(1);
+        drop(first);
+        mem.expire(now + Duration::from_secs(7200));
+        assert!(mem.allowed(1, 10) && mem.family_allowed(1, 11));
+        drop(second);
+        mem.expire(now + Duration::from_secs(7201));
+        assert!(!mem.allowed(1, 10) && !mem.family_allowed(1, 11));
+        mem.set_allowed(1, HashSet::from([10]));
+        let _active = mem.hold_for_zip(1);
+        mem.forget(1);
+        assert!(!mem.allowed(1, 10));
+    }
 
     #[test]
     fn idle_sessions_release_embeddings_and_photo_sets() {
