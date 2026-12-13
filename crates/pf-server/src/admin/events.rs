@@ -237,6 +237,12 @@ pub(crate) async fn patch(
     let (recompute, regroup) = match &p.features {
         Some(f) => {
             check_features(&current, f)?;
+            if changes_cleanup(&current, f)
+                || f.people_strictness
+                    .is_some_and(|v| v != current.people_strictness)
+            {
+                state.require_processing()?;
+            }
             (changes_cleanup(&current, f), changes_grouping(&current, f))
         }
         None => (false, false),
@@ -250,7 +256,7 @@ pub(crate) async fn patch(
         // pf-store does not check that the cover belongs to the event.
         match db(&state, move |s| s.get_photo(id, photo)).await? {
             None => return Err(invalid("That photo is not part of this event.")),
-            Some(p) if p.excluded => return Err(invalid(COVER_EXCLUDED)),
+            Some(p) if p.excluded || p.all_hidden => return Err(invalid(COVER_EXCLUDED)),
             Some(_) => {}
         }
     }
@@ -308,7 +314,7 @@ pub(crate) async fn patch(
         }
     }
     drop(op);
-    if regroup {
+    if regroup && !state.cfg.gallery_only {
         // People follow the new settings in the background (the People tab shows
         // `regrouping` meanwhile).
         state.indexer.regroup(id);
@@ -411,6 +417,7 @@ pub(crate) fn admin_photo(p: PhotoRow) -> AdminPhoto {
         burst_id: p.burst_id,
         hidden: p.auto_hidden.then_some(true),
         unhidden: None,
+        all_hidden: p.all_hidden.then_some(true),
     }
 }
 

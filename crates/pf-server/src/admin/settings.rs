@@ -81,6 +81,7 @@ pub(crate) async fn patch(
         writes.push((keys::EXPOSE_ADMIN, v.to_string()));
     }
     if let Some(v) = p.extra_models {
+        state.require_processing()?;
         writes.push((keys::EXTRA_MODELS, v.to_string()));
     }
     // In a task of its own, so a client that goes away mid-request cannot leave the setting

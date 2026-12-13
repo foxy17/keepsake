@@ -29,6 +29,22 @@ afterEach(() => {
 });
 
 describe('hidden photos in the Photos tab', () => {
+  it('hides selected photos only from browsing and restores them from the filter', async () => {
+    const api = mockAdminApi();
+    await openPhotos(api);
+    fireEvent.click(tileOf(13));
+    fireEvent.click(screen.getByTestId('photos-hide-all'));
+    await waitFor(() => expect(tileOf(13).textContent).toContain('Hidden from All'));
+    expect(tileOf(13).getAttribute('data-excluded')).toBe('false');
+    fireEvent.change(screen.getByTestId('photos-filter'), { target: { value: 'all_hidden' } });
+    await waitFor(() => expect(tiles().map(idOf)).toEqual([13]));
+    fireEvent.click(tileOf(13));
+    fireEvent.click(screen.getByTestId('photos-show-all'));
+    await waitFor(() => expect(screen.queryByTestId('admin-photo')).toBeNull());
+    fireEvent.click(screen.getByTestId('photos-allow-all'));
+    await waitFor(async () => expect((await api.event(1)).allow_all_photos).toBe(false));
+  });
+
   it('Show to guests un-hides one photo', async () => {
     const api = mockAdminApi();
     const unhide = vi.spyOn(api, 'setUnhidden');
@@ -83,6 +99,8 @@ describe('the Photos selection bar', () => {
       'photos-select-page',
       'photos-exclude-selected',
       'photos-include-selected',
+      'photos-hide-all',
+      'photos-show-all',
       'photos-set-banner',
       'photos-clear',
     ]);

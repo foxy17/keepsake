@@ -20,6 +20,7 @@ pub struct ServerConfig {
     pub port: u16,
     pub public_port: u16,
     pub open_browser: bool,
+    pub gallery_only: bool,
     pub fake_analyzer: bool,
     /// Trust forwarded headers on the public listener from a private-network peer, not only
     /// from loopback (see [`crate::client::TrustPrivateProxy`]).

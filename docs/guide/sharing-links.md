@@ -1,6 +1,6 @@
 # Sharing links
 
-← Back to [Keepsake](../../README.md)
+[All guides](../index.md)
 
 Contents:
 

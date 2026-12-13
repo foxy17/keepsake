@@ -14,8 +14,8 @@ import { dashboardTheme, THEME_NAMES } from './lib/theme';
 
 export function App({ api }: { api: AdminApi }) {
   const [authed, setAuthed] = useState<boolean | null>(null);
-  const guarded = useMemo(() => guardApi(api, () => setAuthed(false)), [api]);
   const state = usePoll(() => api.state(), () => null, [api]);
+  const guarded = useMemo(() => guardApi(api, state.data, () => setAuthed(false)), [api, state.data]);
 
   if (state.error && !state.data) {
     return (
@@ -67,7 +67,7 @@ const NAV = [
 function Shell({ version, onLogout }: { version: string; onLogout: () => void }) {
   const route = useRoute();
   const api = useApi();
-  const models = usePoll<ModelsStatus>(() => api.models(), (m) => (m?.state === 'ready' ? null : 1000), [api]);
+  const models = usePoll<ModelsStatus>(() => api.models(), (m) => (m?.state === 'ready' || m?.state === 'gallery_only' ? null : 1000), [api]);
   const active = route.name === 'event' ? 'events' : route.name;
   const phone = usePhoneLayout();
   const [more, setMore] = useState(false);

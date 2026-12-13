@@ -92,7 +92,7 @@ pub(super) async fn open_converted(
 
 /// Whether the file must resolve to exactly `<folder>/<rel_path>` (no links on the way).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Exact {
+pub enum Exact {
     Yes,
     No,
 }
@@ -119,7 +119,7 @@ async fn open_under(folder: PathBuf, rel_path: String, exact: Exact) -> io::Resu
 }
 
 /// Blocking: [`resolve_inside`], open, then the after-open checks from the module docs.
-fn open_inside(folder: &Path, rel_path: &str, exact: Exact) -> io::Result<(File, Metadata)> {
+pub fn open_inside(folder: &Path, rel_path: &str, exact: Exact) -> io::Result<(File, Metadata)> {
     let (root, resolved) = resolve_inside(folder, rel_path, exact)?;
     let file = File::open(&resolved)?;
     let meta = file.metadata()?;

@@ -302,9 +302,10 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
 
   /** Photo ids the owner marked "Not shared", per event. */
   const excluded = new Map<number, Set<number>>();
-  const excludedOf = (eventId: number) => {
-    let set = excluded.get(eventId);
-    if (!set) excluded.set(eventId, (set = new Set()));
+  const allHidden = new Map<number, Set<number>>();
+  const excludedOf = (eventId: number, map = excluded) => {
+    let set = map.get(eventId);
+    if (!set) map.set(eventId, (set = new Set()));
     return set;
   };
 
@@ -324,6 +325,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       face_count: ((i * 7) % 5) + (eventId === 1 ? 1 : 0),
       excluded: excludedOf(eventId).has(i + 1),
     };
+    if (excludedOf(eventId, allHidden).has(p.id)) p.all_hidden = true;
     if (burst) p.burst_id = burst.first + 1;
     if (burst && i % 10 === 2) p.hidden = true;
     if (p.hidden && unhiddenOf(eventId).has(p.id)) p.unhidden = true;
@@ -337,6 +339,8 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         return !p.excluded;
       case 'excluded':
         return p.excluded;
+      case 'all_hidden':
+        return p.all_hidden === true;
       case 'in_burst':
         return p.burst_id !== undefined;
       case 'hidden':
@@ -360,9 +364,9 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
   const inFolder = (p: AdminPhoto, folder: string) => p.rel_path.startsWith(`${folder}/`);
 
   /** Apply an exclusion change to `ids`; mirrors the server's result (cover cleared when it is excluded). */
-  function applyExclusion(eventId: number, ids: number[], exclude: boolean): ExclusionResult {
+  function applyExclusion(eventId: number, ids: number[], exclude: boolean, allOnly = false): ExclusionResult {
     const e = eventById(eventId);
-    const set = excludedOf(eventId);
+    const set = excludedOf(eventId, allOnly ? allHidden : excluded);
     let changed = 0;
     for (const id of ids) {
       if (set.has(id) === exclude) continue;
@@ -372,8 +376,8 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     }
     const coverCleared = exclude && e.cover_photo_id !== null && set.has(e.cover_photo_id);
     if (coverCleared) e.cover_photo_id = null;
-    e.excluded_count = set.size;
-    return { changed, excluded_count: set.size, cover_cleared: coverCleared };
+    e.excluded_count = excludedOf(eventId).size;
+    return { changed, excluded_count: e.excluded_count, cover_cleared: coverCleared };
   }
 
   // ---- people (event 1)
@@ -512,7 +516,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
 
   const base: AdminApi = {
     async state() {
-      return { needs_setup: needsSetup, authenticated, version: '0.1.0-mock' };
+      return { can_browse_folders: true, can_pick_folder: true, needs_setup: needsSetup, authenticated, version: '0.1.0-mock' };
     },
     async setup(password) {
       if (password.length < 8) throw new ApiError(422, 'invalid', 'Use at least 8 characters.');
@@ -586,7 +590,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       if (clear_password || password) e.passwordless = !!clear_password;
       if (features) e.features = { ...e.features, ...features };
       if (rest.match_threshold !== undefined) rest.match_threshold = Math.min(0.6, Math.max(0.25, rest.match_threshold));
-      if (rest.cover_photo_id != null && excludedOf(id).has(rest.cover_photo_id)) {
+      if (rest.cover_photo_id != null && (excludedOf(id).has(rest.cover_photo_id) || excludedOf(id, allHidden).has(rest.cover_photo_id))) {
         throw new ApiError(422, 'invalid', 'That photo is not shared with guests. Share it again to use it as the cover.');
       }
       Object.assign(e, rest);
@@ -678,7 +682,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       const ids = byIds
         ? body.photo_ids.filter((pid) => photos.some((p) => p.id === pid))
         : photos.filter((p) => inFolder(p, body.folder!)).map((p) => p.id);
-      return applyExclusion(id, ids, body.excluded);
+      return applyExclusion(id, ids, body.excluded, body.all_only);
     },
     eventPhotoThumbUrl(id, photoId) {
       const hue = (photoId * 47 + id * 90) % 360;

@@ -141,7 +141,8 @@ function CoverOptions({ event, cover, onPick }: { event: EventAdmin; cover: numb
             class={p.id === cover ? 'thumb selected' : 'thumb'}
             data-testid="cover-option"
             data-photo-id={p.id}
-            title={p.rel_path}
+            disabled={p.all_hidden}
+            title={p.all_hidden ? 'Restore to All photos before using as a banner.' : p.rel_path}
             aria-pressed={p.id === cover}
             onClick={() => onPick(p.id)}
           >

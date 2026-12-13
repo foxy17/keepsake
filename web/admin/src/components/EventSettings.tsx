@@ -155,7 +155,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
             />
             <span>
               Show the "All photos" tab
-              <small class="hint">Guests can browse every shared photo in this event.</small>
+              <small class="hint">Guests can browse shared photos except those you hide from All photos on the Photos tab.</small>
             </span>
           </label>
           <SaveNote fb={fb} k="browse" />

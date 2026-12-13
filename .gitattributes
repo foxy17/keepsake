@@ -1,2 +1,3 @@
 # ts-rs writes LF; check these out as LF so `cargo test` does not dirty the tree on Windows.
 web/shared/src/generated/** text eol=lf
+*.sh text eol=lf

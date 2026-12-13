@@ -196,7 +196,7 @@ impl Store {
         if let Some(Some(cover)) = u.cover_photo_id {
             let excluded: bool = tx
                 .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM photos p JOIN photo_exclusions x
+                    "SELECT EXISTS (SELECT 1 FROM photos p JOIN (SELECT event_id, rel_path FROM photo_exclusions UNION ALL SELECT event_id, rel_path FROM photo_all_hidden) x
                          ON x.event_id = p.event_id AND x.rel_path = p.rel_path
                      WHERE p.id = ?1)",
                     [cover],
@@ -226,6 +226,7 @@ impl Store {
         if let Some(v) = u.match_threshold {
             ev.match_threshold = v;
         }
+        let browsing_changed = u.allow_all_photos.is_some_and(|v| v != ev.allow_all_photos);
         if let Some(v) = u.allow_all_photos {
             ev.allow_all_photos = v;
         }
@@ -251,7 +252,7 @@ impl Store {
         if let Some(p) = u.features {
             apply_features(&mut ev.features, p);
         }
-        if access(&ev.features) != before {
+        if browsing_changed || access(&ev.features) != before {
             tx.execute(
                 "UPDATE events SET exclusion_rev = exclusion_rev + 1 WHERE id = ?1",
                 [id],

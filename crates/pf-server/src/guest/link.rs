@@ -79,10 +79,11 @@ pub(super) fn live_label(
 /// from the row the request loaded) in the database call that computes or checks the set. The
 /// regroup count is read first and the whole stamp before the set, so a change landing in
 /// between makes the stored stamp stale rather than the set.
-fn stamp_now(store: &Store, event: &EventRow) -> pf_core::Result<LinkStamp> {
+fn stamp_now(store: &Store, event: &EventRow, link: i64) -> pf_core::Result<LinkStamp> {
     let people_generation = pf_indexer::people_generation(event.id);
     let row = store.get_event(event.id)?.ok_or(pf_core::Error::NotFound)?;
     Ok(LinkStamp {
+        link_id: link,
         people_rev: row.people_rev,
         people_generation,
         exclusion_rev: store.exclusion_rev(event.id)?,
@@ -96,7 +97,7 @@ pub(super) fn photo_set(
     event: &EventRow,
     link: i64,
 ) -> pf_core::Result<(HashSet<PhotoId>, LinkStamp)> {
-    let stamp = stamp_now(store, event)?;
+    let stamp = stamp_now(store, event, link)?;
     let ids = store.link_photo_ids(link, stamp.bg_face_ratio)?;
     Ok((ids.into_iter().collect(), stamp))
 }
@@ -145,7 +146,7 @@ pub(super) fn check(
     if !live(store, event, link)? {
         return Ok(LinkCheck::Dead);
     }
-    let stamp = stamp_now(store, event)?;
+    let stamp = stamp_now(store, event, link)?;
     if held == Some(stamp) {
         return Ok(LinkCheck::Current);
     }
@@ -164,7 +165,7 @@ pub(super) async fn link_photos(
     let event = session.event.clone();
     let found = db(state, move |s| {
         if live(s, &event, link)? {
-            let stamp = stamp_now(s, &event)?;
+            let stamp = stamp_now(s, &event, link)?;
             Ok(Some((s.link_photo_ids(link, stamp.bg_face_ratio)?, stamp)))
         } else {
             Ok(None)
@@ -400,6 +401,38 @@ mod tests {
         // With "All photos" on they browse everything, as any guest.
         px.allow_all(true);
         assert_eq!(px.listed(&cookie, "all").await.len(), ALL.len());
+    }
+
+    #[tokio::test]
+    async fn idle_link_rebuilds_only_live_grants_without_listing_again() {
+        use std::time::{Duration, Instant};
+        let px = fixture().await;
+        let (link, _, cookie) = green_visitor(&px).await;
+        let guest = px.guest_id("Lena");
+        let g1 = px.id("g1.png");
+        let unrelated = px.id("r1.png");
+        let mem = &px.app.state.guest_mem;
+        let expire = || {
+            let now = Instant::now();
+            mem.touch(guest, now);
+            mem.expire(now + Duration::from_secs(3601));
+            assert!(mem.link_snapshot(guest).is_none());
+        };
+        expire();
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::OK; 3]);
+        assert!(mem.link_allowed(guest, g1));
+        expire();
+        assert_eq!(
+            px.batch(&cookie, &[unrelated, g1]).await,
+            HashSet::from([g1])
+        );
+        expire();
+        assert_eq!(px.zip_count(&cookie, &[unrelated, g1]).await, 1);
+        expire();
+        px.revoke(link);
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::NOT_FOUND; 3]);
+        assert!(px.batch(&cookie, &[g1]).await.is_empty());
+        assert_eq!(px.zip_count(&cookie, &[g1]).await, 0);
     }
 
     #[tokio::test]
@@ -728,6 +761,28 @@ mod tests {
         let resp = px.enter_with("Late", "alpha", Some(&token)).await;
         assert_eq!(resp.status(), StatusCode::GONE);
         assert_eq!(body_json(resp).await["error"], "event_expired");
+    }
+
+    #[tokio::test]
+    async fn all_hidden_preserves_a_live_person_link() {
+        let px = fixture().await;
+        px.allow_all(true);
+        let (_, _, cookie) = green_visitor(&px).await;
+        let id = px.id("g1.png");
+        px.app
+            .state
+            .store
+            .set_all_hidden(px.ev.id, &[id], true)
+            .unwrap();
+        assert!(!px.photo_ids(&cookie, "all").await.contains(&id));
+        assert!(px.photo_ids(&cookie, "link").await.contains(&id));
+        assert_eq!(px.routes(&cookie, id).await, [StatusCode::OK; 3]);
+        px.app
+            .state
+            .store
+            .set_photos_excluded(px.ev.id, &[id], true, 0)
+            .unwrap();
+        assert_eq!(px.routes(&cookie, id).await, [StatusCode::NOT_FOUND; 3]);
     }
 
     #[tokio::test]

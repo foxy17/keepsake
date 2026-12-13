@@ -108,7 +108,7 @@ export function Settings({ version }: { version: string }) {
         </div>
       </section>
 
-      <section class="card">
+      {models?.state !== 'gallery_only' && <section class="card">
         <h2>Face recognition</h2>
         <div class="field">
           <label>
@@ -144,7 +144,7 @@ export function Settings({ version }: { version: string }) {
           onChange={(use_directml, restore) => patch({ use_directml }, 'directml', `Graphics card setting saved. ${RESTART}`, restore)}
         />
         <ExtraModels settings={s} onChange={settings.set} />
-      </section>
+      </section>}
 
       <section class="card">
         <h2>Security</h2>

@@ -15,6 +15,7 @@ const FILTERS: { value: PhotoFilter; label: string }[] = [
   { value: 'all', label: 'All photos' },
   { value: 'shared', label: 'Shared with guests' },
   { value: 'excluded', label: 'Not shared' },
+  { value: 'all_hidden', label: 'Hidden from All photos' },
   { value: 'in_burst', label: 'In a burst' },
   { value: 'hidden', label: 'Hidden' },
 ];
@@ -26,6 +27,8 @@ function emptyText(filter: PhotoFilter, folder: string): string {
       return 'Every photo is shared with guests.';
     case 'shared':
       return 'None of these photos are shared with guests.';
+    case 'all_hidden':
+      return 'You haven’t hidden any photos from All photos.';
     case 'in_burst':
       return 'None of these photos are in a burst. Bursts are found when the photos are analysed.';
     case 'hidden':
@@ -158,7 +161,12 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
     try {
       const r = await api.setExclusion(event.id, body);
       setExcludedCount(r.excluded_count);
-      setStatus(changeLine(r.changed, body.excluded, r.cover_cleared));
+      if (body.all_only && r.changed) {
+        const action = body.excluded ? 'hidden from' : 'restored to';
+        setStatus(`${plural(r.changed, 'photo')} ${action} All photos.${r.cover_cleared ? ' The public banner was cleared.' : ''}`);
+      } else {
+        setStatus(changeLine(r.changed, body.excluded, r.cover_cleared));
+      }
       if (clearSelection) setSel(NO_SELECTION);
       page.reload();
       folders.reload();
@@ -174,12 +182,28 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const selected = items.filter((p) => sel.ids.has(p.id));
   const toHide = selected.filter((p) => !p.excluded).map((p) => p.id);
   const toShare = selected.filter((p) => p.excluded).map((p) => p.id);
+  const fromAll = selected.filter((p) => !p.excluded && !p.all_hidden).map((p) => p.id);
+  const intoAll = selected.filter((p) => !p.excluded && p.all_hidden).map((p) => p.id);
   const n = selected.length;
-  const banner = n === 1 && !selected[0].excluded ? selected[0].id : null;
+  const banner = n === 1 && !selected[0].excluded && !selected[0].all_hidden ? selected[0].id : null;
   const summary = plural(event.photo_count, 'photo') + (excludedCount > 0 ? ` · ${excludedCount.toLocaleString('en')} not shared` : '');
   const total = page.data?.total ?? 0;
   const folderInfo = folder ? folders.data?.find((f) => f.path === folder) : undefined;
   const nextOffset = page.data?.next_offset ?? null;
+
+  async function setBrowsing(allow: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patchEvent(event.id, { allow_all_photos: allow });
+      onChange();
+      setStatus(allow ? 'All photos is available to guests.' : 'All photos is off for guests.');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function setBanner() {
     if (busy || banner === null || banner === event.cover_photo_id) return;
@@ -205,6 +229,15 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   return (
     <div class="card photos-panel">
       <h2 data-testid="photos-summary">{summary}</h2>
+      <label class="check">
+        <input type="checkbox" checked={event.allow_all_photos} disabled={busy} data-testid="photos-allow-all"
+          onChange={(e) => void setBrowsing(e.currentTarget.checked)} />
+        Show the “All photos” tab to guests
+      </label>
+      <p class="muted small">
+        “Hide from All photos” keeps selected photos available through selfie matches and personal links.
+        Hiding the banner clears it. Choose “Hide” to stop sharing everywhere.
+      </p>
       <p class="muted small">
         Select one shared photo to set the event banner. Anyone with the link can see the banner before signing in.
         Photos marked "Not shared" are never shown to guests.
@@ -322,6 +355,14 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
         >
           {toShare.length > 0 ? `Share ${plural(toShare.length, 'photo')}` : 'Share'}
         </button>
+        <button type="button" class="btn small" data-testid="photos-hide-all" disabled={busy || !fromAll.length}
+          onClick={() => apply({ excluded: true, all_only: true, photo_ids: fromAll, folder: null }, true)}>
+          Hide from All photos
+        </button>
+        <button type="button" class="btn small" data-testid="photos-show-all" disabled={busy || !intoAll.length}
+          onClick={() => apply({ excluded: false, all_only: true, photo_ids: intoAll, folder: null }, true)}>
+          Restore to All photos
+        </button>
         <button type="button" class="btn small" data-testid="photos-set-banner"
           disabled={busy || banner === null || banner === event.cover_photo_id} onClick={setBanner}>
           Set as event banner
@@ -379,8 +420,9 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                   </button>
                   <span class="photo-check" aria-hidden="true" />
                   {p.excluded && <span class="photo-badge">Not shared</span>}
+                  {!p.excluded && p.all_hidden && <span class="photo-badge">Hidden from All</span>}
                   {!p.excluded && event.cover_photo_id === p.id && <span class="photo-badge">Banner</span>}
-                  {filter === 'hidden' && p.hidden && (
+                  {filter === 'hidden' && p.hidden && !p.all_hidden && (
                     <div class="photo-unhide">
                       {p.unhidden && <span class="photo-unhide-note">Shown again by you</span>}
                       <button

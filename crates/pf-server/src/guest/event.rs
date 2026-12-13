@@ -72,6 +72,7 @@ pub(super) async fn event_info(
         guest_family: Some(ev.features.guest_family),
         cleanup: Some(ev.features.cleanup),
         link_ok,
+        gallery_only: state.cfg.gallery_only.then_some(true),
         slug: ev.slug,
         name: ev.name,
         status: ev.status,
@@ -161,6 +162,7 @@ pub(super) async fn cover(
     let event_id = ev.id;
     db(&state, move |s| s.get_shared_photo(event_id, photo_id))
         .await?
+        .filter(|photo| !photo.all_hidden)
         .ok_or_else(ApiError::not_found)?;
     let cache = state.cache_dir();
     let (_, preview) = pf_indexer::cache_paths(&cache, event_id, photo_id);

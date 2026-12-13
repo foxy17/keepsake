@@ -12,6 +12,7 @@ mod people;
 mod photos;
 mod rows;
 mod settings;
+mod transfer;
 mod uploads;
 
 use std::fmt;
@@ -48,6 +49,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/008_analysis.sql"),
     include_str!("../migrations/009_uploads.sql"),
     include_str!("../migrations/010_people.sql"),
+    include_str!("../migrations/011_all_hidden.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were

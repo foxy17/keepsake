@@ -88,6 +88,15 @@ fn normalize_origin(input: &str) -> ApiResult<String> {
     })
 }
 
+pub(crate) fn seed_origin(store: &pf_store::Store, url: &str) -> pf_core::Result<()> {
+    if store.get_setting(keys::PERMANENT_URL)?.is_none() {
+        let origin =
+            normalize_origin(url).map_err(|e| pf_core::Error::Invalid(e.message().into()))?;
+        store.set_setting(keys::PERMANENT_URL, &origin)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn set_origin(
     _: AdminSession,
     State(state): State<AppState>,

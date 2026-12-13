@@ -236,6 +236,7 @@ impl FromRequestParts<AppState> for GuestSession {
         if crate::expiry::link_expired(&event, now()) {
             return Err(crate::expiry::expired_error());
         }
+        state.guest_mem.touch(guest.id, std::time::Instant::now());
         Ok(GuestSession { guest, event })
     }
 }

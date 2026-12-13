@@ -2007,6 +2007,36 @@ async fn zip64_entry_over_4gb() {
 // ------------------------------------------------------------------ heartbeat, log
 
 #[tokio::test]
+async fn heartbeat_reports_expired_selfie_without_changing_exclusion_revision() {
+    let fx = fixture().await;
+    let cookie = fx.cookie(&fx.a, "Asha").await;
+    let guest = fx.app.state.store.list_guests(Some(fx.a.id)).unwrap()[0]
+        .guest
+        .id;
+    let beat = || {
+        let req = build("POST", "/e/alpha/api/heartbeat", Some(&cookie))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"page": "viewer"}).to_string()))
+            .unwrap();
+        call(&fx.app.public, req)
+    };
+    selfie(&fx.app, &cookie, RED, RED).await;
+    let before = beat().await;
+    assert_eq!(before.headers()["x-has-selfie"], "true");
+    fx.app
+        .state
+        .guest_mem
+        .expire(Instant::now() + std::time::Duration::from_secs(3601));
+    assert!(fx.app.state.guest_mem.selfie(guest).is_none());
+    let after = beat().await;
+    assert_eq!(after.headers()["x-has-selfie"], "false");
+    assert_eq!(
+        before.headers()["x-exclusion-rev"],
+        after.headers()["x-exclusion-rev"]
+    );
+}
+
+#[tokio::test]
 async fn heartbeat_updates_presence_and_last_seen() {
     let fx = fixture().await;
     let cookie = fx.cookie(&fx.a, "Asha").await;

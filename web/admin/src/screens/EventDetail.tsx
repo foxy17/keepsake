@@ -1,7 +1,7 @@
 import type { EventAdmin } from '@photofinder/shared';
 import { Icon } from '@photofinder/shared/navigation';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, errorText, useApi, usePoll } from '../api';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { ApiError, errorText, ModelsContext, useApi, usePoll } from '../api';
 import { EventSettings } from '../components/EventSettings';
 import { GuestsTable } from '../components/GuestsTable';
 import { IndexPanel } from '../components/IndexPanel';
@@ -39,9 +39,10 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
   const tabsRef = useRef<HTMLDivElement>(null);
   const loaded = !!ev.data;
   const peopleOn = ev.data?.features.people_enabled ?? false;
-  const tabs = TABS.filter((t) => t.id !== 'people' || peopleOn);
+  const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
+  const tabs = TABS.filter((t) => (t.id !== 'people' || peopleOn) && (t.id !== 'indexing' || !galleryOnly));
   // The People tab goes away when the feature is switched off while it is open.
-  const tab: Tab = tabs.some((t) => t.id === picked) ? picked : 'indexing';
+  const tab: Tab = tabs.some((t) => t.id === picked) ? picked : tabs[0].id;
   useEffect(() => onTitle(ev.data?.name ?? ''), [onTitle, ev.data?.name]);
 
   // Keep the active tab in view when the strip (desktop, larger text) or the phone dock (seven

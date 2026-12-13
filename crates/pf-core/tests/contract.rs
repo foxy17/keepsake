@@ -203,6 +203,7 @@ fn optional_fields_are_omitted_when_absent() {
         has_cover: false,
         theme: Theme::Ledger,
         passwordless: None,
+        gallery_only: None,
         status: EventStatus::Open,
         require_contact: false,
         allow_all_photos: true,
@@ -321,6 +322,7 @@ fn new_optional_fields_are_omitted() {
         has_cover: false,
         theme: Theme::Ledger,
         passwordless: None,
+        gallery_only: None,
         status: EventStatus::Open,
         require_contact: false,
         allow_all_photos: true,
@@ -475,6 +477,7 @@ fn new_guest_fields_are_omitted_when_absent() {
         has_cover: false,
         theme: Theme::Ledger,
         passwordless: None,
+        gallery_only: None,
         status: EventStatus::Open,
         require_contact: false,
         allow_all_photos: true,
@@ -624,6 +627,7 @@ fn people_contract_json() {
         burst_id: None,
         hidden: None,
         unhidden: None,
+        all_hidden: None,
     };
     assert!(json(&photo).get("unhidden").is_none(), "{}", json(&photo));
 }

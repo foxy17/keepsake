@@ -122,6 +122,9 @@ pub struct EventPublic {
     pub link_ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub gallery_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub passwordless: Option<bool>,
 }
 
@@ -288,6 +291,8 @@ pub struct FamilyInfo {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct AdminState {
+    pub can_browse_folders: bool,
+    pub can_pick_folder: bool,
     pub needs_setup: bool,
     pub authenticated: bool,
     pub version: String,
@@ -642,6 +647,9 @@ pub struct AdminPhoto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unhidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub all_hidden: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -660,6 +668,7 @@ pub enum PhotoFilter {
     All,
     Shared,
     Excluded,
+    AllHidden,
     /// Photos in a burst.
     InBurst,
     /// Photos hidden as weak frames of their burst.
@@ -1071,6 +1080,9 @@ pub struct PhotoFolder {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct ExclusionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub all_only: Option<bool>,
     pub excluded: bool,
     #[serde(default)]
     #[ts(type = "Array<number>")]
@@ -1271,6 +1283,7 @@ pub struct GlobalSettingsPatch {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum ModelsState {
+    GalleryOnly,
     Missing,
     Downloading,
     Loading,

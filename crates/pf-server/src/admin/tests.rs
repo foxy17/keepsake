@@ -108,6 +108,7 @@ async fn app_without_password() -> TestApp {
         port: 8470,
         public_port: 8471,
         open_browser: false,
+        gallery_only: false,
         fake_analyzer: true,
         trust_private_proxy: false,
     };
@@ -169,6 +170,61 @@ async fn guest_enter(app: &TestApp, slug: &str, name: &str, password: &str) -> R
         ))
         .unwrap();
     call(&app.public, req).await
+}
+
+#[tokio::test]
+async fn gallery_only_serves_existing_photos_without_starting_processing() {
+    let mut app = test_app().await;
+    let ev = app
+        .seed_event("Album", "pw", &[photo("a.png", RED, RED)])
+        .await;
+    Arc::make_mut(&mut app.state.cfg).gallery_only = true;
+    app.rebuild_routers();
+    let cookie = app.admin_cookie().await;
+    let models = api(&app, "GET", "/models", Some(&cookie), None).await;
+    assert_eq!(body_json(models).await["state"], "gallery_only");
+    for command in ["index", "analysis", "rebuild", "people/regroup"] {
+        let path = format!("/events/{}/{command}", ev.id);
+        let resp = api(
+            &app,
+            "POST",
+            &path,
+            Some(&cookie),
+            Some(json!({"action":"start"})),
+        )
+        .await;
+        let err = expect_json(resp, StatusCode::CONFLICT).await;
+        assert_eq!(err["error"], "gallery_only");
+    }
+    let resp = api(
+        &app,
+        "PATCH",
+        "/settings",
+        Some(&cookie),
+        Some(json!({"extra_models":true})),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let guest = app.guest_cookie(&ev.slug, "Visitor").await;
+    assert_eq!(guest_status(&app, &ev.slug, &guest).await, StatusCode::OK);
+    let req = Request::post(format!("/e/{}/api/selfie", ev.slug))
+        .header(header::COOKIE, guest)
+        .body(Body::empty())
+        .unwrap();
+    let resp = call(&app.public, req).await;
+    assert_eq!(body_json(resp).await["error"], "gallery_only");
+    let path = format!("/events/{}", ev.id);
+    let resp = api(
+        &app,
+        "PATCH",
+        &path,
+        Some(&cookie),
+        Some(json!({"allow_all_photos":false})),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let denied = guest_enter(&app, &ev.slug, "Guest", "pw").await;
+    assert_eq!(body_json(denied).await["error"], "link_required");
 }
 
 fn live_guest(guest_id: i64, event_id: i64, name: &str) -> LiveGuest {
@@ -333,6 +389,8 @@ async fn state_reports_needs_setup_then_authenticated() {
     let app = app_without_password().await;
     let st = expect_json(api(&app, "GET", "/state", None, None).await, StatusCode::OK).await;
     assert_eq!(st["needs_setup"], true);
+    assert_eq!(st["can_browse_folders"], true);
+    assert_eq!(st["can_pick_folder"], cfg!(windows));
     assert_eq!(st["authenticated"], false);
     assert!(!st["version"].as_str().unwrap().is_empty());
 
@@ -456,6 +514,8 @@ async fn setup_refused_on_public_even_when_exposed() {
     )
     .await;
     assert_eq!(st["needs_setup"], true);
+    assert_eq!(st["can_browse_folders"], false);
+    assert_eq!(st["can_pick_folder"], false);
     let resp = call(&app.public, setup()).await;
     expect_error(resp, StatusCode::NOT_FOUND, "not_found").await;
     // Even a malformed body gets the same 404 (the route does not reveal itself).
@@ -2031,6 +2091,23 @@ async fn wait_tunnel(app: &TestApp, cookie: &str, state: &str) -> Value {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+#[test]
+fn public_proxy_domain_seeds_only_an_unconfigured_dashboard() {
+    let store = Store::open_in_memory().unwrap();
+    assert!(super::tunnel::seed_origin(&store, "http://bad.example").is_err());
+    super::tunnel::seed_origin(&store, "https://Photos.Example/").unwrap();
+    assert_eq!(
+        store.get_setting(keys::PERMANENT_URL).unwrap().as_deref(),
+        Some("https://photos.example")
+    );
+    store.set_setting(keys::PERMANENT_URL, "").unwrap();
+    super::tunnel::seed_origin(&store, "https://photos.example").unwrap();
+    assert_eq!(
+        store.get_setting(keys::PERMANENT_URL).unwrap().as_deref(),
+        Some("")
+    );
 }
 
 #[tokio::test]

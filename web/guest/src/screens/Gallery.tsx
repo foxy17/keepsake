@@ -885,14 +885,14 @@ export function Gallery(props: Props) {
                 Remove family members
               </button>
             )}
-            {!phone && !hasSelfie && (
+            {!phone && !hasSelfie && !event.gallery_only && (
               <button type="button" class="link-btn topbar-action" data-testid="find-me" onClick={onRetake}>
                 Find my photos
               </button>
             )}
             {(!phone || (single && !selecting)) && select}
             {!phone && closedNote}
-            {phone && (
+            {phone && (!event.gallery_only || uploadsOpen) && (
               <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
                 onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
                 <Icon name="more" />
@@ -912,11 +912,11 @@ export function Gallery(props: Props) {
         {hasFamily && (
           <button type="button" class="sheet-action" data-testid="clear-family" onClick={askClearFamily}><Icon name="close" />Remove family members</button>
         )}
-        {hasSelfie ? (
+        {!event.gallery_only && (hasSelfie ? (
           <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
         ) : (
           <button type="button" class="sheet-action" data-testid="find-me" onClick={onRetake}><Icon name="camera" />Find my photos</button>
-        )}
+        ))}
       </Dialog>}
       {confirmClear && (
         <Dialog title="Remove all family members?" onClose={() => setConfirmClear(false)}>
@@ -995,7 +995,7 @@ export function Gallery(props: Props) {
             </div>
           )}
         </div>
-        {!phone && current === 'mine' && (
+        {!phone && !event.gallery_only && current === 'mine' && (
           <button type="button" class="link-btn retake" data-testid="retake" onClick={onRetake}>
             Not you? Retake selfie
           </button>

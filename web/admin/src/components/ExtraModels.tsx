@@ -18,6 +18,8 @@ const mb = (bytes: number) => Math.round(bytes / 1_000_000);
 export function extrasLine(enabled: boolean, x: ExtrasStatus | undefined): string | null {
   if (!enabled || !x) return null;
   switch (x.state) {
+    case 'gallery_only':
+      return null;
     case 'downloading': {
       const done = x.files.reduce((sum, f) => sum + f.done, 0);
       return `Downloading… ${mb(done)} of ${mb(x.total_bytes)} MB`;

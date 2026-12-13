@@ -13,9 +13,13 @@ pub(crate) async fn status(
     _: AdminSession,
     State(state): State<AppState>,
 ) -> ApiResult<Json<ModelsStatus>> {
+    let mut status = state.models.status();
+    if state.cfg.gallery_only {
+        status.state = pf_core::api::ModelsState::GalleryOnly;
+        return Ok(Json(status));
+    }
     let enabled = db(&state, |s| Ok(StoredSettings::load(s)?.extra_models)).await?;
     let extras = state.extras.status();
-    let mut status = state.models.status();
     status.extras = Some(ExtrasStatus {
         enabled,
         state: extras.state,

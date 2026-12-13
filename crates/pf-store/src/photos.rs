@@ -17,11 +17,14 @@ use crate::{
 const IS_EXCLUDED: &str = "EXISTS (SELECT 1 FROM photo_exclusions x \
      WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
-/// The `photos` columns read by [`photo_from_row`]; the last one (the exclusion subquery)
-/// fills `PhotoRow::excluded`.
+pub(crate) const ALL_HIDDEN: &str = "EXISTS (SELECT 1 FROM photo_all_hidden x \
+     WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
+
+/// The `photos` columns read by [`photo_from_row`].
 pub(crate) const PHOTO_COLS: &str = "id, event_id, rel_path, file_size, width, height, face_count, \
      converted, burst_id, auto_hidden, EXISTS (SELECT 1 FROM photo_exclusions x \
-     WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
+     WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path), \
+     EXISTS (SELECT 1 FROM photo_all_hidden x WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
 /// Condition on `rel_path`: it lies under the folder bound to `?2`, at any depth. A prefix
 /// comparison, never `LIKE`, so `%` and `_` in a folder name are literal and `fam` does not
@@ -34,6 +37,7 @@ fn filter_sql(filter: PhotoFilter) -> String {
         PhotoFilter::All => "1".into(),
         PhotoFilter::Shared => format!("NOT {IS_EXCLUDED}"),
         PhotoFilter::Excluded => IS_EXCLUDED.into(),
+        PhotoFilter::AllHidden => ALL_HIDDEN.into(),
         PhotoFilter::InBurst => "burst_id IS NOT NULL".into(),
         PhotoFilter::Hidden => "auto_hidden = 1".into(),
     }
@@ -52,6 +56,7 @@ pub(crate) fn photo_from_row(r: &Row<'_>) -> rusqlite::Result<PhotoRow> {
         burst_id: r.get(8)?,
         auto_hidden: r.get(9)?,
         excluded: r.get(10)?,
+        all_hidden: r.get(11)?,
     })
 }
 
@@ -63,7 +68,7 @@ fn finish_exclusion(tx: Transaction<'_>, event: EventId, changed: u32) -> Result
             &format!(
                 "UPDATE events SET cover_photo_id = NULL
                  WHERE id = ?1 AND cover_photo_id IN
-                     (SELECT id FROM photos WHERE event_id = ?1 AND {IS_EXCLUDED})"
+                     (SELECT id FROM photos WHERE event_id = ?1 AND ({IS_EXCLUDED} OR {ALL_HIDDEN}))"
             ),
             [event],
         )
@@ -475,6 +480,33 @@ impl Store {
                     remove.execute(params![event, id])
                 };
                 changed += n.db()? as u32;
+            }
+        }
+        finish_exclusion(tx, event, changed)
+    }
+
+    /// Hide from browsing without removing selfie or link access.
+    pub fn set_all_hidden(
+        &self,
+        event: EventId,
+        ids: &[PhotoId],
+        hidden: bool,
+    ) -> Result<ExclusionChange> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        let mut changed = 0;
+        {
+            let mut stmt = tx
+                .prepare(if hidden {
+                    "INSERT OR IGNORE INTO photo_all_hidden (event_id, rel_path)
+                 SELECT event_id, rel_path FROM photos WHERE event_id = ?1 AND id = ?2"
+                } else {
+                    "DELETE FROM photo_all_hidden WHERE event_id = ?1 AND rel_path =
+                    (SELECT rel_path FROM photos WHERE event_id = ?1 AND id = ?2)"
+                })
+                .db()?;
+            for &id in ids {
+                changed += stmt.execute([event, id]).db()? as u32;
             }
         }
         finish_exclusion(tx, event, changed)

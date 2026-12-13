@@ -4,6 +4,10 @@
 
 # Keepsake
 
+[![Tests on main](https://img.shields.io/github/actions/workflow/status/foxy17/keepsake/ci.yml?branch=main&label=tests)](https://github.com/foxy17/keepsake/actions/workflows/ci.yml)
+[![Rust line coverage 92.28%](https://img.shields.io/badge/Rust_lines-92.28%25-28754e)](docs/guide/building-from-source.md#tests-and-coverage)
+[![Web line coverage 90.03%](https://img.shields.io/badge/web_lines-90.03%25-28754e)](docs/guide/building-from-source.md#tests-and-coverage)
+
 Event photos, shared with every guest.
 
 You point Keepsake at the folder of photos from your wedding or engagement on your own PC. It gives
@@ -93,8 +97,12 @@ indexed faces are kept in your data folder.
 
 ## Quick start with Docker
 
-A prebuilt image for linux/amd64 is published as `ghcr.io/foxy17/keepsake` (tags `latest` and
-the version, for example `0.1.0`). On a Linux server:
+For a small VPS, [export an indexed gallery from your PC](docs/guide/docker-and-vps.md).
+Gallery-only mode skips model downloads and selfie search. Guests use All photos or
+personal links. [VPS diagnostics](docs/guide/vps-diagnostics.md) covers Docker, AWS, Oracle
+Cloud, firewalls and TLS.
+
+The full image runs on Linux AMD64 and ARM64. On the server:
 
 ```sh
 mkdir -p photos data
@@ -112,6 +120,8 @@ and moving an event indexed on your PC are in [Docker and a VPS](docs/guide/dock
 ---
 
 ## Documentation
+
+[Guide index](docs/index.md) · [Plain-text index](docs/llms.txt)
 
 - [Hosting an event](docs/guide/hosting-an-event.md): what to do before and on the day,
   choosing what guests see, closing the link on a date, letting guests add photos.

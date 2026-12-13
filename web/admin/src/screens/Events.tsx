@@ -1,7 +1,7 @@
 import type { EventAdmin } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
-import { useState } from 'preact/hooks';
-import { errorText, type FolderListing, useApi, usePoll } from '../api';
+import { useContext, useState } from 'preact/hooks';
+import { errorText, type FolderListing, ModelsContext, useApi, usePoll } from '../api';
 import { closesIn, plural } from '../lib/format';
 import { hrefFor } from '../router';
 
@@ -9,6 +9,7 @@ export const STATUS_LABEL: Record<EventAdmin['status'], string> = { open: 'Open'
 
 /** `#/events`: the list of events and the create form. */
 export function Events() {
+  const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   const api = useApi();
   const list = usePoll(() => api.events(), () => null, [api]);
 
@@ -30,7 +31,7 @@ export function Events() {
         ) : list.data.length === 0 ? (
           <div class="card empty">
             <h2>No events yet</h2>
-            <p class="muted">Use the form to create your first event. Your photos stay where they are.</p>
+            <p class="muted">{galleryOnly ? 'Import an indexed gallery from your processing computer.' : 'Use the form to create your first event. Your photos stay where they are.'}</p>
           </div>
         ) : (
           <div class="event-grid">
@@ -40,9 +41,9 @@ export function Events() {
           </div>
         )}
       </section>
-      <aside>
+      {!galleryOnly && <aside>
         <CreateEvent onCreated={(ev) => list.set([...(list.data ?? []), ev])} />
-      </aside>
+      </aside>}
     </div>
   );
 }

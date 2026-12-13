@@ -146,6 +146,7 @@ async fn start(
         None
     };
     let Form(form) = form.map_err(|_| invalid("Choose the photos to download."))?;
+    let grants = state.guest_mem.hold_for_zip(session.guest.id);
     let requested = parse_ids(&form.ids);
 
     // Ids of other events, unknown ids and photos that are not shared drop out here; the
@@ -224,11 +225,30 @@ async fn start(
     let (writer, reader) = tokio::io::duplex(CHUNK);
     let (done_tx, done_rx) = oneshot::channel();
     let check_state = state.clone();
+    let filename = format!("{}-photos.zip", session.event.slug);
+    let guest_id = session.guest.id;
     let still_shared = move |id: PhotoId| {
         let state = check_state.clone();
         async move {
-            match db(&state, move |s| s.get_shared_photo(event_id, id)).await {
-                Ok(photo) => photo.is_some(),
+            // Long archives can outlive a change to browsing, family or link permissions.
+            let Ok(Some(session)) = db(&state, move |s| {
+                let Some(event) = s.get_event(event_id)? else {
+                    return Ok(None);
+                };
+                let Some(guest) = s.get_guest(guest_id)? else {
+                    return Ok(None);
+                };
+                Ok((guest.revoked_at.is_none()
+                    && guest.event_id == event_id
+                    && guest.password_version == event.password_version)
+                    .then_some(GuestSession { guest, event }))
+            })
+            .await
+            else {
+                return false;
+            };
+            match accessible_photos(&state, &session, &[id]).await {
+                Ok(photos) => !photos.is_empty(),
                 // Fail closed: a photo whose state cannot be read is not sent.
                 Err(e) => {
                     tracing::warn!("zip share check for photo {id} failed: {}", e.message());
@@ -239,6 +259,7 @@ async fn start(
     };
     tokio::spawn(async move {
         let _permit = permit;
+        let _grants = grants;
         #[cfg(test)]
         let _active = Active::new();
         let result = produce(writer, items, &done_tx, still_shared).await;
@@ -248,7 +269,6 @@ async fn start(
         let _ = done_tx.send(result);
     });
 
-    let filename = format!("{}-photos.zip", session.event.slug);
     let mut resp = Response::new(zip_body(reader, done_rx));
     let headers = resp.headers_mut();
     headers.insert(
@@ -1121,6 +1141,80 @@ mod expiry_tests {
     use crate::error::now;
     use crate::expiry::test_times::set_expiry;
     use crate::testing::{body_bytes, body_json};
+
+    async fn two_photos() -> (crate::testing::TestApp, EventRow, String, i64) {
+        let (app, first) = zips().await;
+        let store = &app.state.store;
+        let event = store.get_event_by_slug("zips").unwrap().unwrap();
+        let second = app.seed_photo(
+            &event,
+            crate::testing::SeedPhoto {
+                rel_path: "second.png",
+                left: [0; 3],
+                right: [0; 3],
+            },
+            false,
+        );
+        (app, event, first, second)
+    }
+
+    #[tokio::test]
+    async fn idle_expiry_keeps_later_matches_in_a_streaming_zip() {
+        let (app, event, first, second) = two_photos().await;
+        let store = &app.state.store;
+        store
+            .update_event(
+                event.id,
+                pf_store::EventUpdate {
+                    allow_all_photos: Some(false),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        let guest = store.list_guests(Some(event.id)).unwrap()[0].guest.id;
+        let mem = &app.state.guest_mem;
+        mem.set_allowed(guest, [first.parse().unwrap(), second].into());
+        let response = post_zip(&app.public, &cookie, &format!("{first}%2C{second}"), false).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        // The unread first entry fills the pipe before the producer can check the second.
+        mem.expire(std::time::Instant::now() + std::time::Duration::from_secs(3601));
+        let bytes = body_bytes(response).await;
+        let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut actual = Vec::new();
+        std::io::Read::read_to_end(&mut archive.by_name("second.png").unwrap(), &mut actual)
+            .unwrap();
+        assert_eq!(
+            actual,
+            std::fs::read(app.photo_dir("zips").join("second.png")).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn password_rotation_skips_unopened_zip_entries() {
+        use futures_util::StreamExt;
+        let (app, event, first, second) = two_photos().await;
+        let store = &app.state.store;
+        let cookie = app.guest_cookie("zips", "Asha").await;
+        let response = post_zip(&app.public, &cookie, &format!("{first}%2C{second}"), false).await;
+        let mut stream = response.into_body().into_data_stream();
+        let mut bytes = stream.next().await.unwrap().unwrap().to_vec();
+        store
+            .update_event(
+                event.id,
+                pf_store::EventUpdate {
+                    password_hash: Some(crate::auth::PASSWORDLESS.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        while let Some(chunk) = stream.next().await {
+            bytes.extend(chunk.unwrap());
+        }
+        let mut archive = ::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.len(), 1);
+        assert_eq!(archive.by_index(0).unwrap().name().unwrap(), "big.png");
+    }
 
     #[tokio::test]
     async fn a_zip_in_flight_finishes() {

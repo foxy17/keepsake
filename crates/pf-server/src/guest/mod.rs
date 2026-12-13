@@ -46,6 +46,7 @@ mod images;
 mod link;
 mod not_me;
 mod original;
+pub use original::{Exact as ExactPath, open_inside};
 mod photos;
 mod selfie;
 mod thumbs;
@@ -246,7 +247,7 @@ async fn guest_matches(
 /// What the guest's memory says about opening a photo, before the database is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Grant {
-    /// "All photos" is on, or the photo is in the guest's own matches, or in their family
+    /// The photo is browsable, or the photo is in the guest's own matches, or in their family
     /// members' matches while "Guests can add a family member" is on.
     Open,
     /// Only the link the guest came in through grants it; the link must still be live.
@@ -258,16 +259,17 @@ enum Grant {
 /// add a family member" is on, so turning it off closes them at once. A link grant needs
 /// "Person links allowed" and "People grouping" on (else the link's photos are forgotten at
 /// once) and still has to be checked live in the database.
-fn grant(state: &AppState, session: &GuestSession, id: PhotoId) -> Grant {
+fn grant(state: &AppState, session: &GuestSession, photo: &PhotoRow, via_link: bool) -> Grant {
+    let id = photo.id;
     let guest = session.guest.id;
-    if session.event.allow_all_photos
+    if (session.event.allow_all_photos && !photo.all_hidden)
         || state.guest_mem.allowed(guest, id)
         || (session.event.features.guest_family && state.guest_mem.family_allowed(guest, id))
     {
         return Grant::Open;
     }
     match session.guest.link_id {
-        Some(link) if state.guest_mem.link_allowed(guest, id) => {
+        Some(link) if via_link => {
             if link::links_on(&session.event) {
                 Grant::Link(link)
             } else {
@@ -280,8 +282,8 @@ fn grant(state: &AppState, session: &GuestSession, id: PhotoId) -> Grant {
 }
 
 /// The access rule for one photo: it belongs to the session's event, it is shared with guests
-/// (checked on every request, not only when the allowed set was built) and, when "All photos"
-/// is off, it is in the guest's allowed set or granted by the guest's link. A photo granted by
+/// (checked on every request, not only when the allowed set was built) and, when browsing
+/// cannot grant it, it is in the guest's allowed set or granted by the guest's link. A photo granted by
 /// the link alone is read together with the link's state ([`link::check`]): a link that is no
 /// longer live grants nothing and its photos are forgotten, and a set computed before the
 /// event's people or sharing changed is computed again first. Anything else is 404 `not_found`.
@@ -290,29 +292,10 @@ async fn accessible_photo(
     session: &GuestSession,
     id: PhotoId,
 ) -> ApiResult<PhotoRow> {
-    let event = session.event.id;
-    match grant(state, session, id) {
-        Grant::No => Err(ApiError::not_found()),
-        Grant::Open => db(state, move |s| s.get_shared_photo(event, id))
-            .await?
-            .ok_or_else(ApiError::not_found),
-        Grant::Link(link) => {
-            let (guest, ev) = (session.guest.id, session.event.clone());
-            let held = state.guest_mem.link_stamp(guest);
-            let (check, photo) = db(state, move |s| {
-                let check = link::check(s, &ev, link, held)?;
-                let photo = if check.grants(id) {
-                    s.get_shared_photo(event, id)?
-                } else {
-                    None
-                };
-                Ok((check, photo))
-            })
-            .await?;
-            check.remember(state, guest);
-            photo.ok_or_else(ApiError::not_found)
-        }
-    }
+    accessible_photos(state, session, &[id])
+        .await?
+        .pop()
+        .ok_or_else(ApiError::not_found)
 }
 
 /// [`accessible_photo`] for many ids in one database call (one link check for the whole
@@ -323,39 +306,40 @@ async fn accessible_photos(
     session: &GuestSession,
     ids: &[PhotoId],
 ) -> ApiResult<Vec<PhotoRow>> {
-    let mut link = None;
-    let mut by_link = HashSet::new();
-    let ids: Vec<PhotoId> = ids
-        .iter()
-        .copied()
-        .filter(|&id| match grant(state, session, id) {
-            Grant::Open => true,
-            Grant::Link(l) => {
-                link = Some(l);
-                by_link.insert(id);
-                true
-            }
-            Grant::No => false,
-        })
-        .collect();
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (event, guest, ev) = (session.event.id, session.guest.id, session.event.clone());
-    let held = state.guest_mem.link_stamp(guest);
+    let ids = ids.to_vec();
+    let guest = session.guest.id;
+    let session = session.clone();
+    let app = state.clone();
     let (check, photos) = db(state, move |s| {
-        let check = match link {
-            Some(link) => Some(link::check(s, &ev, link, held)?),
-            None => None,
-        };
-        let ids: Vec<PhotoId> = match &check {
-            Some(check) => ids
-                .into_iter()
-                .filter(|id| !by_link.contains(id) || check.grants(*id))
-                .collect(),
-            None => ids,
-        };
-        Ok((check, s.get_shared_photos_by_ids(event, &ids)?))
+        let photos = s.get_shared_photos_by_ids(session.event.id, &ids)?;
+        let snapshot = app.guest_mem.link_snapshot(guest);
+        let mut check: Option<link::LinkCheck> = None;
+        let mut allowed = Vec::with_capacity(photos.len());
+        for photo in photos {
+            // After expiry there is no set. A missing stamp forces a fresh link membership check.
+            let via_link = snapshot
+                .as_ref()
+                .is_none_or(|(ids, _)| ids.contains(&photo.id));
+            match grant(&app, &session, &photo, via_link) {
+                Grant::Open => allowed.push(photo),
+                Grant::Link(link) => {
+                    let checked = match &check {
+                        Some(c) => c,
+                        None => check.insert(link::check(
+                            s,
+                            &session.event,
+                            link,
+                            snapshot.as_ref().and_then(|(_, stamp)| *stamp),
+                        )?),
+                    };
+                    if checked.grants(photo.id) {
+                        allowed.push(photo);
+                    }
+                }
+                Grant::No => {}
+            }
+        }
+        Ok((check, allowed))
     })
     .await?;
     if let Some(check) = check {

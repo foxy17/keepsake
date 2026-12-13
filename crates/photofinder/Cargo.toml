@@ -10,6 +10,9 @@ heic = ["pf-server/heic", "pf-eval/heic"]
 
 [dependencies]
 pf-server.workspace = true
+pf-indexer.workspace = true
+pf-store.workspace = true
+tempfile.workspace = true
 pf-eval.workspace = true
 pf-core.workspace = true
 pf-imaging.workspace = true
@@ -21,7 +24,6 @@ anyhow.workspace = true
 
 [dev-dependencies]
 reqwest = { workspace = true, features = ["multipart", "json", "cookies"] }
-tempfile.workspace = true
 serde_json.workspace = true
 
 [target."cfg(windows)".build-dependencies]

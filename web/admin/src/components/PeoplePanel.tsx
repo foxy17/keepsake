@@ -1,7 +1,7 @@
 import type { EventAdmin, MergeSuggestion, PeopleList, PersonSummary } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, errorText, useApi, usePoll } from '../api';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { ApiError, errorText, ModelsContext, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
 import { FamilyList } from './FamilyList';
 import { FaceCrop, PersonPage, personName } from './PersonPage';
@@ -33,6 +33,7 @@ function actionError(e: unknown): string {
  * share links. Owner-only.
  */
 export function PeoplePanel({ event }: PeoplePanelProps) {
+  const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   const api = useApi();
   const list = usePoll(() => api.people(event.id), (l) => (l?.regrouping ? REGROUP_POLL_MS : null), [api, event.id]);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -176,7 +177,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
                 {selecting ? 'Cancel merge' : 'Merge people'}
               </button>
             )}
-            <button type="button" class="btn small" data-testid="people-regroup" disabled={busy || data.regrouping} onClick={() => void regroup()}>
+            <button type="button" class="btn small" data-testid="people-regroup" disabled={galleryOnly || busy || data.regrouping} onClick={() => void regroup()}>
               {data.regrouping ? 'Grouping…' : 'Regroup'}
             </button>
           </div>
@@ -189,7 +190,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
             </>
           )}
         </p>
-        {unanalysed && people.length > 0 && (
+        {!galleryOnly && unanalysed && people.length > 0 && (
           <p class="note small" data-testid="people-analyse">
             {ANALYSE_FIRST}
           </p>
@@ -225,7 +226,8 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
 
         {people.length === 0 ? (
           <p class="muted people-empty" data-testid="people-empty">
-            {unanalysed || (event.face_count > 0 && !data.regrouping)
+            {galleryOnly ? 'No people found. Group faces on your processing computer before exporting the gallery.'
+              : unanalysed || (event.face_count > 0 && !data.regrouping)
               ? ANALYSE_FIRST
               : 'No people yet. People appear here once the photos are indexed and grouped.'}
           </p>

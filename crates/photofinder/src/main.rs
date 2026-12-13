@@ -2,6 +2,8 @@
 //! `photofinder eval folder|lfw` measures matching accuracy and speed instead, and
 //! `photofinder formats` shows which photo formats the build can read.
 
+mod transfer;
+
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
@@ -48,6 +50,12 @@ struct Cli {
     #[arg(long)]
     no_open: bool,
 
+    /// Serve pre-indexed galleries headlessly without loading models, indexing or selfie search.
+    #[arg(long, env = "PHOTOFINDER_GALLERY_ONLY",
+          value_parser = BoolishValueParser::new(), default_value_t = false,
+          num_args = 0, default_missing_value = "true")]
+    gallery_only: bool,
+
     /// Use a fake face analyzer instead of the real models (tests and demos).
     #[arg(long, hide = true, env = "PHOTOFINDER_FAKE_ANALYZER",
           value_parser = BoolishValueParser::new(), default_value_t = false,
@@ -75,6 +83,8 @@ enum Command {
     /// Show which photo formats this build can read (exit code 1 if HEIC is built in but
     /// no HEVC decoder was found)
     Formats,
+    /// With Keepsake stopped, copy all indexed events into a new private Docker data/photos folder.
+    ExportVps { destination: PathBuf },
 }
 
 /// The `HEIC: ...` line of `photofinder formats` and of the startup log, and whether HEIC
@@ -131,7 +141,8 @@ impl Cli {
             // 0 = not given: the server uses the saved setting or the default.
             port: self.port.unwrap_or(0),
             public_port: 0,
-            open_browser: !self.no_open,
+            open_browser: !self.no_open && !self.gallery_only,
+            gallery_only: self.gallery_only,
             fake_analyzer: self.fake_analyzer,
             trust_private_proxy: self.trust_private_proxy,
         }
@@ -167,6 +178,9 @@ fn main() -> anyhow::Result<()> {
     let exe = exe_dir();
     match cli.command.take() {
         Some(Command::Eval(cmd)) => pf_eval::main(cmd, &cli.models_dir(&exe))?,
+        Some(Command::ExportVps { destination }) => {
+            transfer::export(&cli.data_dir(&exe), &destination)?
+        }
         Some(Command::Formats) => {
             if !print_formats() {
                 std::process::exit(1);
@@ -225,6 +239,13 @@ mod tests {
         assert!(c.open_browser);
         assert!(!c.fake_analyzer);
         assert!(!c.trust_private_proxy);
+    }
+
+    #[test]
+    fn gallery_only_is_headless() {
+        let c = parse(&["--gallery-only"]);
+        assert!(c.gallery_only);
+        assert!(!c.open_browser);
     }
 
     #[test]

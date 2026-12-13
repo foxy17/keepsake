@@ -87,6 +87,35 @@ afterEach(() => {
   window.location.hash = '';
 });
 
+describe('gallery-only mode', () => {
+  it('opens All photos after sign-in and omits selfie controls', async () => {
+    const photos = vi.fn(async () => page([1]));
+    const enter = async () => ({ name: 'Mia', has_selfie: false });
+    render(<App api={mockGuestApi({ ...withEvent({ gallery_only: true }), photos, enter })} />);
+    await screen.findByText(/Selfie search is off/);
+    fill('enter-name', 'Mia');
+    fill('enter-password', 'rose');
+    fireEvent.click(screen.getByTestId('enter-submit'));
+    await screen.findByTestId('all-heading');
+    await waitFor(() => expect(photos).toHaveBeenCalled());
+    expect(screen.queryByTestId('find-me')).toBeNull();
+    expect(screen.queryByTestId('selfie-file')).toBeNull();
+  });
+
+  it('explains when a private link is required without soliciting credentials', async () => {
+    render(<App api={mockGuestApi(withEvent({ gallery_only: true, allow_all_photos: false }))} />);
+    await screen.findByText(/Ask the host for a personal or family link/);
+    expect(screen.queryByTestId('enter-submit')).toBeNull();
+  });
+
+  it('opens an existing link session even when All photos is disabled', async () => {
+    const session = { name: 'Mia', has_selfie: false, link_label: 'Family' };
+    render(<App api={mockGuestApi({ ...withEvent({ gallery_only: true, allow_all_photos: false, session }), photos: async () => page([1]) })} />);
+    await screen.findByTestId('link-heading');
+    expect(screen.queryByTestId('find-me')).toBeNull();
+  });
+});
+
 describe('landing', () => {
   it('shows the event name and blocks submit without a name', async () => {
     const enter = vi.fn();
@@ -633,6 +662,23 @@ describe('gallery', () => {
     expect(screen.getByTestId('signed-out').textContent).toBe(
       'The host signed you out. Contact the host if you need access again.',
     );
+  });
+
+  it('refreshes an expired selfie session even with an unchanged photo revision', async () => {
+    let expired = false;
+    const api = mockGuestApi({
+      event: async () => ({ ...baseEvent, session: { name: 'Mia', has_selfie: !expired } }),
+      heartbeat: async (_page, expectSelfie) => expired && expectSelfie ? 'selfie_expired' : 7,
+      photos: async () => page([1]),
+    });
+    useFakeClock();
+    render(<App api={api} />);
+    await advance(0);
+    expect(screen.getByTestId('photo-tile')).toBeTruthy();
+    expired = true;
+    await advance(HEARTBEAT_MS);
+    expect(screen.queryByTestId('photo-tile')).toBeNull();
+    expect(screen.getByTestId('selfie-file')).toBeTruthy();
   });
 
   it('says the event password changed, on the next heartbeat', async () => {

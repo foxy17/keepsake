@@ -35,14 +35,14 @@ describe('brand', () => {
     expect(document.querySelector('.topbar .brand')?.textContent).toBe('Keepsake');
     cleanup();
 
-    show(mockAdminApi({ state: async () => ({ needs_setup: false, authenticated: false, version: '0.1.0' }) }));
+    show(mockAdminApi({ state: async () => ({ can_browse_folders: true, can_pick_folder: true, needs_setup: false, authenticated: false, version: '0.1.0' }) }));
     await screen.findByText('Admin password');
     expect(document.querySelector('.auth .brand')?.textContent).toBe('Keepsake');
     expect(screen.getByText(`Type the password you chose when you set up ${APP_NAME}.`)).toBeTruthy();
     expect(screen.queryByText(APP_TAGLINE)).toBeNull();
     cleanup();
 
-    show(mockAdminApi({ state: async () => ({ needs_setup: true, authenticated: false, version: '0.1.0' }) }));
+    show(mockAdminApi({ state: async () => ({ can_browse_folders: true, can_pick_folder: true, needs_setup: true, authenticated: false, version: '0.1.0' }) }));
     await screen.findByText('Set an admin password');
     expect(screen.getByText(APP_TAGLINE)).toBeTruthy();
   });
@@ -61,7 +61,7 @@ describe('brand', () => {
 
 describe('auth', () => {
   it('shows setup when needs_setup and refuses mismatched passwords', async () => {
-    const api = mockAdminApi({ state: async () => ({ needs_setup: true, authenticated: false, version: '0.1.0' }) });
+    const api = mockAdminApi({ state: async () => ({ can_browse_folders: true, can_pick_folder: true, needs_setup: true, authenticated: false, version: '0.1.0' }) });
     const setup = vi.spyOn(api, 'setup');
     show(api);
     expect(await screen.findByText('Set an admin password')).toBeTruthy();
@@ -79,7 +79,7 @@ describe('auth', () => {
 
   it('shows login error on wrong_password', async () => {
     const api = mockAdminApi({
-      state: async () => ({ needs_setup: false, authenticated: false, version: '0.1.0' }),
+      state: async () => ({ can_browse_folders: true, can_pick_folder: true, needs_setup: false, authenticated: false, version: '0.1.0' }),
       login: async () => {
         throw new ApiError(401, 'wrong_password', 'wrong password');
       },
@@ -94,6 +94,16 @@ describe('auth', () => {
 });
 
 describe('events', () => {
+  it('opens precomputed photos directly in gallery-only mode and keeps settings accessible', async () => {
+    const api = mockAdminApi({ models: async () => ({ state: 'gallery_only', files: [], error: null, provider: null }) });
+    show(api, '#/events/1');
+    expect((await screen.findByTestId('models-banner')).textContent).toContain('Gallery-only mode');
+    await screen.findByTestId('photos-summary');
+    expect(screen.queryByTestId('tab-indexing')).toBeNull();
+    await openTab('settings');
+    expect(await screen.findByTestId('setting-name')).toBeTruthy();
+  });
+
   it('opens the event name editor and saves without changing the link', async () => {
     const api = mockAdminApi();
     const original = await api.event(1);
@@ -112,8 +122,12 @@ describe('events', () => {
       if (path === '/missing') throw new Error('Missing folder');
       return { path, parent: '/', folders: path === '/home' ? ['/home/Party'] : [], drives: ['/'] };
     });
-    show(mockAdminApi({ folders }));
+    show(mockAdminApi({
+      folders,
+      state: async () => ({ can_browse_folders: true, can_pick_folder: false, needs_setup: false, authenticated: true, version: '0.4.0' }),
+    }));
     const input = await screen.findByTestId<HTMLInputElement>('event-create-folder');
+    expect(screen.queryByRole('button', { name: 'Windows picker…' })).toBeNull();
     fireEvent.input(input, { target: { value: '/missing' } });
     fireEvent.click(screen.getByRole('button', { name: 'Browse folders…' }));
     await screen.findByText('Missing folder');

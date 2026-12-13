@@ -153,6 +153,44 @@ async fn excluded_converted_photo_answers_like_an_unknown_id() {
 }
 
 #[tokio::test]
+async fn all_hidden_needs_a_match_even_when_browsing_is_on() {
+    let fx = fixture().await;
+    let cookie = fx.cookie(&fx.a, "Ann").await;
+    let id = fx.id(&fx.a, "r2.png");
+    let store = &fx.app.state.store;
+    store.set_all_hidden(fx.a.id, &[id], true).unwrap();
+    let query = "scope=all&ungrouped=true&show_hidden=true";
+    let ids = photo_ids(&fx.app, &cookie, query).await;
+    assert!(!ids.contains(&id));
+    let page = page(&fx.app, &cookie, &format!("{query}&limit=2&offset=2")).await;
+    assert_eq!((page.total, page.next_offset), (4, None));
+    assert_eq!(
+        page.items.iter().map(|p| p.id).collect::<Vec<_>>(),
+        ids[2..]
+    );
+    for route in ["thumb", "preview", "download"] {
+        let path = format!("/e/alpha/api/photos/{id}/{route}");
+        assert_eq!(
+            get(&fx.app.public, &path, Some(&cookie)).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let zip = post_zip(&fx.app.public, "alpha", Some(&cookie), &id.to_string()).await;
+    assert!(unzip(&body_bytes(zip).await).is_empty());
+    selfie(&fx.app, &cookie, RED, RED).await;
+    assert!(
+        photo_ids(&fx.app, &cookie, "scope=mine")
+            .await
+            .contains(&id)
+    );
+    let zip = post_zip(&fx.app.public, "alpha", Some(&cookie), &id.to_string()).await;
+    assert_eq!(names(&unzip(&body_bytes(zip).await)), ["r2.png"]);
+    assert!(!photo_ids(&fx.app, &cookie, query).await.contains(&id));
+    store.set_all_hidden(fx.a.id, &[id], false).unwrap();
+    assert!(photo_ids(&fx.app, &cookie, query).await.contains(&id));
+}
+
+#[tokio::test]
 async fn excluded_photo_leaves_all_photos() {
     let fx = fixture().await;
     let cookie = fx.cookie(&fx.a, "Ann").await;

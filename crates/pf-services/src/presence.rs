@@ -28,12 +28,15 @@ impl Presence {
         self.guests.lock().insert(guest.guest_id, (guest, now));
     }
 
-    /// Guests seen within the live window, most recent first. Drops everyone else.
+    pub fn expire(&self, now: Instant) {
+        self.guests
+            .lock()
+            .retain(|_, (_, seen)| now.saturating_duration_since(*seen) <= LIVE_WINDOW);
+    }
+
     pub fn active(&self, now: Instant) -> Vec<LiveGuest> {
-        let mut guests = self.guests.lock();
-        guests.retain(|_, (_, seen)| now.saturating_duration_since(*seen) <= LIVE_WINDOW);
-        let mut live: Vec<(LiveGuest, Instant)> = guests.values().cloned().collect();
-        drop(guests);
+        self.expire(now);
+        let mut live: Vec<_> = self.guests.lock().values().cloned().collect();
         live.sort_by(|(a, ta), (b, tb)| tb.cmp(ta).then(a.guest_id.cmp(&b.guest_id)));
         live.into_iter().map(|(g, _)| g).collect()
     }

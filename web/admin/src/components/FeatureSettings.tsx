@@ -1,5 +1,6 @@
 import type { CleanupMode, EventAdmin, EventFeatures, EventFeaturesPatch, Strictness } from '@photofinder/shared';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { ModelsContext } from '../api';
 import { fromLocalInput, toLocalInput } from '../lib/format';
 import { type Patch, type SaveFeedback, SaveNote } from './EventSettings';
 import './FeatureSettings.css';
@@ -32,6 +33,7 @@ type Save = (p: EventFeaturesPatch, key: string, ok: string) => Promise<boolean>
 
 /** The event's settings for link expiry, photo analysis, people and guest uploads. */
 export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
+  const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   // Values being saved, shown until the reply so a re-render meanwhile can't flip a control back.
   const [pending, setPending] = useState<EventFeaturesPatch>({});
   const f = { ...event.features, ...pending } as EventFeatures;
@@ -73,12 +75,13 @@ export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
 
       <section class="card" aria-labelledby="analysis-heading">
         <h2 id="analysis-heading">Photo analysis</h2>
-        <RatioSlider value={f.bg_face_ratio} fb={fb} save={save} />
+        {!galleryOnly && <RatioSlider value={f.bg_face_ratio} fb={fb} save={save} />}
         <div class="field">
           <label>
             <span>Cleanup strictness</span>
             <select
               data-testid="setting-cleanup-strictness"
+              disabled={galleryOnly}
               value={f.cleanup_strictness}
               onChange={(e) => {
                 const v = e.currentTarget.value as Strictness;
@@ -133,6 +136,7 @@ export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
               <span>Grouping strictness</span>
               <select
                 data-testid="setting-people-strictness"
+                disabled={galleryOnly}
                 value={f.people_strictness}
                 onChange={(e) => {
                   const v = e.currentTarget.value as Strictness;
@@ -148,13 +152,13 @@ export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
             </label>
             <SaveNote fb={fb} k="people-strictness" />
           </div>
-          <Switch
+          {!galleryOnly && <Switch
             id="guest-family"
             label="Guests can add a family member"
             checked={f.guest_family}
             fb={fb}
             onSave={(v) => save({ guest_family: v }, 'guest-family', 'Family setting saved.')}
-          />
+          />}
           <Switch
             id="person-links"
             label="Person links allowed"

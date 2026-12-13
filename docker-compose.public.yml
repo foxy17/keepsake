@@ -1,0 +1,25 @@
+services:
+  photofinder:
+    environment:
+      PHOTOFINDER_PUBLIC_URL: https://${KEEPSAKE_DOMAIN:?Set the public hostname}
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      photofinder:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${KEEPSAKE_DOMAIN:?Set the public hostname}
+      ADMIN_HASH: ${KEEPSAKE_ADMIN_HASH:?Set the Caddy bcrypt hash}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: local
+volumes:
+  caddy-data:
+  caddy-config:

@@ -111,10 +111,13 @@ async fn start_session(
 
 /// `GET /state`: no session needed.
 pub(crate) async fn state(
+    Extension(surface): Extension<Surface>,
     State(state): State<AppState>,
     session: Option<AdminSession>,
 ) -> ApiResult<Json<AdminState>> {
     Ok(Json(AdminState {
+        can_browse_folders: surface == Surface::Local,
+        can_pick_folder: cfg!(windows) && surface == Surface::Local,
         needs_setup: admin_hash(&state).await?.is_none(),
         authenticated: session.is_some(),
         version: env!("CARGO_PKG_VERSION").to_string(),

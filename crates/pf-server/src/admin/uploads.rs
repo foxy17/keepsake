@@ -210,7 +210,7 @@ pub(crate) async fn decide(
     }
     .await;
     // Also when the batch failed partway: what was approved before the failure is indexed.
-    if approved {
+    if approved && !state.cfg.gallery_only {
         state.indexer.start_when_free(id);
     }
     decided?;

@@ -1,8 +1,8 @@
 # Model licence
 
-← Back to [Keepsake](../../README.md)
+[All guides](../index.md)
 
-The Keepsake code is MIT licensed (see [LICENSE](../../LICENSE)). The face models are not.
+The Keepsake code is MIT licensed (see [LICENSE](https://github.com/foxy17/keepsake/blob/main/LICENSE)). The face models are not.
 
 Keepsake uses the InsightFace **SCRFD** face detector and **ArcFace (glintr100)** face
 recogniser from the `antelopev2` model pack. The app downloads them on first run.
@@ -24,7 +24,7 @@ on, and they have their own terms:
   research use only.
 
 So the extra analysis, like the face models, is for personal, non-commercial events. Sources,
-pinned versions and the full terms are in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md).
+pinned versions and the full terms are in [THIRD-PARTY-NOTICES.md](https://github.com/foxy17/keepsake/blob/main/THIRD-PARTY-NOTICES.md).
 
 Keepsake's Windows build also includes Microsoft's `DirectML.dll` and the Visual C++
 runtime files (`MSVCP140*.dll`, `VCRUNTIME140*.dll`), which Microsoft allows applications to
@@ -35,5 +35,5 @@ download ships them as `heif.dll` and `libde265.dll`, with their licence texts i
 The Docker image uses Debian's packages, which also bring an AV1 decoder plugin (dav1d);
 Keepsake still doesn't read AVIF. HEVC, the codec inside HEIC, is covered by patents that
 these licences don't grant. Versions, sources and how to replace the libraries are in
-[THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md), which also ships in the Windows zip and the
+[THIRD-PARTY-NOTICES.md](https://github.com/foxy17/keepsake/blob/main/THIRD-PARTY-NOTICES.md), which also ships in the Windows zip and the
 Docker image.

@@ -6,6 +6,8 @@ import { formatMB } from '../lib/format';
 /** The banner text for a models status, or null when nothing should show. */
 export function modelsText(m: ModelsStatus): string | null {
   switch (m.state) {
+    case 'gallery_only':
+      return 'Gallery-only mode · Selfie search and photo processing are off.';
     case 'ready':
       return null;
     case 'loading':
@@ -25,6 +27,8 @@ export function modelsText(m: ModelsStatus): string | null {
 /** The secondary line under the banner text, or null when the main text says enough. */
 export function modelsHint(m: ModelsStatus): string | null {
   switch (m.state) {
+    case 'gallery_only':
+      return 'Share person or family links, or allow All photos. Index new photos on your processing computer.';
     case 'error':
       return `Check the internet connection, then close ${APP_NAME} and start it again to try again.`;
     case 'downloading':

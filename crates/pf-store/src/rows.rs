@@ -115,6 +115,7 @@ pub struct PhotoRow {
     pub converted: bool,
     /// The owner chose not to share this photo (an exclusion row matches its event and path).
     pub excluded: bool,
+    pub all_hidden: bool,
     /// The smallest photo id of this photo's burst; `None` when it is in none.
     pub burst_id: Option<PhotoId>,
     /// Hidden from guests' "All photos" as a weak frame of its burst.

@@ -1,0 +1,40 @@
+name: Guides
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["docs/**", "mkdocs.yml", ".github/workflows/guides.yml"]
+  pull_request:
+    paths: ["docs/**", "mkdocs.yml", ".github/workflows/guides.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/guides"
+          "$RUNNER_TEMP/guides/bin/pip" install mkdocs==1.6.1
+          "$RUNNER_TEMP/guides/bin/mkdocs" build --strict
+      - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: site
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

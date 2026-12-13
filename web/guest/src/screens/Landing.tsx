@@ -29,6 +29,7 @@ type Field = 'name' | 'contact' | 'password';
 // Same limits the server enforces (it answers 422 invalid beyond them).
 export const NAME_MAX = 80;
 export const CONTACT_MAX = 120;
+export const LINK_REQUIRED = 'Selfie search is off for this album. Ask the host for a personal or family link.';
 
 const BLOCKED: Partial<Record<EventPublic['status'], string>> = {
   locked: "This event isn't accepting new guests.",
@@ -64,7 +65,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
     const viewport = typeof window !== 'undefined' ? window.innerWidth : 0;
     setInsetWidth(width > 0 && viewport > 0 && width < viewport ? width : null);
   }
-  const blocked = BLOCKED[event.status];
+  const blocked = BLOCKED[event.status] ?? (event.gallery_only && !event.allow_all_photos && !link ? LINK_REQUIRED : null);
 
   async function submit(e: Event) {
     e.preventDefault();
@@ -145,7 +146,9 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
         </header>
         <section class="landing-body">
           <h2 class="album-welcome">{blocked ? 'Guest access' : 'Open the album'}</h2>
-          <p class="tagline">See the photos from the celebration. Yours are picked out for you.</p>
+          {!blocked && <p class="tagline">{event.gallery_only
+            ? 'Browse the photos shared with you. Selfie search is off for this album.'
+            : 'See the photos from the celebration. Yours are picked out for you.'}</p>}
 
           {blocked ? (
             <>

@@ -22,7 +22,7 @@ mod models;
 mod people;
 mod rebuild;
 mod settings;
-mod tunnel;
+pub(crate) mod tunnel;
 mod uploads;
 
 #[cfg(test)]

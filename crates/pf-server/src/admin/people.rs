@@ -118,6 +118,7 @@ pub(crate) async fn regroup(
     ApiPath(id): ApiPath<EventId>,
 ) -> ApiResult<Json<PeopleList>> {
     let ev = load_event(&state, id).await?;
+    state.require_processing()?;
     if !ev.features.people_enabled {
         return Err(people_off());
     }

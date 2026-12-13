@@ -214,7 +214,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     logout: () => post('/logout'),
     events: () => get('/events'),
     createEvent: (body) => post('/events', body),
-    folders: local ? (path) => post<FolderListing>('/folders', { path }) : undefined,
+    folders: (path) => post<FolderListing>('/folders', { path }),
     pickFolder: /Windows/i.test(navigator.userAgent) && local
       ? () => post<string | null>('/pick-folder')
       : undefined,
@@ -280,9 +280,12 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
 }
 
 /** Wraps every method so an `unauthorized` error also calls `onUnauthorized` (the session expired). */
-export function guardApi(api: AdminApi, onUnauthorized: () => void): AdminApi {
+export function guardApi(api: AdminApi, state: AdminState | undefined, onUnauthorized: () => void): AdminApi {
   const out = {} as Record<string, unknown>;
   for (const key of Object.keys(api) as (keyof AdminApi)[]) {
+    if (!api[key]) continue;
+    if (key === 'folders' && !state?.can_browse_folders) continue;
+    if (key === 'pickFolder' && !state?.can_pick_folder) continue;
     out[key] = (...args: unknown[]) => {
       const r = (api[key] as (...a: unknown[]) => unknown)(...args);
       if (r instanceof Promise) {

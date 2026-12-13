@@ -15,11 +15,6 @@ on:
         type: string
         default: ""
   workflow_dispatch:
-    inputs:
-      arm64:
-        description: Also build the Docker image for linux/arm64 (emulated, slow)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -76,9 +71,18 @@ jobs:
       - name: Build web
         run: npm --prefix web run build
 
-      - name: Test web
+      - name: Web unit and integration tests with coverage
         if: matrix.mode == 'HEIC'
-        run: npm --prefix web test
+        run: |
+          npm --prefix web run coverage
+          jq -r '"Web line coverage: \(.total.lines.pct)%"' web/coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mode == 'HEIC'
+        with:
+          name: web-coverage
+          path: web/coverage
+          retention-days: 7
 
       # rust-toolchain.toml pins the stable channel with rustfmt and clippy.
       - uses: dtolnay/rust-toolchain@stable
@@ -99,6 +103,24 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace --locked ${{ matrix.flags }}
+
+      - name: Rust line coverage
+        if: matrix.mode == 'HEIC' && github.event_name == 'workflow_dispatch'
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --locked --version 0.9.4
+          cargo llvm-cov --workspace --locked --html
+          cargo llvm-cov report --json --summary-only --output-path target/coverage-summary.json
+          jq -r '"Rust line coverage: \(.data[0].totals.lines.percent * 100 | round / 100)%"' target/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mode == 'HEIC' && github.event_name == 'workflow_dispatch'
+        with:
+          name: rust-coverage
+          path: |
+            target/coverage-summary.json
+            target/llvm-cov/html
+          retention-days: 7
 
       # ts-rs regenerates the TypeScript bindings during cargo test; they must be committed.
       - name: Generated TS bindings are up to date
@@ -178,6 +200,25 @@ jobs:
         shell: pwsh
         run: ./scripts/package.ps1 -SkipBuild
 
+      - name: Test Windows snapshot exports and cache junctions
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD/dist/Keepsake-windows-x64;$env:PATH"
+          cargo test -p photofinder --bin Keepsake --release --locked export_
+
+      - name: Prepare browser test fixtures
+        run: cargo run --release --locked -p xtask -- fetch-assets
+
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install chromium
+
+      - name: End-to-end tests against the packaged app
+        shell: pwsh
+        run: |
+          $env:PF_E2E_EXE = (Resolve-Path dist/Keepsake-windows-x64/Keepsake.exe).Path
+          npm --prefix web run test -w e2e
+
       - name: Name the Windows downloads after the tag
         if: inputs.release_version
         shell: pwsh
@@ -197,8 +238,16 @@ jobs:
           if-no-files-found: error
 
   docker:
-    name: Docker image (Linux, no push)
-    runs-on: ubuntu-latest
+    name: Linux image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -226,38 +275,23 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           tags: keepsake:ci
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=keepsake-amd64
-          cache-to: type=gha,scope=keepsake-amd64,mode=max,ignore-error=true
-          outputs: ${{ inputs.release_version && 'type=docker,dest=keepsake.tar' || 'type=cacheonly' }}
+          cache-from: type=gha,scope=keepsake-${{ matrix.arch }}
+          cache-to: type=gha,scope=keepsake-${{ matrix.arch }},mode=max,ignore-error=true
+          load: true
+
+      - name: Check offline gallery on one CPU
+        run: bash scripts/test-headless.sh keepsake:ci ${{ matrix.arch }}
+
+      - if: inputs.release_version
+        run: docker save keepsake:ci -o keepsake.tar
 
       - uses: actions/upload-artifact@v4
         if: inputs.release_version
         with:
-          name: docker-image
+          name: docker-${{ matrix.arch }}
           path: keepsake.tar
           retention-days: 3
           if-no-files-found: error
-
-  # Manual only (Actions tab, "Run workflow", tick "arm64"): the Rust build runs under QEMU
-  # emulation and takes much longer than the amd64 image.
-  docker-arm64:
-    name: Docker image (linux/arm64, emulated, no push)
-    if: github.event_name == 'workflow_dispatch' && inputs.arm64
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: docker buildx build --platform linux/arm64
-        run: docker buildx build --platform linux/arm64 -f docker/Dockerfile -t keepsake:ci-arm64 .

@@ -16,4 +16,4 @@ hidden?: boolean,
 /**
  * The owner chose to show this hidden photo to guests after all.
  */
-unhidden?: boolean, };
+unhidden?: boolean, all_hidden?: boolean, };

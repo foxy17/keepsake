@@ -565,7 +565,7 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
   }
 });
 
-test('public port never serves admin', async () => {
+test('public port hides admin by default', async () => {
   const page = await guestCtx.newPage();
   try {
     const page404 = await page.goto('http://localhost:8481/admin/');
@@ -573,6 +573,34 @@ test('public port never serves admin', async () => {
     const api = await page.request.get('http://localhost:8481/admin/api/state');
     expect(api.status()).toBe(404);
   } finally {
+    await page.close();
+  }
+});
+
+test('only the dashboard listener offers folder browsing', async () => {
+  const page = await adminCtx.newPage();
+  const expose = async (value: boolean) => {
+    const result = await admin.request.patch('/admin/api/settings', { data: { expose_admin: value } });
+    expect(result.ok()).toBe(true);
+  };
+  try {
+    await page.goto(ADMIN + '/admin/#/events');
+    const folder = page.getByTestId('event-create-folder');
+    await folder.fill(dirname(PHOTOS));
+    await page.getByRole('button', { name: 'Browse folders…' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'photos', exact: true }).click();
+    await expect(dialog.getByText(PHOTOS, { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Use this folder' }).click();
+    await expect(folder).toHaveValue(PHOTOS);
+    await expose(true);
+    await page.goto(GUEST + '/admin/#/events');
+    await folder.fill(PHOTOS);
+    await expect(folder).toHaveValue(PHOTOS);
+    await expect(page.getByRole('button', { name: /Browse folders|Windows picker/ })).toHaveCount(0);
+    expect((await page.request.post(GUEST + '/admin/api/folders', { data: {} })).status()).toBe(404);
+  } finally {
+    await expose(false);
     await page.close();
   }
 });
