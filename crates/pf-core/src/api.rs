@@ -292,6 +292,7 @@ pub struct FamilyInfo {
 #[ts(export)]
 pub struct AdminState {
     pub can_browse_folders: bool,
+    pub can_pick_folder: bool,
     pub needs_setup: bool,
     pub authenticated: bool,
     pub version: String,

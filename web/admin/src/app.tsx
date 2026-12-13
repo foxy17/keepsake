@@ -15,8 +15,7 @@ import { dashboardTheme, THEME_NAMES } from './lib/theme';
 export function App({ api }: { api: AdminApi }) {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const state = usePoll(() => api.state(), () => null, [api]);
-  const canBrowse = state.data?.can_browse_folders === true;
-  const guarded = useMemo(() => guardApi(api, canBrowse, () => setAuthed(false)), [api, canBrowse]);
+  const guarded = useMemo(() => guardApi(api, state.data, () => setAuthed(false)), [api, state.data]);
 
   if (state.error && !state.data) {
     return (
