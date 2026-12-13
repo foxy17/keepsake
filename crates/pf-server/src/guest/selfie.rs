@@ -48,6 +48,7 @@ pub(super) async fn upload(
     query: Result<Query<SelfieQuery>, QueryRejection>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult<(StatusCode, Json<SelfieTicket>)> {
+    state.require_processing()?;
     let member = query
         .ok()
         .and_then(|Query(q)| q.member)

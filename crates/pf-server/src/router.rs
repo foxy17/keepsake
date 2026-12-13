@@ -217,26 +217,30 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     let threads = settings.index_threads as usize;
     let tunnel = TunnelManager::new(cfg.data_dir.join("bin"));
     let state = AppState::new(cfg.clone(), store, cookie_key, tunnel, threads);
+    state.start_expiry();
 
-    tokio::spawn(load_models(ModelsJob {
-        slot: state.analyzer.clone(),
-        tracker: state.models.clone(),
-        models_dir: cfg.models_dir.clone(),
-        fake: cfg.fake_analyzer,
-        detector: settings.detector_model,
-        use_directml: settings.use_directml,
-        threads,
-    }));
-    if settings.extra_models {
-        tokio::spawn(load_extras(ExtrasJob {
-            slot: state.grader.clone(),
-            tracker: state.extras.clone(),
+    if cfg.gallery_only {
+        println!("Gallery-only mode: model loading, photo processing and selfie search are off.");
+    } else {
+        tokio::spawn(load_models(ModelsJob {
+            slot: state.analyzer.clone(),
+            tracker: state.models.clone(),
             models_dir: cfg.models_dir.clone(),
             fake: cfg.fake_analyzer,
+            detector: settings.detector_model,
+            use_directml: settings.use_directml,
             threads,
         }));
+        if settings.extra_models {
+            tokio::spawn(load_extras(ExtrasJob {
+                slot: state.grader.clone(),
+                tracker: state.extras.clone(),
+                models_dir: cfg.models_dir.clone(),
+                fake: cfg.fake_analyzer,
+                threads,
+            }));
+        }
     }
-
     let admin_url = format!("http://localhost:{}/admin/", cfg.port);
     println!(
         "{} {}",
@@ -623,6 +627,7 @@ mod tests {
             port,
             public_port: 0,
             open_browser: false,
+            gallery_only: false,
             fake_analyzer: true,
             trust_private_proxy: false,
         }

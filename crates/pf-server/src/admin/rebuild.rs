@@ -29,6 +29,7 @@ pub(crate) async fn command(
 ) -> ApiResult<Json<RebuildStatus>> {
     match cmd.action {
         RebuildAction::Start => {
+            state.require_processing()?;
             // Serialized against DELETE: once the event is deleted, this finds no event.
             let _op = event_op_lock(&state, id).await;
             load_event(&state, id).await?;

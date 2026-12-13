@@ -48,6 +48,17 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn require_processing(&self) -> crate::error::ApiResult<()> {
+        if self.cfg.gallery_only {
+            return Err(crate::error::ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "gallery_only",
+                "Photo processing is unavailable in gallery-only mode.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Wires up every service. The analyzer and grader slots start empty (the models task fills
     /// them); thumbnails and previews are cached under `<data_dir>/cache`, guest uploads kept
     /// under `<data_dir>/uploads`.

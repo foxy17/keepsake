@@ -63,6 +63,7 @@ pub async fn test_app() -> TestApp {
         port: DEFAULT_PORT,
         public_port: DEFAULT_PORT + 1,
         open_browser: false,
+        gallery_only: false,
         fake_analyzer: true,
         trust_private_proxy: false,
     };

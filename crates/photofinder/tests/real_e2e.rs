@@ -131,6 +131,7 @@ async fn real_models_end_to_end() {
         port,
         public_port,
         open_browser: false,
+        gallery_only: false,
         fake_analyzer: false,
         trust_private_proxy: false,
     }));

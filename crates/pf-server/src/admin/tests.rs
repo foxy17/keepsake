@@ -108,6 +108,7 @@ async fn app_without_password() -> TestApp {
         port: 8470,
         public_port: 8471,
         open_browser: false,
+        gallery_only: false,
         fake_analyzer: true,
         trust_private_proxy: false,
     };
@@ -169,6 +170,49 @@ async fn guest_enter(app: &TestApp, slug: &str, name: &str, password: &str) -> R
         ))
         .unwrap();
     call(&app.public, req).await
+}
+
+#[tokio::test]
+async fn gallery_only_serves_existing_photos_without_starting_processing() {
+    let mut app = test_app().await;
+    let ev = app
+        .seed_event("Album", "pw", &[photo("a.png", RED, RED)])
+        .await;
+    Arc::make_mut(&mut app.state.cfg).gallery_only = true;
+    app.rebuild_routers();
+    let cookie = app.admin_cookie().await;
+    let models = api(&app, "GET", "/models", Some(&cookie), None).await;
+    assert_eq!(body_json(models).await["state"], "gallery_only");
+    for command in ["index", "analysis", "rebuild", "people/regroup"] {
+        let path = format!("/events/{}/{command}", ev.id);
+        let resp = api(
+            &app,
+            "POST",
+            &path,
+            Some(&cookie),
+            Some(json!({"action":"start"})),
+        )
+        .await;
+        let err = expect_json(resp, StatusCode::CONFLICT).await;
+        assert_eq!(err["error"], "gallery_only");
+    }
+    let resp = api(
+        &app,
+        "PATCH",
+        "/settings",
+        Some(&cookie),
+        Some(json!({"extra_models":true})),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let guest = app.guest_cookie(&ev.slug, "Visitor").await;
+    assert_eq!(guest_status(&app, &ev.slug, &guest).await, StatusCode::OK);
+    let req = Request::post(format!("/e/{}/api/selfie", ev.slug))
+        .header(header::COOKIE, guest)
+        .body(Body::empty())
+        .unwrap();
+    let resp = call(&app.public, req).await;
+    assert_eq!(body_json(resp).await["error"], "gallery_only");
 }
 
 fn live_guest(guest_id: i64, event_id: i64, name: &str) -> LiveGuest {
