@@ -101,6 +101,19 @@ jobs:
           name: windows-package
           path: assets
 
+      - uses: actions/checkout@v7
+        with:
+          path: source
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            docs/guide
+      - name: Package server configuration
+        run: |
+          tar -czf "assets/keepsake-$GITHUB_REF_NAME-server.tar.gz" -C source \
+            docker-compose.yml docker-compose.public.yml Caddyfile scripts/vps-doctor.py \
+            docs/guide/docker-and-vps.md docs/guide/vps-diagnostics.md
+
       - name: Checksums
         working-directory: assets
         run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
@@ -113,4 +126,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "Keepsake $GITHUB_REF_NAME" \
             --generate-notes \
-            --notes "Windows: double-click keepsake-$GITHUB_REF_NAME-windows-x64.exe or extract the ZIP. Use the Keepsake tray icon to reopen the dashboard or quit. Docker: docker pull ghcr.io/$GITHUB_REPOSITORY_OWNER/keepsake:${GITHUB_REF_NAME#v} (linux/amd64 and linux/arm64). The face models are for non-commercial use only."
+            --notes "Linux: use the server archive and [VPS guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide/docker-and-vps.md). Windows: double-click keepsake-$GITHUB_REF_NAME-windows-x64.exe or extract the ZIP. Use the Keepsake tray icon to reopen the dashboard or quit. Docker: docker pull ghcr.io/$GITHUB_REPOSITORY_OWNER/keepsake:${GITHUB_REF_NAME#v} (linux/amd64 and linux/arm64). The face models are for non-commercial use only."

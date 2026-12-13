@@ -1,6 +1,6 @@
 # Tuning the matching
 
-← Back to [Keepsake](../../README.md)
+[All guides](../index.md)
 
 Each event has a **Matching strictness** slider (event **Settings** tab). Move it left if
 guests miss photos they are in; move it right if they see photos of other people. Guests can

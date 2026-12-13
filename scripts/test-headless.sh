@@ -20,3 +20,14 @@ docker exec "$id" bash -ec '
     if [[ $port == 8470 ]]; then [[ $status == *" 200 "* ]]; else [[ $status == *" 404 "* ]]; fi
   done'
 docker stats --no-stream --format '{{.MemUsage}}' "$id"
+
+docker exec -i "$id" bash -es <<'CHECK'
+body='{"password":"offline-ci-only"}'
+exec 3<>/dev/tcp/127.0.0.1/8470
+printf 'POST /admin/api/setup HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" >&3
+cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \(pf_admin=[^;]*\);.*/\1/p' <&3)
+test -n "$cookie"
+exec 3<>/dev/tcp/127.0.0.1/8470
+printf 'GET /admin/api/models HTTP/1.1\r\nHost: localhost\r\nCookie: %s\r\nConnection: close\r\n\r\n' "$cookie" >&3
+grep -q '"state":"gallery_only"' <&3
+CHECK

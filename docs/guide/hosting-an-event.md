@@ -1,6 +1,6 @@
 # Hosting an event
 
-← Back to [Keepsake](../../README.md)
+[All guides](../index.md)
 
 Contents:
 
@@ -48,6 +48,14 @@ On the day:
 
 Every indexed photo is shared until you say otherwise. Open the event and go to the **Photos**
 tab to see them all.
+
+- **Show the “All photos” tab to guests** controls browsing for the whole event.
+  When it is off, use a selfie match or a live personal link. Gallery-only guests need a link.
+- **Hide from All photos** removes selected photos from browsing while keeping them
+  available to matching guests and authorized person or family links. Filter by
+  **Hidden from All photos** and choose **Restore to All photos** to undo it.
+  Hiding a banner clears it from the public landing page.
+- For a private photo that nobody should receive, use the global sharing controls below.
 
 - **One photo:** click the eye on its thumbnail. It changes to a struck-through eye and the
   photo gets a "Not shared" badge. Click it again to share the photo again.

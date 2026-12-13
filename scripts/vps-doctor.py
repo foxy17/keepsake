@@ -30,12 +30,15 @@ def check_http(host, port, path, expected, tls=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--guest", metavar="HOST", help="Guest domain, without https://")
+    parser.add_argument("--event", metavar="SLUG", help="Check a real event through the guest domain")
     parser.add_argument("--admin", metavar="HOST", help="Caddy dashboard domain")
     parser.add_argument("--egress", action="store_true", help="Check outbound HTTPS from the host")
     parser.add_argument("--external", action="store_true", help="Only check domains, from another network")
     args = parser.parse_args()
     if args.external and not (args.guest or args.admin):
         parser.error("--external requires --guest or --admin")
+    if args.event and (not args.guest or not args.event.replace("-", "").isalnum()):
+        parser.error("--event requires --guest and an event slug")
     failures = []
 
     def check(name, probe, hint):
@@ -59,6 +62,9 @@ def main():
             state = info["State"]
             print("Container", state["Status"], "restarts", info["RestartCount"],
                   "health", state.get("Health", {}).get("Status", "none"))
+            if state.get("Health", {}).get("Status") != "healthy":
+                failures.append("health")
+                print("FAIL  Wait for startup or check docker compose logs --tail 50 photofinder.")
             if state["OOMKilled"] or not state["Running"]:
                 failures.append("runtime")
                 print("FAIL  Exit", state["ExitCode"], "OOM killed", state["OOMKilled"],
@@ -89,6 +95,9 @@ def main():
                  "Check A/AAAA records and resolver settings."):
             check(f"HTTPS {host}", lambda: check_http(host, 443, "/admin/api/state", [status], True),
                   "Check public IP, cloud ingress, host firewall, certificate and reverse proxy routing.")
+    if args.event:
+        check("Guest event", lambda: check_http(args.guest, 443, f"/e/{args.event}/api/event", [200], True),
+              "Check the event slug, guest port and Caddy upstream.")
     return int(bool(failures))
 
 

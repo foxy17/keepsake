@@ -1,12 +1,12 @@
 # Troubleshooting
 
-← Back to [Keepsake](../../README.md)
+[All guides](../index.md)
 
 Contents:
 
 - [The black window flashes and closes straight away](#the-black-window-flashes-and-closes-straight-away)
 - ["Port 8470 is already in use"](#port-8470-is-already-in-use)
-- [Indexing is slow / the graphics card isn't used](#indexing-is-slow--the-graphics-card-isnt-used-directml-falls-back-to-cpu)
+- [Indexing is slow / the graphics card isn't used](#indexing-is-slow-on-windows)
 - [iPhone (HEIC) photos](#iphone-heic-photos)
 - ["Face models are still loading" for a long time](#face-models-are-still-loading-for-a-long-time)
 - [The public link won't start](#the-public-link-wont-start)
@@ -39,7 +39,7 @@ The dashboard is then at <http://localhost:8480/admin/> and guests use port 8481
 permanent, change **Port** under **Settings** and restart Keepsake. Keepsake always
 uses two ports next to each other: the dashboard port and that number plus one.
 
-## Indexing is slow / the graphics card isn't used (DirectML falls back to CPU)
+## Indexing is slow on Windows
 
 On Windows, Keepsake tries the graphics card first (DirectML). If the card or its driver
 can't run the models, Keepsake quietly switches to the CPU. Everything still works; it is

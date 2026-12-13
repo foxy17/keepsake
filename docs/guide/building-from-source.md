@@ -1,6 +1,6 @@
 # Building from source
 
-← Back to [Keepsake](../../README.md)
+[All guides](../index.md)
 
 Needs Rust (stable, via rustup, with the MSVC build tools on Windows) and Node.js 22
 (or 20.19+).
