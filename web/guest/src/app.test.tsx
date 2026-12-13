@@ -664,6 +664,23 @@ describe('gallery', () => {
     );
   });
 
+  it('refreshes an expired selfie session even with an unchanged photo revision', async () => {
+    let expired = false;
+    const api = mockGuestApi({
+      event: async () => ({ ...baseEvent, session: { name: 'Mia', has_selfie: !expired } }),
+      heartbeat: async (_page, expectSelfie) => expired && expectSelfie ? 'selfie_expired' : 7,
+      photos: async () => page([1]),
+    });
+    useFakeClock();
+    render(<App api={api} />);
+    await advance(0);
+    expect(screen.getByTestId('photo-tile')).toBeTruthy();
+    expired = true;
+    await advance(HEARTBEAT_MS);
+    expect(screen.queryByTestId('photo-tile')).toBeNull();
+    expect(screen.getByTestId('selfie-file')).toBeTruthy();
+  });
+
   it('says the event password changed, on the next heartbeat', async () => {
     let refuse = false;
     const heartbeat = vi.fn(async () => {

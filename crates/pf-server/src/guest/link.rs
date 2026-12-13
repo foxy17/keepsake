@@ -404,6 +404,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn idle_link_rebuilds_only_live_grants_without_listing_again() {
+        use std::time::{Duration, Instant};
+        let px = fixture().await;
+        let (link, _, cookie) = green_visitor(&px).await;
+        let guest = px.guest_id("Lena");
+        let g1 = px.id("g1.png");
+        let unrelated = px.id("r1.png");
+        let mem = &px.app.state.guest_mem;
+        let expire = || {
+            let now = Instant::now();
+            mem.touch(guest, now);
+            mem.expire(now + Duration::from_secs(3601));
+            assert!(mem.link_snapshot(guest).is_none());
+        };
+        expire();
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::OK; 3]);
+        assert!(mem.link_allowed(guest, g1));
+        expire();
+        assert_eq!(
+            px.batch(&cookie, &[unrelated, g1]).await,
+            HashSet::from([g1])
+        );
+        expire();
+        assert_eq!(px.zip_count(&cookie, &[unrelated, g1]).await, 1);
+        expire();
+        px.revoke(link);
+        assert_eq!(px.routes(&cookie, g1).await, [StatusCode::NOT_FOUND; 3]);
+        assert!(px.batch(&cookie, &[g1]).await.is_empty());
+        assert_eq!(px.zip_count(&cookie, &[g1]).await, 0);
+    }
+
+    #[tokio::test]
     async fn a_link_follows_a_merge() {
         let px = fixture().await;
         let ids = px.people(&[GREEN, BLUE]);

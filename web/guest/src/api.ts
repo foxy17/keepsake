@@ -63,7 +63,7 @@ export interface GuestApi {
   /** Takes a photo out of the guest's own matches (`notMe: false` puts it back). */
   notMe(photoId: number, notMe: boolean): Promise<void>;
   /** Resolves to the event's exclusion revision (`X-Exclusion-Rev`), or null when the server sent none. */
-  heartbeat(page: GuestPage): Promise<number | null>;
+  heartbeat(page: GuestPage, expectSelfie?: boolean): Promise<number | null | 'selfie_expired'>;
   thumbUrl(id: number): string;
   previewUrl(id: number): string;
   downloadUrl(id: number): string;
@@ -270,8 +270,9 @@ export function httpGuestApi(slug: string): GuestApi {
     notMe: async (photoId, notMe) => {
       await withRetry(() => call(`${base}/not-me`, post({ photo_id: photoId, not_me: notMe })));
     },
-    heartbeat: async (page) => {
+    heartbeat: async (page, expectSelfie) => {
       const res = await call(`${base}/heartbeat`, post({ page }));
+      if (expectSelfie && res.headers.get('X-Has-Selfie') === 'false') return 'selfie_expired';
       const header = res.headers.get('X-Exclusion-Rev');
       const n = header === null || header.trim() === '' ? NaN : Number(header);
       return Number.isFinite(n) ? n : null;

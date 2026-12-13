@@ -315,9 +315,10 @@ async fn accessible_photos(
         let mut check: Option<link::LinkCheck> = None;
         let mut allowed = Vec::with_capacity(photos.len());
         for photo in photos {
+            // After expiry there is no set. A missing stamp forces a fresh link membership check.
             let via_link = snapshot
                 .as_ref()
-                .is_some_and(|(ids, _)| ids.contains(&photo.id));
+                .is_none_or(|(ids, _)| ids.contains(&photo.id));
             match grant(&app, &session, &photo, via_link) {
                 Grant::Open => allowed.push(photo),
                 Grant::Link(link) => {

@@ -24,7 +24,7 @@ pub(super) async fn heartbeat(
     session: GuestSession,
     client: ClientInfo,
     body: Result<Json<Heartbeat>, JsonRejection>,
-) -> ApiResult<(StatusCode, [(HeaderName, HeaderValue); 1])> {
+) -> ApiResult<(StatusCode, [(HeaderName, HeaderValue); 2])> {
     let Json(beat) = body.map_err(|_| super::invalid("Send the current page."))?;
     let t = now();
     let (guest_id, event_id) = (session.guest.id, session.event.id);
@@ -48,6 +48,16 @@ pub(super) async fn heartbeat(
     .await?;
     Ok((
         StatusCode::NO_CONTENT,
-        [(EXCLUSION_REV, HeaderValue::from(rev))],
+        [
+            (EXCLUSION_REV, HeaderValue::from(rev)),
+            (
+                HeaderName::from_static("x-has-selfie"),
+                HeaderValue::from_static(if state.guest_mem.selfie(guest_id).is_some() {
+                    "true"
+                } else {
+                    "false"
+                }),
+            ),
+        ],
     ))
 }

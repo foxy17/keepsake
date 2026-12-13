@@ -300,18 +300,30 @@ export function App({ api }: { api: GuestApi | null }) {
     if (!api || !inSession) return;
     // Gallery always mounts on "Your photos"; it reports tab and viewer changes itself.
     page.current = view.kind === 'selfie' ? 'selfie' : 'mine';
+    let stopped = false;
     const beat = () => {
       api
-        .heartbeat(page.current)
+        .heartbeat(page.current, view.kind === 'gallery' && hasSelfie)
         .then((rev) => {
-          if (rev !== null) setPhotosRev({ rev });
+          if (stopped) return;
+          if (rev === 'selfie_expired') {
+            // Re-read the session so a live personal link still works after a long sleep.
+            clearThumbs();
+            void load();
+          } else if (rev !== null) setPhotosRev({ rev });
         })
-        .catch(onSessionError);
+        .catch((e) => { if (!stopped) onSessionError(e); });
     };
     beat();
     const timer = setInterval(beat, HEARTBEAT_MS);
-    return () => clearInterval(timer);
-  }, [api, inSession, view.kind, onSessionError]);
+    const resume = () => { if (document.visibilityState === 'visible') beat(); };
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [api, inSession, view.kind, hasSelfie, clearThumbs, load, onSessionError]);
 
   const onPage = useCallback((p: GuestPage) => {
     page.current = p;

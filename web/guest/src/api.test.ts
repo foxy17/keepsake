@@ -163,6 +163,15 @@ describe('httpGuestApi heartbeat', () => {
     vi.unstubAllGlobals();
   });
 
+  it('detects missing selfie memory only when a gallery expected it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {
+      status: 204, headers: { 'X-Exclusion-Rev': '7', 'X-Has-Selfie': 'false' },
+    })));
+    const api = httpGuestApi('e');
+    await expect(api.heartbeat('viewer', true)).resolves.toBe('selfie_expired');
+    await expect(api.heartbeat('viewer', false)).resolves.toBe(7);
+  });
+
   it('heartbeat returns X-Exclusion-Rev as a number', async () => {
     const reply = (headers: Record<string, string>) => vi.fn(async () => new Response(null, { status: 204, headers }));
     vi.stubGlobal('fetch', reply({ 'X-Exclusion-Rev': '7' }));
