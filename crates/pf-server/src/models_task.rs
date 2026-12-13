@@ -81,8 +81,11 @@ impl ModelsTracker {
         set_file(&mut self.lock().status, name, done, total);
     }
 
-    pub fn set_provider(&self, p: &str) {
-        self.lock().status.provider = Some(p.to_string());
+    pub(crate) fn ready(&self, provider: &str) {
+        let mut inner = self.lock();
+        inner.status.provider = Some(provider.to_owned());
+        inner.status.error = None;
+        inner.status.state = ModelsState::Ready;
     }
 
     /// Sets state `Error` with `message`.
@@ -162,58 +165,74 @@ pub struct ModelsJob {
     pub threads: usize,
 }
 
-/// Downloads (if needed) and loads the face models into the slot, reporting into the tracker.
-/// Never fails: errors end up in the tracker.
-pub async fn load_models(job: ModelsJob) {
-    let ModelsJob {
-        slot,
-        tracker,
-        models_dir,
-        fake,
-        detector,
-        use_directml,
-        threads,
-    } = job;
+pub(crate) async fn prepare_analyzer(
+    cfg: EngineConfig,
+    fake: bool,
+    progress: Option<Arc<ModelsTracker>>,
+) -> Result<(Arc<dyn FaceAnalyzer>, &'static str), String> {
     if fake {
-        let _ = slot.set(Arc::new(FakeAnalyzer) as Arc<dyn FaceAnalyzer>);
-        tracker.set_provider("fake");
-        tracker.set_state(ModelsState::Ready);
-        return;
+        return Ok((Arc::new(FakeAnalyzer), "fake"));
     }
-    let t = tracker.clone();
-    let result = tokio::task::spawn_blocking(move || -> pf_core::Result<Arc<dyn FaceAnalyzer>> {
-        if !models_present(&models_dir, detector) {
-            t.set_state(ModelsState::Downloading);
-            ensure_models(&models_dir, detector, &mut |name, done, total| {
-                t.set_file(name, done, total.unwrap_or(0));
+    tokio::task::spawn_blocking(move || {
+        if !models_present(&cfg.models_dir, cfg.detector) {
+            if let Some(t) = &progress {
+                t.set_state(ModelsState::Downloading);
+            }
+            ensure_models(&cfg.models_dir, cfg.detector, &mut |name, done, total| {
+                if let Some(t) = &progress {
+                    t.set_file(name, done, total.unwrap_or(0));
+                }
             })?;
         }
-        t.set_state(ModelsState::Loading);
-        let engine = FaceEngine::load(&EngineConfig {
-            models_dir,
-            detector,
-            use_directml,
-            intra_threads: threads.max(1),
-        })?;
-        t.set_provider(engine.provider().as_str());
-        Ok(Arc::new(engine))
+        if let Some(t) = &progress {
+            t.set_state(ModelsState::Loading);
+        }
+        let engine = FaceEngine::load(&cfg)?;
+        let provider = engine.provider().as_str();
+        pf_core::Result::Ok((Arc::new(engine) as Arc<dyn FaceAnalyzer>, provider))
     })
-    .await;
-    match result {
-        Ok(Ok(analyzer)) => {
-            let _ = slot.set(analyzer);
-            tracker.set_state(ModelsState::Ready);
+    .await
+    .map_err(|e| format!("Model loading failed: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+pub async fn load_models(job: ModelsJob) {
+    let _switch = job.tracker.switch_lock().await;
+    if job.slot.get().is_some() {
+        return;
+    }
+    let cfg = EngineConfig {
+        models_dir: job.models_dir,
+        detector: job.detector,
+        use_directml: job.use_directml,
+        intra_threads: job.threads.max(1),
+    };
+    match prepare_analyzer(cfg, job.fake, Some(job.tracker.clone())).await {
+        Ok((analyzer, provider)) => {
+            job.slot.set(analyzer);
+            job.tracker.ready(provider);
             tracing::info!("face models ready");
         }
-        Ok(Err(e)) => {
-            tracing::error!("face models unavailable: {e}");
-            tracker.set_error(e.to_string());
-        }
-        Err(e) => {
-            tracing::error!("model loading panicked: {e}");
-            tracker.set_error(format!("model loading failed: {e}"));
+        Err(error) => {
+            tracing::error!("face models unavailable: {error}");
+            job.tracker.set_error(error);
         }
     }
+}
+
+pub(crate) async fn prepare_grader(
+    dir: PathBuf,
+    threads: usize,
+    fake: bool,
+) -> Result<Arc<dyn FaceGrader>, String> {
+    if fake {
+        return Ok(Arc::new(FakeGrader));
+    }
+    tokio::task::spawn_blocking(move || Grader::load(&dir, threads))
+        .await
+        .map_err(|e| format!("Extra model loading failed: {e}"))?
+        .map(|g| Arc::new(g) as Arc<dyn FaceGrader>)
+        .map_err(|e| e.to_string())
 }
 
 /// Inputs of [`load_extras`].
@@ -372,8 +391,7 @@ mod tests {
             .map(|f| (f.name.as_str(), f.done, f.total))
             .collect();
         assert_eq!(files, vec![("a.onnx", 100, 100), ("b.onnx", 0, 50)]);
-        t.set_provider("cpu");
-        t.set_state(ModelsState::Ready);
+        t.ready("cpu");
         assert_eq!(t.status().provider.as_deref(), Some("cpu"));
         t.set_error("boom".into());
         let s = t.status();

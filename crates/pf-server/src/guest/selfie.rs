@@ -147,7 +147,7 @@ fn area(face: &AnalyzedFace) -> f32 {
 /// Blocking: decode and detect; the largest face, or the failure to report.
 fn largest_face(state: &AppState, bytes: Vec<u8>) -> Result<AnalyzedFace, SelfieStatus> {
     let failed = |reason| SelfieStatus::Failed { reason };
-    let Some(analyzer) = state.analyzer.get().cloned() else {
+    let Some(analyzer) = state.analyzer.get() else {
         return Err(failed(SelfieFailure::NotReady));
     };
     let Ok(img) = pf_imaging::decode_oriented(&bytes, MAX_SELFIE_PIXELS) else {

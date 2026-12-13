@@ -7,7 +7,7 @@ brackets), which is how the Docker image sets them.
 
 | Option | What it does |
 |---|---|
-| `--port N` (`PHOTOFINDER_PORT`) | Dashboard port; guests use N + 1. Default: the saved setting, else 8470. |
+| `--port N` (`PHOTOFINDER_PORT`) | Pins the dashboard to N and guests to N + 1 for this run. Omit to use the saved port (default 8470) and allow live changes in App settings. |
 | `--data-dir DIR` (`PHOTOFINDER_DATA_DIR`) | Where the database, models and thumbnails go. Windows defaults to `%LOCALAPPDATA%\Keepsake` unless an existing database is beside the program in `data`. Other platforms use `data` beside the program. |
 | `--models-dir DIR` (`PHOTOFINDER_MODELS_DIR`) | Where the face models are. Default: `<data dir>\models`. |
 | `--bind IP` (`PHOTOFINDER_BIND`) | Network address to listen on. Default `127.0.0.1` (this computer only). |

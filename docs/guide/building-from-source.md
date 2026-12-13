@@ -33,8 +33,8 @@ The v0.4.0 review build passed these checks on Windows x64.
 
 | Suite | Passed | Lines covered |
 |---|---:|---:|
-| Rust workspace unit and integration tests | 926 | 24,814 of 26,890 (92.28%) |
-| Dashboard, guest and shared UI tests | 495 | 3,280 of 3,643 (90.03%) |
+| Rust workspace unit and integration tests | 930 | 25,069 of 27,140 (92.37%) |
+| Dashboard, guest and shared UI tests | 495 | 3,286 of 3,659 (89.80%) |
 | Chromium end-to-end tests against the Windows package | 46 | Measured separately from line coverage |
 
 Run these from the repository root after building. The first command runs Rust unit

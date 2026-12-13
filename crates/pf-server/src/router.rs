@@ -1,7 +1,10 @@
 //! Routes, layers, the two listeners and startup.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -155,7 +158,26 @@ fn load_cookie_key(store: &Store) -> Result<Key> {
     Ok(Key::from(&bytes))
 }
 
-async fn bind(ip: std::net::IpAddr, port: u16) -> Result<TcpListener> {
+pub(crate) struct LivePorts {
+    pub fixed: bool,
+    current: AtomicU16,
+    pub switch: Arc<Mutex<()>>,
+    pub changes: mpsc::Sender<PortChange>,
+}
+
+impl LivePorts {
+    pub fn dashboard(&self) -> u16 {
+        self.current.load(Ordering::Relaxed)
+    }
+}
+
+pub(crate) struct PortChange {
+    pub local: TcpListener,
+    pub public: TcpListener,
+    pub applied: oneshot::Sender<()>,
+}
+
+pub(crate) async fn bind(ip: std::net::IpAddr, port: u16) -> Result<TcpListener> {
     TcpListener::bind(SocketAddr::new(ip, port))
         .await
         .map_err(|e| match e.kind() {
@@ -202,6 +224,7 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     }
     let cookie_key = load_cookie_key(&store)?;
     let settings = StoredSettings::load(&store)?;
+    let fixed = cfg.port != 0 || cfg.public_port != 0;
     if cfg.port == 0 {
         cfg.port = settings.port;
     }
@@ -219,7 +242,15 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
 
     let threads = settings.index_threads as usize;
     let tunnel = TunnelManager::new(cfg.data_dir.join("bin"));
-    let state = AppState::new(cfg.clone(), store, cookie_key, tunnel, threads);
+    let (changes, mut requests) = mpsc::channel(1);
+    let ports = Arc::new(LivePorts {
+        fixed,
+        current: AtomicU16::new(cfg.port),
+        switch: Arc::default(),
+        changes,
+    });
+    let mut state = AppState::new(cfg.clone(), store, cookie_key, tunnel, threads);
+    state.ports = Some(ports.clone());
     state.start_expiry();
 
     if cfg.gallery_only {
@@ -259,13 +290,11 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     let tray_stop = std::sync::Arc::new(tokio::sync::Notify::new());
     #[cfg(windows)]
     let _tray = if cfg.open_browser {
-        Some(
-            tray::start(admin_url.clone(), tray_stop.clone()).map_err(|e| {
-                std::io::Error::other(format!(
-                    "Cannot start the Windows tray: {e}. Run with --no-open for console mode."
-                ))
-            })?,
-        )
+        Some(tray::start(ports.clone(), tray_stop.clone()).map_err(|e| {
+            std::io::Error::other(format!(
+                "Cannot start the Windows tray: {e}. Run with --no-open for console mode."
+            ))
+        })?)
     } else {
         None
     };
@@ -274,17 +303,17 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     #[cfg(not(windows))]
     let quit = std::future::pending::<()>();
 
-    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let (stop_tx, _) = tokio::sync::watch::channel(());
     let serve_on = |listener: TcpListener, surface: Surface| {
         let app = build_router(state.clone(), surface);
-        let mut stop = stop_rx.clone();
+        let mut stop = stop_tx.subscribe();
         tokio::spawn(async move {
             serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
             .with_graceful_shutdown(async move {
-                let _ = stop.wait_for(|s| *s).await;
+                let _ = stop.changed().await;
             })
             .await
         })
@@ -296,15 +325,30 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
         open_in_browser(&admin_url);
     }
 
-    tokio::select! {
-        () = shutdown_signal() => {}
-        () = quit => {}
-        r = &mut local_task => return listener_stopped(r),
-        r = &mut public_task => return listener_stopped(r),
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown, quit);
+    loop {
+        tokio::select! {
+            () = &mut shutdown => break,
+            () = &mut quit => break,
+            r = &mut local_task => return listener_stopped(r),
+            r = &mut public_task => return listener_stopped(r),
+            Some(change) = requests.recv() => {
+                let port = change.local.local_addr()?.port();
+                // Drain existing responses, including the PATCH that requested this switch.
+                stop_tx.send_replace(());
+                local_task = serve_on(change.local, Surface::Local);
+                public_task = serve_on(change.public, Surface::Public);
+                ports.current.store(port, Ordering::Relaxed);
+                let _ = change.applied.send(());
+                tracing::info!("Dashboard moved to port {port}, guests to {}", port + 1);
+            }
+        }
     }
+    requests.close();
     println!("Stopping...");
     state.tunnel.stop().await;
-    let _ = stop_tx.send(true);
+    stop_tx.send_replace(());
     // Long streams (zip downloads) that outlive the grace period are cut off.
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, async {
         let _ = local_task.await;

@@ -35,9 +35,14 @@ start Keepsake on different ports from a terminal in its folder:
 Keepsake.exe --port 8480
 ```
 
-The dashboard is then at <http://localhost:8480/admin/> and guests use port 8481. To make it
-permanent, change **Port** under **Settings** and restart Keepsake. Keepsake always
-uses two ports next to each other: the dashboard port and that number plus one.
+The dashboard is then at <http://localhost:8480/admin/> and guests use port 8481.
+A launch override such as `--port` or `PHOTOFINDER_PORT` controls both ports for that run.
+In Docker, change the Compose port mappings.
+
+Without an override, change **App settings → Port** while Keepsake runs. Choose two free
+consecutive ports. Stop any temporary public link first. Starting it again generates a new URL.
+Keepsake checks both ports before switching. A local dashboard follows the change automatically.
+Update any SSH forward, direct guest address or reverse proxy that uses the old ports.
 
 ## Indexing is slow on Windows
 
@@ -48,8 +53,10 @@ To fix it:
 - Update your graphics driver from AMD, NVIDIA or Intel.
 - On a laptop with two graphics chips, Keepsake uses the main display adapter, which may
   be the slower built-in one.
-- If the graphics card causes problems, turn off **Use the graphics card (DirectML)** and
-  restart Keepsake to always use the CPU.
+- Turn off **Use the graphics card (DirectML)** to switch to CPU. Changes to the face
+  finder, graphics acceleration and indexing threads apply to new work. Existing jobs
+  finish with their current models. During the switch, both model sets can occupy memory.
+  If memory is tight, wait for indexing to finish first. A failed switch keeps the old settings.
 
 ## iPhone (HEIC) photos
 
@@ -65,7 +72,7 @@ JPEG copies can look flatter than they did on the camera.
 ## "Face models are still loading" for a long time
 
 The first run downloads about 280 MB. Check the internet connection; the dashboard shows the
-progress and any error. Restart Keepsake to try again.
+progress and any error. After a failed download, choose **App settings → Retry face recognition**.
 
 ## The public link won't start
 

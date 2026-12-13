@@ -212,14 +212,22 @@ describe('indexing', () => {
     await waitFor(() => expect(command).toHaveBeenCalledWith(1, 'pause'));
   });
 
-  it('tells the owner to restart after a failed model download', async () => {
-    const failed: ModelsStatus = { state: 'error', files: [], provider: null, error: 'Download failed: timed out' };
-    show(mockAdminApi({ models: async () => failed }), '#/events');
-    await waitFor(() =>
-      expect(screen.getByTestId('models-banner').textContent).toContain(
-        `Download failed: timed outCheck the internet connection, then close ${APP_NAME} and start it again to try again.`,
-      ),
-    );
+  it('retries a failed download in place and updates the active provider', async () => {
+    const api = mockAdminApi();
+    let failed = true;
+    vi.spyOn(api, 'models').mockImplementation(async () => failed
+      ? { state: 'error', files: [], provider: null, error: 'Download failed: timed out' }
+      : { state: 'ready', files: [], provider: 'cpu', error: null });
+    const patch = api.patchSettings;
+    api.patchSettings = async (change) => {
+      failed = false;
+      return patch(change);
+    };
+    show(api, '#/settings');
+    expect((await screen.findByTestId('models-banner')).textContent).toContain('Download failed');
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry face recognition' }));
+    await screen.findByText(/Currently running on: cpu/);
+    expect(screen.queryByTestId('models-banner')).toBeNull();
   });
 
   it('disables indexing until models are ready and shows download progress', async () => {
@@ -817,7 +825,7 @@ describe('guests, live, log, settings', () => {
     expect(text.some((t) => t.includes('Wrong password (typed name: Smoke Tester)'))).toBe(true);
   });
 
-  it('shows the restart note after changing port', async () => {
+  it('shows both new ports after a live change', async () => {
     const api = mockAdminApi();
     const patch = vi.spyOn(api, 'patchSettings');
     show(api, '#/settings');
@@ -825,7 +833,7 @@ describe('guests, live, log, settings', () => {
     expect(screen.queryByTestId('setting-saved')).toBeNull();
     fireEvent.change(port, { target: { value: '8500' } });
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ port: 8500 }));
-    expect((await screen.findByTestId('setting-saved')).textContent).toBe(`Port saved. Restart ${APP_NAME} to apply it.`);
+    expect((await screen.findByTestId('setting-saved')).textContent).toBe('Dashboard moved to port 8500. Guests use 8501.');
   });
 
   it('clears the port error once the value is valid again', async () => {

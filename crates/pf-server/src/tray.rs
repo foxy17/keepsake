@@ -5,9 +5,14 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{SW_HIDE, SW_RESTORE, ShowWindow},
 };
 
-pub(super) fn start(url: String, stop: std::sync::Arc<Notify>) -> Result<TrayItem, TIError> {
+pub(super) fn start(
+    ports: std::sync::Arc<super::LivePorts>,
+    stop: std::sync::Arc<Notify>,
+) -> Result<TrayItem, TIError> {
     let mut tray = TrayItem::new("Keepsake", IconSource::Resource("#1"))?;
-    tray.add_menu_item("Open dashboard", move || super::open_in_browser(&url))?;
+    tray.add_menu_item("Open dashboard", move || {
+        super::open_in_browser(&format!("http://localhost:{}/admin/", ports.dashboard()))
+    })?;
     let mut pid = 0;
     // Never hide a terminal shared with the shell that started us.
     let own_console =

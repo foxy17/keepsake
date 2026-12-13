@@ -307,7 +307,7 @@ impl FaceAnalyzer for SlowAnalyzer {
 fn swap_indexer(app: &mut TestApp, analyzer: Option<Arc<dyn FaceAnalyzer>>) {
     let slot = AnalyzerSlot::default();
     if let Some(a) = analyzer {
-        let _ = slot.set(a);
+        slot.set(a);
     }
     app.state.analyzer = slot.clone();
     app.state.indexer = IndexManager::new(IndexerDeps {
@@ -316,7 +316,7 @@ fn swap_indexer(app: &mut TestApp, analyzer: Option<Arc<dyn FaceAnalyzer>>) {
         registry: app.state.registry.clone(),
         gate: app.state.gate.clone(),
         cache_dir: app.state.cache_dir(),
-        threads: 1,
+        threads: 1.into(),
         uploads_dir: app.state.uploads_dir(),
         grader: app.state.grader.clone(),
     });
@@ -2794,6 +2794,34 @@ async fn log_csv_keeps_photo_names_with_commas_and_quotes() {
 // ---------------------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn failed_model_switch_keeps_working_analyzer_and_saved_settings() {
+    let mut app = test_app().await;
+    let blocker = app.dir.path().join("blocked-models");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    let cfg = Arc::make_mut(&mut app.state.cfg);
+    cfg.fake_analyzer = false;
+    cfg.models_dir = blocker;
+    app.rebuild_routers();
+    let cookie = app.admin_cookie().await;
+    let original = app.state.analyzer.get().unwrap();
+    let before = crate::config::StoredSettings::load(&app.state.store).unwrap();
+    let resp = api(
+        &app,
+        "PATCH",
+        "/settings",
+        Some(&cookie),
+        Some(json!({"detector_model":"scrfd_2_5g","index_threads":3,"expose_admin":true})),
+    )
+    .await;
+    expect_error(resp, StatusCode::UNPROCESSABLE_ENTITY, "invalid").await;
+    assert_eq!(
+        crate::config::StoredSettings::load(&app.state.store).unwrap(),
+        before
+    );
+    assert!(Arc::ptr_eq(&original, &app.state.analyzer.get().unwrap()));
+}
+
+#[tokio::test]
 async fn settings_get_patch_validate() {
     let app = test_app().await;
     let cookie = app.admin_cookie().await;
@@ -2815,6 +2843,8 @@ async fn settings_get_patch_validate() {
         json!({"port": 80}),
         json!({"port": 1023}),
         json!({"port": 65535}),
+        json!({"port": 6000}),
+        json!({"port": 5999}),
         json!({"index_threads": 0}),
         json!({"index_threads": 65}),
         json!({"port": 9000, "index_threads": 0}),

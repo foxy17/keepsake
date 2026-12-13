@@ -22,8 +22,9 @@ use crate::uploads::UploadGate;
 
 #[derive(Clone)]
 pub struct AppState {
-    /// Resolved: `port` / `public_port` are the real listening ports, `data_dir` is absolute.
+    /// Startup configuration. Use the live ports after a dashboard change.
     pub cfg: Arc<ServerConfig>,
+    pub(crate) ports: Option<Arc<crate::router::LivePorts>>,
     pub store: Store,
     pub analyzer: AnalyzerSlot,
     pub registry: Arc<SearchRegistry>,
@@ -80,12 +81,13 @@ impl AppState {
             registry: registry.clone(),
             gate: gate.clone(),
             cache_dir: cfg.data_dir.join("cache"),
-            threads: index_threads.max(1),
+            threads: index_threads.max(1).into(),
             uploads_dir: cfg.data_dir.join("uploads"),
             grader: grader.clone(),
         });
         Self {
             cfg: Arc::new(cfg),
+            ports: None,
             store,
             analyzer,
             registry,
@@ -104,6 +106,13 @@ impl AppState {
             extras: Arc::new(ModelsTracker::default()),
             upload_gate: UploadGate::new(),
             cookie_key,
+        }
+    }
+
+    pub(crate) fn guest_port(&self) -> u16 {
+        match &self.ports {
+            Some(ports) if !ports.fixed => ports.dashboard() + 1,
+            _ => self.cfg.public_port,
         }
     }
 

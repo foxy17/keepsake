@@ -142,7 +142,7 @@ function Shell({ version, onLogout }: { version: string; onLogout: () => void })
         {route.name === 'event' && <EventDetail key={route.id} id={route.id} phone={phone} onTitle={setEventName} />}
         {route.name === 'live' && <Live />}
         {route.name === 'log' && <Log />}
-        {route.name === 'settings' && <Settings version={version} />}
+        {route.name === 'settings' && <Settings version={version} refreshModels={models.reload} />}
       </main>
     </ModelsContext.Provider>
   );

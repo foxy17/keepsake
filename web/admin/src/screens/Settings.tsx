@@ -1,15 +1,12 @@
 import { APP_NAME, type DetectorModel, type GlobalSettingsPatch } from '@photofinder/shared';
 import type { ComponentChildren } from 'preact';
-import { useContext, useRef, useState } from 'preact/hooks';
+import { useContext, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 import { SaveNote, useSaveFeedback } from '../components/EventSettings';
 import { Appearance } from '../components/Appearance';
 import { ExtraModels } from '../components/ExtraModels';
 import { DASHBOARD_THEME_KEY, dashboardTheme } from '../lib/theme';
 import '../components/EventSettings.css';
-
-const RESTART_HINT = `Applies after restarting ${APP_NAME}.`;
-const RESTART = `Restart ${APP_NAME} to apply it.`;
 
 /** The port this dashboard was opened on, when it was opened on this computer. */
 function localPort(): number | null {
@@ -20,36 +17,46 @@ function localPort(): number | null {
 }
 
 /** `#/settings`: app-wide settings and the admin password. */
-export function Settings({ version }: { version: string }) {
+export function Settings({ version, refreshModels }: { version: string; refreshModels: () => void }) {
   const api = useApi();
   const [theme, setTheme] = useState(dashboardTheme);
   const settings = usePoll(() => api.settings(), () => null, [api]);
   const models = useContext(ModelsContext);
   const { fb, show } = useSaveFeedback();
-  // The port this run uses: the address bar's when opened locally, else the first one loaded.
-  const runningPort = useRef<number | null>(localPort());
+  const [pending, setPending] = useState<string | null>(null);
 
   /** Saves one setting and reports it beside its control; on failure `restore` puts the control back. */
   async function patch(p: GlobalSettingsPatch, key: string, ok: string, restore?: () => void) {
     // Show the new value while it saves, so a re-render meanwhile can't flip the control back.
     const before = settings.data;
+    setPending(key);
     if (before) settings.set({ ...before, ...p });
     show(null);
     try {
-      settings.set(await api.patchSettings(p));
+      const saved = await api.patchSettings(p);
+      settings.set(saved);
+      if (p.port !== undefined && before && localPort() === before.port && saved.port !== before.port) {
+        const next = new URL(window.location.href);
+        next.port = String(saved.port);
+        next.searchParams.set('dashboardTheme', theme);
+        window.location.replace(next);
+        return;
+      }
+      if (p.detector_model !== undefined || p.use_directml !== undefined || p.index_threads !== undefined) refreshModels();
       show({ key, ok: true, text: ok });
     } catch (e) {
       if (before) settings.set(before);
       show({ key, ok: false, text: `Not saved. ${errorText(e)}` });
       restore?.();
+    } finally {
+      setPending(null);
     }
   }
 
   const s = settings.data;
   if (!s) return <div class="card">{settings.error ? <p class="error">{errorText(settings.error)}</p> : <p class="muted">Loading…</p>}</div>;
-  runningPort.current ??= s.port;
-  const portPending = s.port !== runningPort.current;
-  const guests = `Guests use the next port up (${s.port + 1}) through the public link.`;
+  const busy = pending !== null;
+  const processing = models?.state !== 'gallery_only';
 
   return (
     <div class="settings">
@@ -73,6 +80,7 @@ export function Settings({ version }: { version: string }) {
 
       <section class="card">
         <h2>This computer</h2>
+        {busy && <p role="status">{pending === 'port' ? 'Checking both ports…' : pending === 'expose' ? 'Saving…' : 'Preparing face recognition. This may download model files. Current jobs can continue.'}</p>}
         <div class="two-col">
           <NumberField
             label="Port"
@@ -80,24 +88,24 @@ export function Settings({ version }: { version: string }) {
             value={s.port}
             min={1024}
             max={65534}
-            hint={
-              portPending
-                ? `Dashboard address after restart: http://localhost:${s.port}/admin/. ${guests}`
-                : `The dashboard runs at http://localhost:${s.port}/admin/. ${guests}`
-            }
+            disabled={busy || s.port_locked}
+            hint={s.port_locked
+              ? 'Ports are set by the launch command or deployment. Change them there.'
+              : `Guests use port ${s.port + 1}. Changing ports moves both addresses immediately. Stop any temporary public link first.`}
             note={<SaveNote fb={fb} k="port" />}
-            onCommit={(port, restore) => patch({ port }, 'port', `Port saved. ${RESTART}`, restore)}
+            onCommit={(port, restore) => patch({ port }, 'port', `Dashboard moved to port ${port}. Guests use ${port + 1}.`, restore)}
           />
-          <NumberField
+          {processing && <NumberField
             label="Photos indexed at once (CPU threads)"
             testid="settings-threads"
+            disabled={busy}
             value={s.index_threads}
             min={1}
             max={64}
-            hint="More is faster but leaves less for everything else on this computer."
+            hint="New jobs use this setting. More threads use more CPU and memory."
             note={<SaveNote fb={fb} k="threads" />}
-            onCommit={(index_threads, restore) => patch({ index_threads }, 'threads', `Indexing speed saved. ${RESTART}`, restore)}
-          />
+            onCommit={(index_threads, restore) => patch({ index_threads }, 'threads', 'Indexing speed updated.', restore)}
+          />}
         </div>
         <div class="field">
           <label>
@@ -108,26 +116,31 @@ export function Settings({ version }: { version: string }) {
         </div>
       </section>
 
-      {models?.state !== 'gallery_only' && <section class="card">
+      {processing && <section class="card">
         <h2>Face recognition</h2>
         <div class="field">
+          {models?.state === 'error' && (
+            <button class="btn" disabled={busy} onClick={() => patch({ detector_model: s.detector_model }, 'detector', 'Face recognition ready.')}>
+              Retry face recognition
+            </button>
+          )}
           <label>
             <span>Face finder</span>
             <select
               data-testid="settings-detector"
+              disabled={busy}
               value={s.detector_model}
               onChange={(e) => {
                 const el = e.currentTarget;
                 const was = s.detector_model;
-                void patch({ detector_model: el.value as DetectorModel }, 'detector', `Face finder saved. ${RESTART}`, () => (el.value = was));
+                void patch({ detector_model: el.value as DetectorModel }, 'detector', 'Face finder updated.', () => (el.value = was));
               }}
             >
               <option value="scrfd_10g">Most accurate (finds small and distant faces)</option>
               <option value="scrfd_2_5g">Faster (good for close-up photos)</option>
             </select>
           </label>
-          <small class="hint">After you restart {APP_NAME}, new and changed photos use this face finder. Existing matches stay as they are.</small>
-          <small class="restart-hint">{RESTART_HINT}</small>
+          <small class="hint">New jobs use this face finder. Running jobs and existing matches stay unchanged.</small>
           <SaveNote fb={fb} k="detector" />
         </div>
         <Toggle
@@ -139,17 +152,18 @@ export function Settings({ version }: { version: string }) {
               ? `Faster indexing on most Windows PCs. Currently running on: ${models.provider}.`
               : 'Faster indexing on most Windows PCs. Falls back to the CPU if the graphics card is not supported.'
           }
-          restart
+          disabled={busy}
           note={<SaveNote fb={fb} k="directml" />}
-          onChange={(use_directml, restore) => patch({ use_directml }, 'directml', `Graphics card setting saved. ${RESTART}`, restore)}
+          onChange={(use_directml, restore) => patch({ use_directml }, 'directml', 'Graphics setting applied.', restore)}
         />
-        <ExtraModels settings={s} onChange={settings.set} />
+        <ExtraModels settings={s} disabled={busy} onChange={settings.reload} />
       </section>}
 
       <section class="card">
         <h2>Security</h2>
         <Toggle
           testid="settings-expose-admin"
+          disabled={busy}
           checked={s.expose_admin}
           label="Allow opening this dashboard through the public link"
           hint="Off is safest: the dashboard then only opens on this computer. When on, it still asks for the admin password. Applies as soon as it is saved."
@@ -174,11 +188,12 @@ export function Settings({ version }: { version: string }) {
   );
 }
 
-/** A number input that saves on change and is marked as applying after a restart. */
+/** A number input that saves on change. */
 function NumberField(props: {
   label: string;
   testid: string;
   value: number;
+  disabled?: boolean;
   min: number;
   max: number;
   hint: string;
@@ -199,6 +214,7 @@ function NumberField(props: {
         <input
           type="number"
           data-testid={props.testid}
+          disabled={props.disabled}
           min={props.min}
           max={props.max}
           value={draft ?? props.value}
@@ -224,7 +240,6 @@ function NumberField(props: {
         />
       </label>
       {error ? <small class="error">{error}</small> : <small class="hint">{props.hint}</small>}
-      <small class="restart-hint">{RESTART_HINT}</small>
       {props.note}
     </div>
   );
@@ -235,8 +250,7 @@ function Toggle(props: {
   checked: boolean;
   label: string;
   hint: string;
-  /** Marks the setting as applying after a restart. */
-  restart?: boolean;
+  disabled?: boolean;
   note: ComponentChildren;
   onChange: (v: boolean, restore: () => void) => void;
 }) {
@@ -246,6 +260,7 @@ function Toggle(props: {
         <input
           type="checkbox"
           data-testid={props.testid}
+          disabled={props.disabled}
           checked={props.checked}
           onChange={(e) => {
             const el = e.currentTarget;
@@ -256,7 +271,6 @@ function Toggle(props: {
         <span>
           {props.label}
           <small class="hint">{props.hint}</small>
-          {props.restart && <small class="restart-hint">{RESTART_HINT}</small>}
         </span>
       </label>
       {props.note}

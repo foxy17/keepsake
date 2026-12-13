@@ -24,13 +24,6 @@
 .save-row .save-note {
   margin-top: 0;
 }
-.restart-hint {
-  display: block;
-  margin-top: var(--space-1);
-  color: var(--warn);
-  font-size: var(--text-small);
-  font-weight: 560;
-}
 .threshold-value {
   text-align: center;
 }

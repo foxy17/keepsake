@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use pf_core::api::{IndexState, IndexStatus};
@@ -96,9 +96,9 @@ fn env_from(
         .unwrap()
         .id;
     let calls = Arc::new(AtomicUsize::new(0));
-    let slot: AnalyzerSlot = Arc::new(OnceLock::new());
+    let slot: AnalyzerSlot = Default::default();
     if let Some(analyzer) = make(calls.clone()) {
-        assert!(slot.set(analyzer).is_ok());
+        slot.set(analyzer);
     }
     let registry = SearchRegistry::new();
     let gate = InferenceGate::new();
@@ -108,7 +108,7 @@ fn env_from(
         registry: registry.clone(),
         gate: gate.clone(),
         cache_dir: cache.clone(),
-        threads,
+        threads: threads.into(),
         uploads_dir: root.join("uploads"),
         grader: Default::default(),
     });

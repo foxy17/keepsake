@@ -1259,6 +1259,9 @@ pub struct GlobalSettings {
     pub expose_admin: bool,
     /// The extra models (eyes, quality, smile) are switched on.
     pub extra_models: bool,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port_locked: Option<bool>,
 }
 
 /// Every field is optional; only present fields change.

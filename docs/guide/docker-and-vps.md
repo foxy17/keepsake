@@ -19,7 +19,7 @@ send personal links before turning off All photos. Approved uploads need a separ
 Use Linux x86-64 (AMD or Intel) or ARM64 (Oracle Ampere A1 or AWS Graviton). Check
 `uname -m` for `x86_64` or `aarch64`. Docker chooses the native image. Avoid emulation.
 On a small VM start with gallery-only. On a larger CPU host start at one indexing thread in
-**App settings**, restart and check `docker stats` before raising it. Photo dimensions, album
+**App settings** and check `docker stats` during the next job before raising it. Photo dimensions, album
 size, downloads and concurrent guests all affect memory. Allow space for originals and cached images.
 
 ## Running on a VPS with Docker

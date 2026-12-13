@@ -210,9 +210,17 @@ impl TunnelManager {
     /// `start`, downloading `cloudflared` or waiting for the URL: the download is abandoned
     /// (its partial file deleted), any child is killed, the state ends `Stopped` and this
     /// returns an error.
-    pub async fn start(&self, local_port: u16) -> Result<()> {
-        // Subscribing marks the current value as seen: any later `stop` makes `changed` fire.
-        let mut cancel = self.cancel.subscribe();
+    pub fn start(
+        self: &Arc<Self>,
+        local_port: u16,
+    ) -> impl Future<Output = Result<()>> + Send + 'static {
+        // Subscribe before spawning so Stop also cancels a start waiting to be polled.
+        let cancel = self.cancel.subscribe();
+        let manager = self.clone();
+        async move { manager.start_inner(local_port, cancel).await }
+    }
+
+    async fn start_inner(&self, local_port: u16, mut cancel: watch::Receiver<u64>) -> Result<()> {
         let mut slot = tokio::select! {
             slot = self.process.lock() => slot,
             _ = cancel.changed() => return Err(Error::Net(START_CANCELLED.to_string())),

@@ -106,7 +106,7 @@ pub(crate) fn start(rebuild: &mut Rebuild, cell: &RebuildCell, deps: &IndexerDep
         gate: Arc::clone(&deps.gate),
         cache_dir: deps.cache_dir.clone(),
         uploads_dir: deps.uploads_dir.clone(),
-        threads: deps.threads.max(1),
+        threads: deps.threads(),
         cancel,
         replaced: AtomicU32::new(0),
     });

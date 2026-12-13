@@ -3,8 +3,8 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use pf_core::api::{IndexState, RebuildState, RebuildStatus};
@@ -67,12 +67,12 @@ fn env(threads: usize) -> Env {
         .id;
     let hold = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
-    let slot: AnalyzerSlot = Arc::new(OnceLock::new());
+    let slot: AnalyzerSlot = Default::default();
     let analyzer: Arc<dyn FaceAnalyzer> = Arc::new(HoldingAnalyzer {
         hold: hold.clone(),
         calls: calls.clone(),
     });
-    assert!(slot.set(analyzer).is_ok());
+    slot.set(analyzer);
     let gate = InferenceGate::new();
     let mgr = IndexManager::new(IndexerDeps {
         store: store.clone(),
@@ -80,7 +80,7 @@ fn env(threads: usize) -> Env {
         registry: pf_search::SearchRegistry::new(),
         gate: gate.clone(),
         cache_dir: cache.clone(),
-        threads,
+        threads: threads.into(),
         uploads_dir: tmp.path().join("uploads"),
         grader: Default::default(),
     });

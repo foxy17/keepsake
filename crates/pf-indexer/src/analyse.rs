@@ -63,7 +63,7 @@ pub(crate) fn start(
         store: deps.store.clone(),
         gate: Arc::clone(&deps.gate),
         uploads_dir: deps.uploads_dir.clone(),
-        threads: deps.threads.max(1),
+        threads: deps.threads(),
         cancel,
         analyzer,
         grader,

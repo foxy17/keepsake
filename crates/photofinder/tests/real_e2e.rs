@@ -386,3 +386,111 @@ async fn real_models_end_to_end() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn changing_ports_keeps_the_session_and_rejects_a_busy_guest_port() {
+    fn reserve_pair() -> (TcpListener, TcpListener) {
+        loop {
+            let first = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            if let Some(port) = first.local_addr().unwrap().port().checked_add(1)
+                && let Ok(second) = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            {
+                return (first, second);
+            }
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let old = reserve_pair();
+    let port = old.0.local_addr().unwrap().port();
+    let (dashboard, guest) = reserve_pair();
+    let next = dashboard.local_addr().unwrap().port();
+    let db = data.join("photofinder.db");
+    pf_store::Store::open(&db)
+        .unwrap()
+        .set_setting("port", &port.to_string())
+        .unwrap();
+    drop(old);
+    let server = tokio::spawn(pf_server::run(ServerConfig {
+        data_dir: data.to_owned(),
+        models_dir: data.join("models"),
+        bind: Ipv4Addr::LOCALHOST.into(),
+        port: 0,
+        public_port: 0,
+        open_browser: false,
+        gallery_only: false,
+        fake_analyzer: true,
+        trust_private_proxy: false,
+    }));
+    let admin = client();
+    let api = |p| format!("http://127.0.0.1:{p}/admin/api");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while admin
+        .get(format!("{}/state", api(port)))
+        .send()
+        .await
+        .is_err()
+    {
+        assert!(!server.is_finished() && Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(
+        admin
+            .post(format!("{}/setup", api(port)))
+            .json(&json!({"password":"owner-password"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    drop(dashboard);
+    let change = || {
+        admin
+            .patch(format!("{}/settings", api(port)))
+            .json(&json!({"port":next}))
+            .send()
+    };
+    assert_eq!(
+        change().await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        pf_store::Store::open(&db)
+            .unwrap()
+            .get_setting("port")
+            .unwrap(),
+        Some(port.to_string())
+    );
+    drop(guest);
+    let saved = json_of(change().await.unwrap(), StatusCode::OK).await;
+    assert_eq!(saved["port"], next);
+    let live = json_of(
+        admin
+            .get(format!("{}/tunnel", api(next)))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(live["public_port"], next + 1);
+    assert_eq!(
+        admin
+            .get(format!("{}/state", api(next + 1)))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        pf_store::Store::open(&db)
+            .unwrap()
+            .get_setting("port")
+            .unwrap(),
+        Some(next.to_string())
+    );
+    server.abort();
+    let _ = server.await;
+}
