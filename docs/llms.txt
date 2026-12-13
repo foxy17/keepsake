@@ -5,6 +5,7 @@
 ## Guides
 
 - [Proposed product roadmap and research](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/roadmap.md)
+- [Community research and sources](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/research.md)
 
 - [Building from source](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/building-from-source.md)
 - [Command-line options](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/command-line.md)

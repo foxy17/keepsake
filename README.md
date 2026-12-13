@@ -121,7 +121,7 @@ and moving an event indexed on your PC are in [Docker and a VPS](docs/guide/dock
 
 ## Documentation
 
-[Guide index](docs/index.md) · [Roadmap](docs/roadmap.md) · [Plain-text index](docs/llms.txt)
+[Guide index](docs/index.md) · [Roadmap](docs/roadmap.md) · [Community research](docs/research.md) · [Plain-text index](docs/llms.txt)
 
 - [Hosting an event](docs/guide/hosting-an-event.md): what to do before and on the day,
   choosing what guests see, closing the link on a date, letting guests add photos.

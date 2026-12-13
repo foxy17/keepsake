@@ -12,6 +12,7 @@ exclude_docs: |
 nav:
   - Start here: index.md
   - Product roadmap: roadmap.md
+  - Community research: research.md
   - Run an event:
       - Hosting: guide/hosting-an-event.md
       - People and family links: guide/people-and-families.md

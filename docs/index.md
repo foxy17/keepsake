@@ -20,7 +20,7 @@ uses the photos and analysis you prepared on your computer.
 
 ## Reference
 
-[Product roadmap and research](roadmap.md)
+[Product roadmap](roadmap.md) · [Community research and sources](research.md)
 
 [Commands](guide/command-line.md) · [Troubleshooting](guide/troubleshooting.md) ·
 [Matching](guide/tuning-matching.md) · [Model licence](guide/model-licence.md) ·
