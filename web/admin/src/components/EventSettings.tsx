@@ -2,7 +2,7 @@ import { APP_NAME, type DownloadMode, type EventAdmin, type EventPatch, type Eve
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi } from '../api';
 import { navigate } from '../router';
-import { cleanPath } from '../screens/Events';
+import { BrowseFolder, cleanPath } from '../screens/Events';
 import { Appearance } from './Appearance';
 import { CoverPicker } from './CoverPicker';
 import { Dialog } from '@photofinder/shared/navigation';
@@ -62,7 +62,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
   const { fb, show } = useSaveFeedback();
   const [pendingTheme, setPendingTheme] = useState<EventAdmin['theme'] | null>(null);
   const [threshold, setThreshold] = useState(event.match_threshold);
-  const [dialog, setDialog] = useState<'password' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'password' | 'clear' | 'delete' | null>(null);
   useEffect(() => setThreshold(event.match_threshold), [event.match_threshold]);
 
   const patch: Patch = async (p, key, ok) => {
@@ -117,7 +117,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
                 void saveOrRestore({ status: el.value as EventStatus }, 'status', 'Event status saved.', () => (el.value = event.status));
               }}
             >
-              <option value="open">Open: guests with the password can get in</option>
+              <option value="open">Open: {event.passwordless ? 'anyone with the link can enter' : 'guests with the password can get in'}</option>
               <option value="locked">Locked: no new guests, people already in can stay</option>
               <option value="closed">Closed: nobody can see the photos</option>
             </select>
@@ -233,12 +233,15 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
         <div class="row space">
           <div>
             <strong>Guest password</strong>
-            <p class="muted small">Changing it signs every guest out.</p>
+            <p class="muted small">{event.passwordless ? 'Off. Anyone with the link can enter without a password.' : 'Changing it signs every guest out.'}</p>
             <SaveNote fb={fb} k="password" />
           </div>
           <button class="btn" data-testid="event-password-change" onClick={() => setDialog('password')}>
-            Change password
+            {event.passwordless ? 'Set password' : 'Change password'}
           </button>
+          {!event.passwordless && (
+            <button class="btn danger" onClick={() => setDialog('clear')}>Clear password</button>
+          )}
         </div>
         <hr />
         <div class="row space">
@@ -252,6 +255,18 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
         </div>
       </section>
 
+      {dialog === 'clear' && (
+        <Dialog title="Clear the guest password?" onClose={() => setDialog(null)}>
+          <p>Anyone with the existing link will be able to enter without a password. Current guests will be signed out.</p>
+          <div class="dialog-actions">
+            <button class="btn ghost" onClick={() => setDialog(null)}>Cancel</button>
+            <button class="btn danger" onClick={() => {
+              setDialog(null);
+              void patch({ clear_password: true }, 'password', 'Guest password cleared.');
+            }}>Clear guest password</button>
+          </div>
+        </Dialog>
+      )}
       {dialog === 'password' && (
         <PasswordDialog onClose={() => setDialog(null)} onSave={(pw) => patch({ password: pw }, 'password', 'Guest password changed.')} />
       )}
@@ -298,6 +313,7 @@ function Details({ event, patch, fb }: { event: EventAdmin; patch: Patch; fb: Sa
               onInput={(e) => setFolder(e.currentTarget.value)}
             />
           </label>
+          <BrowseFolder onPick={setFolder} />
           <small class="hint">After changing the folder, run Rescan folder on the Indexing tab.</small>
         </div>
       </div>

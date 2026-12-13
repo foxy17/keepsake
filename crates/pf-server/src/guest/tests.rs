@@ -410,6 +410,28 @@ async fn enter_sets_scoped_cookie_and_logs() {
 }
 
 #[tokio::test]
+async fn passwordless_entry_keeps_the_slug_and_name_requirement() {
+    let fx = fixture().await;
+    fx.update(
+        &fx.a,
+        EventUpdate {
+            password_hash: Some(crate::auth::PASSWORDLESS.into()),
+            ..Default::default()
+        },
+    );
+    let event = body_json(get(&fx.app.public, "/e/alpha/api/event", None).await).await;
+    assert_eq!(event["passwordless"], true);
+    assert_eq!(
+        error_code(enter(&fx.app.public, "alpha", "", "").await).await,
+        "name_required"
+    );
+    assert_eq!(
+        enter(&fx.app.public, "alpha", "Mia", "").await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn enter_wrong_password_401_and_logged() {
     let fx = fixture().await;
     let resp = enter(&fx.app.local, "alpha", "Mallory", "nope").await;

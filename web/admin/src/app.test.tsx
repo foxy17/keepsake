@@ -94,6 +94,18 @@ describe('auth', () => {
 });
 
 describe('events', () => {
+  it('keeps the current photo path when the Windows picker is cancelled', async () => {
+    const pickFolder = vi.fn().mockResolvedValueOnce('D:\\Photos\\Party').mockResolvedValueOnce(null);
+    show(mockAdminApi({ pickFolder }));
+    const input = await screen.findByTestId<HTMLInputElement>('event-create-folder');
+    fireEvent.click(screen.getByRole('button', { name: 'Browse folders…' }));
+    await waitFor(() => expect(input.value).toBe('D:\\Photos\\Party'));
+    fireEvent.click(screen.getByRole('button', { name: 'Browse folders…' }));
+    await screen.findByRole('button', { name: 'Browse folders…' });
+    expect(input.value).toBe('D:\\Photos\\Party');
+    expect(pickFolder).toHaveBeenCalledTimes(2);
+  });
+
   it('creates an event and shows it in the list', async () => {
     const api = mockAdminApi();
     const create = vi.spyOn(api, 'createEvent');
@@ -632,6 +644,18 @@ describe('event settings', () => {
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { cover_photo_id: 7 }));
     fireEvent.click(await within(picker).findByTestId('cover-remove'));
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { cover_photo_id: null }));
+  });
+
+  it('only clears a guest password after explicit confirmation', async () => {
+    const api = mockAdminApi();
+    const patch = vi.spyOn(api, 'patchEvent');
+    show(api, '#/events/1');
+    await openTab('settings');
+    fireEvent.click(await screen.findByText('Clear password'));
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Clear guest password'));
+    expect(await screen.findByText('Set password')).toBeTruthy();
+    expect(patch).toHaveBeenCalledWith(1, { clear_password: true });
   });
 
   it('confirms before changing the password and before deleting', async () => {

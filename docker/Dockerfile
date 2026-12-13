@@ -67,7 +67,7 @@ RUN --mount=type=cache,id=keepsake-cargo-registry-$TARGETPLATFORM,target=/usr/lo
     --mount=type=cache,id=keepsake-ort-$TARGETPLATFORM,target=/root/.cache/ort.pyke.io \
     --mount=type=cache,id=keepsake-target-$TARGETPLATFORM,target=/src/target \
     cargo build --release --locked -p photofinder \
-    && install -m 0755 target/release/photofinder /usr/local/bin/photofinder
+    && install -m 0755 target/release/Keepsake /usr/local/bin/photofinder
 
 # ---- Stage 3: runtime -------------------------------------------------------------------
 # Same Debian release as the build stage, so the glibc and libstdc++ the binary was linked

@@ -74,7 +74,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
     else if (name.trim().length > NAME_MAX) problems.name = 'That name is too long.';
     if (event.require_contact && !contact.trim()) problems.contact = 'Please enter a phone number or email.';
     else if (contact.trim().length > CONTACT_MAX) problems.contact = 'That phone number or email is too long.';
-    if (!password) problems.password = 'Please enter the event password.';
+    if (!event.passwordless && !password) problems.password = 'Please enter the event password.';
     setInvalid(problems);
     const first = (['name', 'contact', 'password'] as Field[]).find((f) => problems[f]);
     if (first) {
@@ -85,7 +85,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
     setBusy(true);
     try {
       // A link visitor fills in the same form; the link only rides along.
-      const session = await api.enter({ name: name.trim(), contact: contact.trim() || null, password, ...(link ? { link } : {}) });
+      const session = await api.enter({ name: name.trim(), contact: contact.trim() || null, password: event.passwordless ? '' : password, ...(link ? { link } : {}) });
       onEntered(session);
     } catch (err) {
       setBusy(false);
@@ -193,7 +193,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
                 />
                 {fieldError('contact')}
               </div>
-              <div class="field">
+              {!event.passwordless && <div class="field">
                 <label for="f-password">Event password</label>
                 <input
                   {...fieldProps('password')}
@@ -204,7 +204,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
                   onInput={input('password', setPassword)}
                 />
                 {fieldError('password')}
-              </div>
+              </div>}
               {error && (
                 <p class="alert" role="alert" data-testid="enter-error">
                   {error}

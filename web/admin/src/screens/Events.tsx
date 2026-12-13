@@ -82,6 +82,36 @@ function EventCard({ ev }: { ev: EventAdmin }) {
   );
 }
 
+export function BrowseFolder({ onPick }: { onPick: (path: string) => void }) {
+  const { pickFolder } = useApi();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!pickFolder) return null;
+
+  async function browse() {
+    if (!pickFolder || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const path = await pickFolder();
+      if (path) onPick(path);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <button class="btn" type="button" disabled={busy} onClick={browse}>
+        {busy ? 'Choosing folder…' : 'Browse folders…'}
+      </button>
+      {error && <p class="error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function CreateEvent({ onCreated }: { onCreated: (ev: EventAdmin) => void }) {
   const api = useApi();
   const [name, setName] = useState('');
@@ -139,7 +169,8 @@ function CreateEvent({ onCreated }: { onCreated: (ev: EventAdmin) => void }) {
             onInput={(e) => setFolder(e.currentTarget.value)}
           />
         </label>
-        <small class="hint">Tip: in File Explorer, right-click the folder and choose "Copy as path", then paste here. Your photos are never moved or changed.</small>
+        <BrowseFolder onPick={setFolder} />
+        <small class="hint">You can paste a path from File Explorer using "Copy as path". Your photos are never moved or changed.</small>
       </div>
       <div class="field">
         <label>

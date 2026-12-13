@@ -120,6 +120,9 @@ pub struct EventPublic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub link_ok: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub passwordless: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -196,6 +199,9 @@ pub struct PhotosQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub show_hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ungrouped: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -329,6 +335,9 @@ pub struct EventAdmin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unanalysed_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub passwordless: Option<bool>,
 }
 
 /// How strictly a feature groups or hides: `Strict` groups and hides least, `Loose` most.
@@ -473,6 +482,8 @@ pub struct EventPatch {
     pub photo_dir: Option<String>,
     #[ts(optional)]
     pub password: Option<String>,
+    #[ts(optional)]
+    pub clear_password: Option<bool>,
     #[serde(
         default,
         deserialize_with = "double_option",

@@ -6,7 +6,7 @@ import { defineConfig } from '@playwright/test';
  *   npm --prefix web/e2e test               every test except the public-link (tunnel) one
  *   npm --prefix web/e2e run test:tunnel    only the public-link test (needs internet)
  *
- * global-setup.ts starts target/release/photofinder.exe on ports 8480 (dashboard) and
+ * global-setup.ts starts target/release/Keepsake.exe on ports 8480 (dashboard) and
  * 8481 (guests) with a fresh data folder and stops it afterwards. Build it first with
  * `pwsh scripts/build.ps1`.
  */

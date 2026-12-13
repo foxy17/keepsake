@@ -91,6 +91,7 @@ pub(super) fn collapse(
     mode: CleanupMode,
     own: bool,
     show_hidden: bool,
+    ungrouped: bool,
 ) -> Collapsed {
     let all_count = to_u32(rows.len());
     let hiding = mode == CleanupMode::CollapseHide && !own;
@@ -117,7 +118,7 @@ pub(super) fn collapse(
     if !show_hidden {
         rows.retain(|r| !r.hidden);
     }
-    if mode == CleanupMode::Off {
+    if ungrouped || mode == CleanupMode::Off {
         return Collapsed {
             tiles: rows.into_iter().map(|r| tile(vec![r])).collect(),
             hidden_count,
@@ -227,7 +228,13 @@ mod tests {
     fn off_changes_nothing() {
         for own in [false, true] {
             for show_hidden in [false, true] {
-                let c = collapse(burst_rows(&[4, 5]), CleanupMode::Off, own, show_hidden);
+                let c = collapse(
+                    burst_rows(&[4, 5]),
+                    CleanupMode::Off,
+                    own,
+                    show_hidden,
+                    false,
+                );
                 assert_eq!(
                     shape(&c),
                     (1..=5).map(|id| (id, false, vec![])).collect::<Vec<_>>(),
@@ -241,7 +248,7 @@ mod tests {
     #[test]
     fn a_burst_becomes_one_tile_led_by_its_best_frame() {
         for mode in [CleanupMode::Collapse, CleanupMode::CollapseHide] {
-            let c = collapse(burst_rows(&[]), mode, false, false);
+            let c = collapse(burst_rows(&[]), mode, false, false, false);
             assert_eq!(
                 shape(&c),
                 [
@@ -257,14 +264,26 @@ mod tests {
 
     #[test]
     fn hidden_shots_leave_and_are_counted() {
-        let c = collapse(burst_rows(&[4, 5]), CleanupMode::CollapseHide, false, false);
+        let c = collapse(
+            burst_rows(&[4, 5]),
+            CleanupMode::CollapseHide,
+            false,
+            false,
+            false,
+        );
         assert_eq!(
             shape(&c),
             [(1, false, vec![]), (3, false, vec![(2, false)])]
         );
         assert_eq!((c.hidden_count, c.all_count), (2, 5));
 
-        let c = collapse(burst_rows(&[4, 5]), CleanupMode::CollapseHide, false, true);
+        let c = collapse(
+            burst_rows(&[4, 5]),
+            CleanupMode::CollapseHide,
+            false,
+            true,
+            false,
+        );
         assert_eq!(
             shape(&c),
             [
@@ -280,7 +299,7 @@ mod tests {
     fn own_matches_collapse_but_never_hide() {
         for mode in [CleanupMode::Collapse, CleanupMode::CollapseHide] {
             for show_hidden in [false, true] {
-                let c = collapse(burst_rows(&[4, 5]), mode, true, show_hidden);
+                let c = collapse(burst_rows(&[4, 5]), mode, true, show_hidden, false);
                 assert_eq!(
                     shape(&c),
                     [
@@ -303,6 +322,7 @@ mod tests {
                 CleanupMode::Collapse,
                 false,
                 show_hidden,
+                false,
             );
             assert_eq!(
                 shape(&c),
@@ -328,14 +348,14 @@ mod tests {
                 row(6, None, false, 0.5, false),
             ]
         };
-        let c = collapse(rows(), CleanupMode::CollapseHide, false, false);
+        let c = collapse(rows(), CleanupMode::CollapseHide, false, false, false);
         assert_eq!(
             shape(&c),
             [(1, false, vec![]), (4, false, vec![]), (6, false, vec![])]
         );
         assert_eq!((c.hidden_count, c.all_count), (2, 5));
 
-        let c = collapse(rows(), CleanupMode::CollapseHide, false, true);
+        let c = collapse(rows(), CleanupMode::CollapseHide, false, true, false);
         assert_eq!(
             shape(&c),
             [
@@ -351,7 +371,7 @@ mod tests {
             row(2, Some(10), false, 0.5, true),
             row(4, Some(10), false, 0.5, true),
         ];
-        let c = collapse(tied, CleanupMode::CollapseHide, false, false);
+        let c = collapse(tied, CleanupMode::CollapseHide, false, false, false);
         assert_eq!(shape(&c), [(2, false, vec![])]);
         assert_eq!(c.hidden_count, 1);
     }
@@ -367,7 +387,7 @@ mod tests {
             row(5, None, false, 0.5, false),
         ];
         for mode in [CleanupMode::Collapse, CleanupMode::CollapseHide] {
-            let c = collapse(rows.clone(), mode, true, false);
+            let c = collapse(rows.clone(), mode, true, false, false);
             assert_eq!(
                 shape(&c),
                 [
@@ -388,7 +408,7 @@ mod tests {
             row(2, Some(1), false, 0.7, false),
             row(3, Some(1), false, 0.4, false),
         ];
-        let c = collapse(rows, CleanupMode::Collapse, false, false);
+        let c = collapse(rows, CleanupMode::Collapse, false, false, false);
         assert_eq!(shape(&c), [(2, false, vec![(1, false), (3, false)])]);
         let unscored: Vec<ListRow> = (1..=2)
             .map(|id| ListRow {
@@ -396,7 +416,7 @@ mod tests {
                 ..row(id, Some(1), false, 0.0, false)
             })
             .collect();
-        let c = collapse(unscored, CleanupMode::Collapse, false, false);
+        let c = collapse(unscored, CleanupMode::Collapse, false, false, false);
         assert_eq!(shape(&c), [(1, false, vec![(2, false)])]);
     }
 
@@ -405,7 +425,7 @@ mod tests {
         for mode in MODES {
             for own in [false, true] {
                 let leads = |show_hidden| {
-                    collapse(burst_rows(&[3, 5]), mode, own, show_hidden)
+                    collapse(burst_rows(&[3, 5]), mode, own, show_hidden, false)
                         .tiles
                         .iter()
                         .filter(|t| !t.lead_hidden)
@@ -419,7 +439,13 @@ mod tests {
 
     #[test]
     fn items_nest_one_level_with_scores_and_marks() {
-        let c = collapse(burst_rows(&[4, 5]), CleanupMode::CollapseHide, false, true);
+        let c = collapse(
+            burst_rows(&[4, 5]),
+            CleanupMode::CollapseHide,
+            false,
+            true,
+            false,
+        );
         let score_of = |id: PhotoId| (id != 2).then_some(id as f32);
         let items: Vec<PhotoItem> = c.tiles.iter().map(|t| to_item(t, &score_of)).collect();
         assert_eq!(

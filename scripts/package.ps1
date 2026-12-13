@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Builds PhotoFinder and assembles the Windows download: dist\photofinder-windows-x64\
-    (plus dist\photofinder-windows-x64.zip).
+    Builds Keepsake and assembles the Windows download: dist\Keepsake-windows-x64\
+    (plus dist\Keepsake-windows-x64.zip).
 
 .DESCRIPTION
-    Runs scripts\build.ps1, then copies into dist\photofinder-windows-x64\:
-      - photofinder.exe (the web front ends are embedded in it)
+    Runs scripts\build.ps1, then copies into dist\Keepsake-windows-x64\:
+      - Keepsake.exe (the web front ends are embedded in it)
       - heif.dll and libde265.dll (HEIC support, LGPL-3.0, shipped as separate DLLs so they
         can be replaced), from the vcpkg install made by scripts\setup-libheif.ps1. They are
         copied from vcpkg here as well as by build.ps1, so -SkipBuild works after a plain
@@ -20,13 +20,11 @@
         "Microsoft Visual C++ Redistributable". Windows 10/11 already include the universal
         CRT (api-ms-win-crt-*).
       - licenses\libheif.txt and licenses\libde265.txt (the vcpkg copyright files),
-        THIRD-PARTY-NOTICES.md and README.md
-      - the user guide the README links to, docs\guide\*.md, and the README's banner,
-        docs\images\keepsake-banner.png
+        THIRD-PARTY-NOTICES.md
     Then it checks that:
       - every DLL a shipped binary needs is either shipped or part of Windows,
       - no shipped file is named like x265, x264 or aom (GPL or unneeded codecs),
-      - `photofinder.exe formats`, run from the package folder with PATH set to System32
+      - `Keepsake.exe formats`, run from the package folder with PATH set to System32
         only, exits 0 and prints "HEIC: yes" ("HEIC: no (not included ...)" with -NoHeic),
     and zips the folder.
 
@@ -50,7 +48,7 @@ Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'heic-dlls.ps1')
-$name = 'photofinder-windows-x64'
+$name = 'Keepsake-windows-x64'
 $dist = Join-Path $root 'dist'
 $out = Join-Path $dist $name
 $zip = Join-Path $dist "$name.zip"
@@ -61,7 +59,7 @@ if (-not $SkipBuild) {
     & (Join-Path $PSScriptRoot 'build.ps1') -NoHeic:$NoHeic
 }
 
-$exe = Join-Path $release 'photofinder.exe'
+$exe = Join-Path $release 'Keepsake.exe'
 if (-not (Test-Path $exe)) {
     throw "$exe not found. Run scripts\build.ps1 first."
 }
@@ -132,18 +130,6 @@ foreach ($dll in $crtNeeded | Sort-Object -Unique) {
     Copy-RealFile (Join-Path $vs.Crt $dll) $out
 }
 
-Copy-Item (Join-Path $root 'README.md') $out
-Write-Host '  README.md'
-# The README links to the user guide in docs\guide and shows the banner from docs\images; keep
-# the same folders so those relative links work in the unzipped folder.
-$guide = Join-Path $out 'docs\guide'
-New-Item -ItemType Directory -Force $guide | Out-Null
-Copy-Item (Join-Path $root 'docs\guide\*.md') $guide
-Write-Host '  docs\guide\*.md'
-$images = Join-Path $out 'docs\images'
-New-Item -ItemType Directory -Force $images | Out-Null
-Copy-Item (Join-Path $root 'docs\images\keepsake-banner.png') $images
-Write-Host '  docs\images\keepsake-banner.png'
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $out
 Write-Host '  THIRD-PARTY-NOTICES.md'
 if (-not $NoHeic) {
@@ -188,12 +174,12 @@ Write-Host '  OK'
 
 # The package must run on its own: only Windows' own folder on PATH, nothing from vcpkg,
 # Visual Studio or the build folder.
-Write-Host '==> photofinder.exe formats (PATH = System32 only)' -ForegroundColor Cyan
+Write-Host '==> Keepsake.exe formats (PATH = System32 only)' -ForegroundColor Cyan
 $expected = if ($NoHeic) { 'HEIC: no (not included in this build)' } else { 'HEIC: yes' }
 $savedPath = $env:Path
 try {
     $env:Path = Join-Path $env:SystemRoot 'System32'
-    $formats = & (Join-Path $out 'photofinder.exe') formats 2>&1 | Out-String
+    $formats = & (Join-Path $out 'Keepsake.exe') formats 2>&1 | Out-String
     $code = $LASTEXITCODE
 }
 finally {
@@ -201,7 +187,7 @@ finally {
 }
 $formats.TrimEnd() -split "`r?`n" | ForEach-Object { Write-Host "  $_" }
 if ($code -ne 0 -or -not $formats.Contains($expected)) {
-    throw "photofinder.exe formats failed (exit code $code); expected `"$expected`"."
+    throw "Keepsake.exe formats failed (exit code $code); expected `"$expected`"."
 }
 
 Compress-Archive -Path $out -DestinationPath $zip -CompressionLevel Optimal

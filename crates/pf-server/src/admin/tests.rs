@@ -637,6 +637,7 @@ async fn every_route_requires_admin_session() {
     let id = ev.id;
     let routes: Vec<(&str, String, Option<Value>)> = vec![
         ("POST", "/logout".into(), None),
+        ("POST", "/pick-folder".into(), None),
         ("GET", "/events".into(), None),
         (
             "POST",
@@ -1155,6 +1156,11 @@ async fn patch_clamps_threshold_and_validates_cover() {
     )
     .await;
     assert_eq!(e["cover_photo_id"], a_photo);
+    let cleared = expect_json(patch(json!({"clear_password": true})).await, StatusCode::OK).await;
+    assert_eq!(cleared["passwordless"], true);
+    let protected = expect_json(patch(json!({"password": "new"})).await, StatusCode::OK).await;
+    assert_eq!(protected["slug"], cleared["slug"]);
+    assert!(protected.get("passwordless").is_none());
     let e = expect_json(patch(json!({"theme": "blush"})).await, StatusCode::OK).await;
     assert_eq!(e["theme"], "blush");
     expect_error(

@@ -237,7 +237,8 @@ export function App({ api }: { api: GuestApi | null }) {
     if (e.status === 401) {
       clearThumbs();
       setSignedOut(signedOutNotice(e));
-      setView({ kind: 'landing' });
+      if (e.code === 'password_changed') void load();
+      else setView({ kind: 'landing' });
       return true;
     }
     if (e.code === 'event_closed') {
@@ -356,7 +357,7 @@ export function App({ api }: { api: GuestApi | null }) {
         api={guestApi}
         event={ev}
         initialName={guestName}
-        notice={signedOut}
+        notice={ev.passwordless && signedOut === PASSWORD_CHANGED ? SIGN_IN_AGAIN : signedOut}
         link={linkToken.current}
         onExpired={() => void load()}
         onLinkGone={() => setView({ kind: 'message', text: LINK_GONE, continueLink: true })}

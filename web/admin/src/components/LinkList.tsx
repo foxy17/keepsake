@@ -163,7 +163,7 @@ export function LinkList({ event, kind, targetId, share }: LinkListProps) {
     <div class="people-links">
       <h3>Share link</h3>
       <p class="muted small">
-        Guests who open a share link see these photos after the event password, with no selfie needed.
+        Guests who open a share link see these photos after signing in, with no selfie needed.
       </p>
       {!!share.error && !share.links && <p class="error">{errorText(share.error)}</p>}
       {links.length > 0 && (

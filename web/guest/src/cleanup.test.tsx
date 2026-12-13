@@ -109,6 +109,20 @@ afterEach(() => {
 });
 
 describe('cleanup in the gallery', () => {
+  it('remembers when a guest turns off grouping and lets them turn it back on', async () => {
+    const { api } = cleanupApi({
+      photos: async ({ ungrouped }) => ungrouped ? page(MINE_IDS.map((id) => tile(id)), { all_count: 6 }) : MINE,
+    });
+    show(api);
+    fireEvent.click(await screen.findByText('Group similar photos'));
+    await waitFor(() => expect(shownIds()).toEqual(MINE_IDS));
+    cleanup();
+    show(api);
+    await waitFor(() => expect(shownIds()).toEqual(MINE_IDS));
+    fireEvent.click(screen.getByText('Group similar photos'));
+    await waitFor(() => expect(shownIds()).toEqual([1, 4, 5]));
+  });
+
   it('a burst is one tile until it is opened', async () => {
     const { api } = cleanupApi();
     show(api);

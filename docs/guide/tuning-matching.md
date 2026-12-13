@@ -47,7 +47,7 @@ labelling.
    and press Enter) and run (Keepsake must have downloaded its models once):
 
    ```
-   photofinder.exe eval folder --photos "C:\KeepsakeEval\photos" --labels "C:\KeepsakeEval\labels.json"
+   Keepsake.exe eval folder --photos "C:\KeepsakeEval\photos" --labels "C:\KeepsakeEval\labels.json"
    ```
 
    Options: `--thresholds 0.20:0.60:0.02` (the values to try), `--provider cpu|directml|both`
@@ -61,5 +61,5 @@ labelling.
    few extra ones. Remember that "show more" lets a guest go 0.06 below the slider, and that
    a full event has many more faces than your test folder, so leave some margin.
 
-`photofinder.exe eval lfw …` runs the same check on the public LFW face dataset; it is a
+`Keepsake.exe eval lfw …` runs the same check on the public LFW face dataset; it is a
 sanity check for developers.

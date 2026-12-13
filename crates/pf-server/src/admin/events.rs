@@ -47,6 +47,7 @@ async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
         download_mode: ev.download_mode,
         require_contact: ev.require_contact,
         theme: ev.theme,
+        passwordless: (ev.password_hash == crate::auth::PASSWORDLESS).then_some(true),
         created_at: ev.created_at,
         photo_count: counts.photos,
         face_count: counts.faces,
@@ -255,12 +256,18 @@ pub(crate) async fn patch(
         Some(t) => Some(t.clamp(THRESHOLD_MIN, THRESHOLD_MAX)),
         None => None,
     };
-    let password_hash = match p.password {
-        Some(pw) => {
+    let password_hash = match (p.clear_password.unwrap_or(false), p.password) {
+        (true, Some(_)) => {
+            return Err(invalid(
+                "Choose either a new password or clear the password.",
+            ));
+        }
+        (true, None) => Some(crate::auth::PASSWORDLESS.to_owned()),
+        (false, Some(pw)) => {
             check_guest_password(&pw)?;
             Some(hash_password(pw).await?)
         }
-        None => None,
+        (false, None) => None,
     };
     let password_changed = password_hash.is_some();
     let update = EventUpdate {

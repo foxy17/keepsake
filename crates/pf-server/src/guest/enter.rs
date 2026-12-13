@@ -64,9 +64,11 @@ pub(super) async fn enter(
     let window = Duration::from_secs(FAIL_WINDOW_SECS);
     // Held until the attempt is counted, so parallel guesses cannot all pass the check first.
     let _attempt = AttemptLock::acquire(&key).await;
-    if let Some(retry) = state
-        .limiter
-        .blocked(&key, PW_FAIL_LIMIT, window, Instant::now())
+    let passwordless = ev.password_hash == crate::auth::PASSWORDLESS;
+    if !passwordless
+        && let Some(retry) = state
+            .limiter
+            .blocked(&key, PW_FAIL_LIMIT, window, Instant::now())
     {
         return Err(network_blocked(retry));
     }
@@ -102,7 +104,7 @@ pub(super) async fn enter(
         ));
     }
 
-    if !verify_limited(req.password, ev.password_hash.clone()).await {
+    if !passwordless && !verify_limited(req.password, ev.password_hash.clone()).await {
         let _ = state
             .limiter
             .hit(&key, PW_FAIL_LIMIT, window, Instant::now());

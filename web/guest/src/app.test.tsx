@@ -642,7 +642,7 @@ describe('gallery', () => {
       return null;
     });
     useFakeClock();
-    render(<App api={mockGuestApi({ ...withEvent(signedIn), heartbeat, photos: async () => page([1]) })} />);
+    render(<App api={mockGuestApi({ event: async () => refuse ? baseEvent : { ...baseEvent, ...signedIn }, heartbeat, photos: async () => page([1]) })} />);
     await advance(0);
     expect(screen.getAllByTestId('photo-tile')).toHaveLength(1);
     refuse = true;

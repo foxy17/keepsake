@@ -76,6 +76,9 @@ pub async fn hash_password(pw: String) -> ApiResult<String> {
     .map_err(ApiError::internal)?
 }
 
+/// Explicit opt-out marker. Empty or malformed hashes still fail authentication.
+pub(crate) const PASSWORDLESS: &str = "guest-access-without-password";
+
 /// False for a wrong password or an unparseable hash.
 pub async fn verify_password(pw: String, hash: String) -> bool {
     use argon2::{Argon2, PasswordVerifier};

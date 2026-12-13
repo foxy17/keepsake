@@ -38,18 +38,18 @@ export function QrCode({ value, label }: { value: string; label?: string }) {
   );
 }
 
-/** A PNG data URL of the QR code, for printing on table cards. */
-export function qrPngDataUrl(value: string, px = 1024): string {
+/** Render the QR code, for printing on table cards. */
+export function qrCanvas(value: string, px = 1024): HTMLCanvasElement {
   const m = matrix(value);
   const size = m.length + QUIET * 2;
   const cell = Math.max(1, Math.floor(px / size));
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = cell * size;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
+  if (!ctx) throw new Error('Cannot draw QR code');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#000';
   m.forEach((row, r) => row.forEach((dark, c) => dark && ctx.fillRect((c + QUIET) * cell, (r + QUIET) * cell, cell, cell)));
-  return canvas.toDataURL('image/png');
+  return canvas;
 }

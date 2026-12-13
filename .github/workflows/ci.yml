@@ -163,10 +163,10 @@ jobs:
       - name: cargo test -p pf-imaging (HEIC on MSVC)
         run: cargo test -p pf-imaging --release --locked
 
-      # Copies photofinder.exe, heif.dll, libde265.dll, DirectML.dll, the C++ runtime and the
+      # Copies Keepsake.exe, heif.dll, libde265.dll, DirectML.dll, the C++ runtime and the
       # licence files into dist/. Fails if a shipped binary imports a DLL that is neither
       # shipped nor part of Windows, if anything named like x265/x264/aom would ship, or if
-      # `photofinder.exe formats` (PATH = System32 only) does not report "HEIC: yes".
+      # `Keepsake.exe formats` (PATH = System32 only) does not report "HEIC: yes".
       - name: Package
         shell: pwsh
         run: ./scripts/package.ps1 -SkipBuild

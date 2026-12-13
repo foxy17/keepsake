@@ -153,6 +153,7 @@ describe('analyse photos', () => {
 describe('analyse line', () => {
   it('covers every state', () => {
     expect(analyseLine(analysis({}))).toBeNull();
+    expect(analyseLine(analysis({ state: 'done' }))).toBe('No photos needed analysis on the last run. See results in the Photos tab.');
     expect(analyseLine(analysis({ state: 'running', total: 3000, done: 1200 }))).toBe('Analysing photos… 1,200 of 3,000');
     expect(analyseLine(analysis({ state: 'done', total: 3000, done: 3000, skipped: 0 }))).toBe('Analysed 3,000, skipped 0.');
     expect(analyseLine(analysis({ state: 'cancelled', total: 300, done: 120 }))).toBe('Analysis stopped · 120 of 300 done');

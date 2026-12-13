@@ -20,6 +20,7 @@ async function show(api: AdminApi) {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('SharePanel link states', () => {
@@ -79,6 +80,21 @@ describe('SharePanel link states', () => {
 });
 
 describe('SharePanel invite', () => {
+  it('shares a PNG with the public link and acknowledges the link', async () => {
+    const share = vi.fn(async (_data: ShareData) => {});
+    vi.stubGlobal('navigator', { canShare: () => true, share });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect() {} } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['png'])));
+    const api = mockAdminApi({ tunnel: async () => RUNNING });
+    const ack = vi.spyOn(api, 'tunnelAck');
+    await show(api);
+    fireEvent.click(await screen.findByText('Share QR image'));
+    await waitFor(() => expect(ack).toHaveBeenCalled());
+    const data = share.mock.calls[0][0];
+    expect(data.text).toBe(screen.getByTestId('share-link').textContent);
+    expect(data.files?.[0].type).toBe('image/png');
+  });
+
   it('explains what each output includes', async () => {
     await show(mockAdminApi({ tunnel: async () => RUNNING }));
     const input = await screen.findByLabelText('Optional guest password');

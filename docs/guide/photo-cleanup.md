@@ -30,7 +30,8 @@ rather than "Closed".
 - **Photos indexed before** this version of Keepsake are not analysed, and photos indexed
   before you turned the extra models on lack the eye, quality and smile readings. Open the
   event's **Indexing** tab and click **Analyse photos**.
-  It goes through the photos again without changing them or the faces already found. Guests
+  It checks photos missing analysis or newly enabled readings. Zero analysed can mean
+  everything is current. It works without changing them or the faces already found. Guests
   can keep using the gallery while it runs.
 - In the event's **Event settings** tab, **Background faces** sets how small a face must be,
   compared with the largest face in the photo, to count as background. **Cleanup strictness**
@@ -51,6 +52,9 @@ guests see of bursts and weak shots:
   the weak shots are hidden. A frame of a burst is hidden when someone the photo is of has
   closed eyes or a badly blurred face and it scores well below the best frame. A photo on its
   own is hidden only when every face it is of is badly blurred. A burst never disappears whole.
+
+Guests can turn **Group similar photos** off and back on when grouping is enabled.
+Their browser remembers the choice. Hidden shots stay hidden.
 
 Things to know:
 

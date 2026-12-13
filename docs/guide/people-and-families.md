@@ -61,7 +61,7 @@ wedding photos.
 A person's page can make a link to that person's photos. Click **Create link** under **Share
 link**. The link is the event's address with a code at the end (`/e/<event>/?k=…`). With the
 public link running, **Copy** puts the full address on the clipboard; without it the page shows
-only the part after the address. Whoever opens the link types their name and the event password,
+only the part after the address. Whoever opens the link types their name and, if set, the event password,
 and then sees that person's photos straight away, with no selfie. They can still take a selfie
 for their own photos, and browse All photos if you allow it. Someone who already joined the
 album in the same browser gets the link's photos as soon as they open it, without typing the

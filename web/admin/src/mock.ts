@@ -525,6 +525,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     async events() {
       return clone(events);
     },
+    pickFolder: async () => 'C:\\Users\\owner\\Pictures',
     async createEvent(body) {
       if (!body.name.trim()) throw new ApiError(422, 'name_required', 'name required');
       if (!body.photo_dir.trim() || /missing|nowhere/i.test(body.photo_dir)) {
@@ -570,8 +571,8 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     },
     async patchEvent(id, patch) {
       const e = eventById(id);
-      const { password, features, ...rest } = patch;
-      void password;
+      const { password, clear_password, features, ...rest } = patch;
+      if (clear_password || password) e.passwordless = !!clear_password;
       if (features) e.features = { ...e.features, ...features };
       if (rest.match_threshold !== undefined) rest.match_threshold = Math.min(0.6, Math.max(0.25, rest.match_threshold));
       if (rest.cover_photo_id != null && excludedOf(id).has(rest.cover_photo_id)) {

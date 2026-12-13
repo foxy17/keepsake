@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds PhotoFinder: the two web front ends, then the release `photofinder` binary.
+    Builds Keepsake: the two web front ends, then the release `Keepsake` binary.
 
 .DESCRIPTION
     1. npm --prefix web ci           (clean install of the web dependencies)
@@ -8,10 +8,10 @@
     3. cargo build --release -p photofinder
                                      (embeds both dist folders into the binary)
     4. copies heif.dll and libde265.dll (HEIC support) from the vcpkg install next to the exe,
-       so target\release\photofinder.exe runs as is (the Playwright tests start it directly).
+       so target\release\Keepsake.exe runs as is (the Playwright tests start it directly).
 
     The web build must come first: the binary embeds whatever is in the dist folders when
-    it is compiled. Output: target\release\photofinder.exe (or $env:CARGO_TARGET_DIR\release).
+    it is compiled. Output: target\release\Keepsake.exe (or $env:CARGO_TARGET_DIR\release).
 
     HEIC support needs libheif from vcpkg: run scripts\setup-libheif.ps1 once (it sets
     VCPKG_ROOT).
@@ -85,4 +85,4 @@ else {
     Copy-HeicDlls -Destination $release
 }
 
-Write-Host "Built $(Join-Path $release 'photofinder.exe')" -ForegroundColor Green
+Write-Host "Built $(Join-Path $release 'Keepsake.exe')" -ForegroundColor Green

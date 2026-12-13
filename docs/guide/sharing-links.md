@@ -24,9 +24,12 @@ Things to know:
 - **The link only works while the black Keepsake window is open** and your computer is
   awake and online. Turn off sleep while guests are using it
   (Settings > System > Power & battery > Screen and sleep).
-- **Guests still need the event password.** Each event has its own password, and one
-  event's password never opens another. If you type the password in the Sharing tab, the QR
-  code and invite message include it, so guests get in with one tap.
+- **Event settings → Clear password** signs current guests out and lets anyone with the
+  existing link enter without a password. You can set a new password later. Guest name
+  and contact requirements still apply.
+- **Share QR image** opens your device's share menu where supported. **Download QR image**
+  saves a PNG you can send or print. If you enter a password in Sharing, the QR code and
+  invite include it. Only send them to people who should have access.
 - **It takes about a hundred guests opening the gallery at once.** Cloudflare's free quick
   tunnels are meant for testing and turn away anything beyond about 200 requests in flight.
   Each phone loads a screen of thumbnails in one request, so the free link takes on the order

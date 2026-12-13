@@ -4,7 +4,7 @@ import { formatAgo, formatRate } from '../lib/format';
 import { Where } from '../components/Where';
 
 export const PAGE_LABEL: Record<GuestPage, string> = {
-  landing: 'Entering the password',
+  landing: 'Signing in',
   selfie: 'Taking a selfie',
   mine: 'Their photos',
   all: 'All photos',

@@ -18,9 +18,9 @@ Contents:
 
 Something stopped Keepsake from starting, and the window closed before you could read why.
 Open the Keepsake folder, click the address bar, type `cmd` and press Enter. In the window
-that opens, type `photofinder.exe` and press Enter. The message stays on screen.
+that opens, type `Keepsake.exe` and press Enter. The message stays on screen.
 If Windows instead says a `.dll` file was not found, the files were separated: unzip the
-whole download again and keep every file in the same folder as `photofinder.exe`.
+whole download again and keep every file in the same folder as `Keepsake.exe`.
 
 ## "Port 8470 is already in use"
 
@@ -28,7 +28,7 @@ Another program (or a second copy of Keepsake) is using the port. Close the othe
 start Keepsake on different ports from a terminal in its folder:
 
 ```
-photofinder.exe --port 8480
+Keepsake.exe --port 8480
 ```
 
 The dashboard is then at <http://localhost:8480/admin/> and guests use port 8481. To make it
@@ -80,6 +80,6 @@ first zip to finish, then try again.
 
 ## I forgot the admin password
 
-Close Keepsake, move `data\photofinder.db` somewhere safe and start again. This starts from
+Close Keepsake, move `photofinder.db` from your data folder (normally `%LOCALAPPDATA%\Keepsake`) somewhere safe and start again. This starts from
 scratch: you set a new password and recreate the events (the photos themselves are not
 affected, and indexing has to run again).

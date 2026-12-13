@@ -8,7 +8,7 @@
 
 .DESCRIPTION
     The `heic` cargo feature links heif.dll dynamically, and heif.dll loads libde265.dll. Both
-    must sit next to photofinder.exe. They come from $env:VCPKG_ROOT\installed\x64-windows\bin.
+    must sit next to Keepsake.exe. They come from $env:VCPKG_ROOT\installed\x64-windows\bin.
     The .pdb files there are not copied.
 #>
 

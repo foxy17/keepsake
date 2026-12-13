@@ -91,6 +91,7 @@ export interface AdminApi {
   logout(): Promise<void>;
   events(): Promise<EventAdmin[]>;
   createEvent(body: EventCreate): Promise<EventAdmin>;
+  pickFolder?: () => Promise<string | null>;
   event(id: number): Promise<EventAdmin>;
   patchEvent(id: number, patch: EventPatch): Promise<EventAdmin>;
   deleteEvent(id: number): Promise<void>;
@@ -203,6 +204,9 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     logout: () => post('/logout'),
     events: () => get('/events'),
     createEvent: (body) => post('/events', body),
+    pickFolder: /Windows/i.test(navigator.userAgent) && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+      ? () => post<string | null>('/pick-folder')
+      : undefined,
     event: (id) => get(`/events/${id}`),
     patchEvent: (id, patch) => call('PATCH', `/events/${id}`, patch),
     deleteEvent: (id) => call('DELETE', `/events/${id}`),

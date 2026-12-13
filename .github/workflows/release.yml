@@ -107,7 +107,7 @@ jobs:
 
       - name: Name the zip after the tag
         shell: pwsh
-        run: Move-Item dist/photofinder-windows-x64.zip "dist/keepsake-$env:GITHUB_REF_NAME-windows-x64.zip"
+        run: Move-Item dist/Keepsake-windows-x64.zip "dist/keepsake-$env:GITHUB_REF_NAME-windows-x64.zip"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -180,4 +180,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "Keepsake $GITHUB_REF_NAME" \
             --generate-notes \
-            --notes "Windows: download keepsake-$GITHUB_REF_NAME-windows-x64.zip, unzip it and run photofinder.exe. Docker: docker pull ghcr.io/$GITHUB_REPOSITORY_OWNER/keepsake:${GITHUB_REF_NAME#v} (linux/amd64). The face models are for non-commercial use only."
+            --notes "Windows: download keepsake-$GITHUB_REF_NAME-windows-x64.zip, unzip it and run Keepsake.exe. Docker: docker pull ghcr.io/$GITHUB_REPOSITORY_OWNER/keepsake:${GITHUB_REF_NAME#v} (linux/amd64). The face models are for non-commercial use only."

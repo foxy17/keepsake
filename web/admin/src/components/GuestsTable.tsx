@@ -33,7 +33,7 @@ export function GuestsTable({ eventId }: { eventId: number }) {
         <div>
           <h2>Guests</h2>
           <p class="muted small">
-            Everyone who entered the password. A guest you sign out can enter again with the current password.
+            Everyone who entered this event. Signing someone out does not prevent them from entering again.
           </p>
         </div>
         <button class="btn ghost small" onClick={() => list.reload()}>

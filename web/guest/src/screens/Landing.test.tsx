@@ -33,6 +33,14 @@ function stubMatchMedia(matches: boolean) {
   return matchMedia;
 }
 
+it('accepts a name without a password after the host clears it', async () => {
+  const enter = vi.fn();
+  render(<Landing api={mockGuestApi({ enter })} event={{ ...event, passwordless: true }} initialName="Mia" onEntered={vi.fn()} />);
+  expect(screen.queryByTestId('enter-password')).toBeNull();
+  fireEvent.click(screen.getByTestId('enter-submit'));
+  await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: '' }));
+});
+
 describe('Landing cover', () => {
   it('asks for the phone cover on a narrow screen', () => {
     const matchMedia = stubMatchMedia(true);

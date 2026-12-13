@@ -2,7 +2,7 @@ import { APP_NAME, type EventAdmin, type TunnelAction, type TunnelStatus } from 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { guestLink, inviteMessage } from '../lib/invite';
-import { QrCode, qrPngDataUrl } from './QrCode';
+import { QrCode, qrCanvas } from './QrCode';
 import './SharePanel.css';
 
 const settling = (t: TunnelStatus | undefined) => t?.state === 'downloading' || t?.state === 'starting';
@@ -77,8 +77,10 @@ export function SharePanel({ event }: { event: EventAdmin }) {
     setCopied(ok ? what : 'failed');
     copiedTimer.current = setTimeout(() => setCopied(null), 2500);
     // A failed copy shared nothing, so keep any changed-link notice in place.
-    if (!ok) return;
-    // Copying means the owner is sharing this link: remember it so a later change gets flagged.
+    if (ok) await acknowledge();
+  }
+
+  async function acknowledge() {
     try {
       await api.tunnelAck();
       if (tunnel.data) tunnel.set({ ...tunnel.data, url_changed: false });
@@ -94,8 +96,32 @@ export function SharePanel({ event }: { event: EventAdmin }) {
 
   const running = t.state === 'running' && !!t.url;
   const link = running ? guestLink(t.url!, event.slug) : '';
-  const qrLink = running ? guestLink(t.url!, event.slug, password) : '';
-  const invite = running ? inviteMessage(event.name, link, password || undefined) : '';
+  const guestPassword = event.passwordless ? '' : password;
+  const qrLink = running ? guestLink(t.url!, event.slug, guestPassword) : '';
+  const invite = running ? inviteMessage(event.name, link, guestPassword || undefined) : '';
+
+  const fileName = `${event.slug}-qr.png`;
+  async function exportQr(share: boolean) {
+    setError(null);
+    try {
+      const canvas = qrCanvas(qrLink);
+      if (share) {
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+        if (!blob) throw new Error();
+        const files = [new File([blob], fileName, { type: 'image/png' })];
+        await navigator.share({ files, title: event.name, text: link });
+      } else {
+        const a = document.createElement('a');
+        a.href = canvas.toDataURL('image/png');
+        a.download = fileName;
+        a.click();
+      }
+      await acknowledge();
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      setError(share ? 'Could not share the QR image. Download it to share it manually.' : 'Could not download the QR image.');
+    }
+  }
 
   const message = stateMessage(t);
   const action =
@@ -173,37 +199,34 @@ export function SharePanel({ event }: { event: EventAdmin }) {
             <div class="qr-box" data-testid="share-qr" data-value={qrLink}>
               <QrCode value={qrLink} label={`QR code for ${qrLink}`} />
             </div>
-            <button
-              class="btn wide"
-              onClick={() => {
-                const a = document.createElement('a');
-                a.href = qrPngDataUrl(qrLink);
-                a.download = `${event.slug}-qr.png`;
-                a.click();
-              }}
-            >
-              Download QR image
-            </button>
+            <div class="actions">
+              {navigator.canShare?.({ files: [new File(['png'], fileName, { type: 'image/png' })] }) && (
+                <button class="btn primary" onClick={() => exportQr(true)}>Share QR image</button>
+              )}
+              <button class="btn" onClick={() => exportQr(false)}>Download QR image</button>
+            </div>
           </div>
           <div class="card">
             <h2>Invite guests</h2>
-            <div class="field">
-              <label>
-                <span>Optional guest password</span>
-                <input
-                  data-testid="share-password"
-                  placeholder="Leave empty to keep the password out"
-                  autocomplete="off"
-                  spellcheck={false}
-                  aria-describedby="share-password-hint"
-                  value={password}
-                  onInput={(e) => setPassword(e.currentTarget.value)}
-                />
-              </label>
-              <small class="hint" id="share-password-hint">
-                The QR code fills in this password. The invite message includes it as text. Copy link shares only the link.
-              </small>
-            </div>
+            {!event.passwordless && (
+              <div class="field">
+                <label>
+                  <span>Optional guest password</span>
+                  <input
+                    data-testid="share-password"
+                    placeholder="Leave empty to keep the password out"
+                    autocomplete="off"
+                    spellcheck={false}
+                    aria-describedby="share-password-hint"
+                    value={password}
+                    onInput={(e) => setPassword(e.currentTarget.value)}
+                  />
+                </label>
+                <small class="hint" id="share-password-hint">
+                  The QR code fills in this password. The invite message includes it as text. Copy link shares only the link.
+                </small>
+              </div>
+            )}
             <p class="invite-text" data-testid="share-invite-text">
               {invite}
             </p>

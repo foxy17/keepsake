@@ -77,6 +77,7 @@ pub(super) async fn event_info(
         status: ev.status,
         require_contact: ev.require_contact,
         theme: ev.theme,
+        passwordless: (ev.password_hash == crate::auth::PASSWORDLESS).then_some(true),
         allow_all_photos: ev.allow_all_photos,
         download_mode: ev.download_mode,
         session,

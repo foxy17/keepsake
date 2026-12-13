@@ -57,6 +57,7 @@ async fn all_tiles(
     state: &AppState,
     session: &GuestSession,
     show_hidden: bool,
+    ungrouped: bool,
 ) -> ApiResult<Collapsed> {
     if !session.event.allow_all_photos {
         return Err(all_photos_disabled());
@@ -68,6 +69,7 @@ async fn all_tiles(
         session.event.features.cleanup,
         false,
         show_hidden,
+        ungrouped,
     ))
 }
 
@@ -92,6 +94,7 @@ async fn link_tiles(
     state: &AppState,
     session: &GuestSession,
     show_hidden: bool,
+    ungrouped: bool,
 ) -> ApiResult<Collapsed> {
     let ids: Vec<PhotoId> = link_photos(state, session).await?;
     let event = session.event.id;
@@ -101,6 +104,7 @@ async fn link_tiles(
         session.event.features.cleanup,
         false,
         show_hidden,
+        ungrouped,
     ))
 }
 
@@ -111,17 +115,18 @@ pub(super) async fn photos(
 ) -> ApiResult<Json<PhotoPage>> {
     let Query(q) = query.map_err(bad_query)?;
     let show_hidden = q.show_hidden.unwrap_or(false);
+    let ungrouped = q.ungrouped.unwrap_or(false);
     let offset = q.offset.unwrap_or(0);
     let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
     let event = session.event.id;
     let mode = session.event.features.cleanup;
     let (list, scores) = match q.scope {
         Scope::All => (
-            all_tiles(&state, &session, show_hidden).await?,
+            all_tiles(&state, &session, show_hidden, ungrouped).await?,
             HashMap::new(),
         ),
         Scope::Link => (
-            link_tiles(&state, &session, show_hidden).await?,
+            link_tiles(&state, &session, show_hidden, ungrouped).await?,
             HashMap::new(),
         ),
         scope @ (Scope::Mine | Scope::Family | Scope::Together) => {
@@ -129,7 +134,7 @@ pub(super) async fn photos(
             let scores: HashMap<i64, f32> = matches.iter().map(|m| (m.photo_id, m.score)).collect();
             let ids: Vec<i64> = matches.iter().map(|m| m.photo_id).collect();
             let rows = db(&state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?;
-            (collapse(rows, mode, true, show_hidden), scores)
+            (collapse(rows, mode, true, show_hidden, ungrouped), scores)
         }
     };
     let total = to_u32(list.tiles.len());
@@ -157,6 +162,7 @@ pub(super) struct IdsQuery {
     scope: Scope,
     adjust: Option<i8>,
     show_hidden: Option<bool>,
+    ungrouped: Option<bool>,
 }
 
 /// `all`, `link`: the ids of the tiles' leads under the same `show_hidden`, what browsing shows.
@@ -168,14 +174,16 @@ pub(super) async fn photo_ids(
     query: Result<Query<IdsQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoIds>> {
     let Query(q) = query.map_err(bad_query)?;
+    let show_hidden = q.show_hidden.unwrap_or(false);
+    let ungrouped = q.ungrouped.unwrap_or(false);
     let ids = match q.scope {
-        Scope::All => all_tiles(&state, &session, q.show_hidden.unwrap_or(false))
+        Scope::All => all_tiles(&state, &session, show_hidden, ungrouped)
             .await?
             .tiles
             .into_iter()
             .map(|t| t.lead.photo.id)
             .collect(),
-        Scope::Link => link_tiles(&state, &session, q.show_hidden.unwrap_or(false))
+        Scope::Link => link_tiles(&state, &session, show_hidden, ungrouped)
             .await?
             .tiles
             .into_iter()
@@ -365,6 +373,23 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn ungrouped_pages_and_ids_keep_hidden_shots_out() {
+        let fx = fixture(CleanupMode::CollapseHide).await;
+        let [a1, a2, _, b1, b2, _] = RELS.map(|r| fx.id(r));
+        let cookie = fx.guest("Ann", false).await;
+        let page = fx.page(&cookie, "scope=all&ungrouped=true&limit=2").await;
+        assert_eq!((page.total, page.next_offset), (4, Some(2)));
+        assert_eq!(
+            shape(&page.items),
+            [(a1, false, vec![]), (a2, false, vec![])]
+        );
+        assert_eq!(
+            fx.ids(&cookie, "scope=all&ungrouped=true").await,
+            [a1, a2, b1, b2]
+        );
     }
 
     #[tokio::test]

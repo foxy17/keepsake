@@ -15,6 +15,8 @@ import './Gallery.css';
 import './Gallery.cleanup.css';
 import './Gallery.people.css';
 
+const UNGROUPED_KEY = 'keepsake.ungrouped';
+
 export const PAGE_SIZE = 60;
 /** The most tiles one `GET /photos` returns (the server's `PAGE_MAX`). */
 export const PAGE_MAX = 200;
@@ -277,6 +279,13 @@ export function Gallery(props: Props) {
   /** Ids of the tiles whose burst is opened in place. */
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   /** "Show hidden" in All photos: hidden shots are listed too, marked. */
+  const [ungrouped, setUngrouped] = useState(() => {
+    try {
+      return localStorage.getItem(UNGROUPED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [showHidden, setShowHidden] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const toastKey = useRef(0);
@@ -312,6 +321,9 @@ export function Gallery(props: Props) {
   const scope: Scope = current === 'mine' ? (hasFamily ? who : 'mine') : current;
   // Hidden shots are only ever left out of the lists that are not the guest's own, so only there can they be asked for.
   const hiddenOn = leadsOnly(scope) && showHidden;
+  const photoIds = () => ungrouped
+    ? api.photoIds(scope, adjust, hiddenOn, true)
+    : hiddenOn ? api.photoIds(scope, adjust, true) : api.photoIds(scope, adjust);
 
   // Read after an await, so the answer is applied to what is on screen by then.
   const latest = useRef({ list, viewer, scope, adjust, selecting, open, hiddenOn });
@@ -366,7 +378,7 @@ export function Gallery(props: Props) {
       if (offset === 0) setRefreshing(true);
       setError(null);
       try {
-        const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust, ...(hiddenOn ? { showHidden: true } : {}) });
+        const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust, ...(ungrouped ? { ungrouped } : {}), ...(hiddenOn ? { showHidden: true } : {}) });
         if (id !== request.current) return false;
         setList((prev) => ({
           items: offset === 0 ? page.items : [...prev.items, ...page.items],
@@ -390,7 +402,7 @@ export function Gallery(props: Props) {
         }
       }
     },
-    [api, scope, adjust, hiddenOn],
+    [api, scope, adjust, ungrouped, hiddenOn],
   );
 
   /**
@@ -411,7 +423,7 @@ export function Gallery(props: Props) {
         let offset = 0;
         do {
           const limit = Math.min(PAGE_MAX, Math.max(PAGE_SIZE, want - items.length));
-          page = await api.photos({ scope, offset, limit, adjust, ...(hiddenOn ? { showHidden: true } : {}) });
+          page = await api.photos({ scope, offset, limit, adjust, ...(ungrouped ? { ungrouped } : {}), ...(hiddenOn ? { showHidden: true } : {}) });
           if (id !== request.current) return null;
           items.push(...page.items);
           if (page.next_offset === null || page.items.length === 0) break;
@@ -453,7 +465,7 @@ export function Gallery(props: Props) {
         }
       }
     },
-    [api, scope, adjust, hiddenOn],
+    [api, scope, adjust, ungrouped, hiddenOn],
   );
 
   useEffect(() => {
@@ -487,7 +499,7 @@ export function Gallery(props: Props) {
     try {
       let ids: number[];
       try {
-        ids = (await (hiddenOn ? api.photoIds(scope, adjust, true) : api.photoIds(scope, adjust))).ids;
+        ids = (await photoIds()).ids;
       } catch (e) {
         // Not applied: the next heartbeat repeats the revision and this runs again.
         recoverRef.current(e);
@@ -559,7 +571,7 @@ export function Gallery(props: Props) {
       // The revision moved on while this ran: go again.
       if (applied && latestRev.current !== appliedRev.current) setStale(true);
     }
-  }, [api, scope, adjust, hiddenOn, reloadInPlace, store]);
+  }, [api, scope, adjust, ungrouped, hiddenOn, reloadInPlace, store]);
 
   // Sync once the list is loaded and no restart is under way (a restart brings fresh data anyway).
   useEffect(() => {
@@ -718,6 +730,16 @@ export function Gallery(props: Props) {
     stopSelecting();
   }
 
+  function toggleGrouping() {
+    setUngrouped(!ungrouped);
+    try {
+      localStorage.setItem(UNGROUPED_KEY, String(!ungrouped));
+    } catch {
+      // Keep the preference for this visit when browser storage is unavailable.
+    }
+    resetList();
+  }
+
   function toggleHidden() {
     setShowHidden((on) => !on);
     stopSelecting();
@@ -742,7 +764,7 @@ export function Gallery(props: Props) {
     setSelectingAll(true);
     try {
       // The guest's own lists answer with every frame; All photos with each tile's shown frame.
-      let { ids } = await (hiddenOn ? api.photoIds(scope, adjust, true) : api.photoIds(scope, adjust));
+      let { ids } = await photoIds();
       const now = latest.current;
       // The guest moved on (tab, Show more/fewer, Show hidden, Cancel): this answer is for a list no longer shown.
       if (
@@ -925,6 +947,11 @@ export function Gallery(props: Props) {
             {countText}
           </span>
           {phone && closedNote}
+          {list.allCount !== undefined && (
+            <button type="button" class="chip group-similar" aria-pressed={!ungrouped} onClick={toggleGrouping}>
+              Group similar photos
+            </button>
+          )}
           {leadsOnly(scope) && (list.hiddenCount ?? 0) > 0 && (
             <button type="button" class="chip show-hidden" data-testid="show-hidden" aria-pressed={showHidden} onClick={toggleHidden}>
               Show hidden ({list.hiddenCount})

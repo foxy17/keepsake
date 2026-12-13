@@ -8,4 +8,4 @@ import type { Theme } from "./Theme";
  * Every field is optional; only present fields change. `cover_photo_id`: absent = keep,
  * `null` = remove the cover, a number = set it.
  */
-export type EventPatch = { name?: string, photo_dir?: string, password?: string, cover_photo_id?: number | null, status?: EventStatus, match_threshold?: number, allow_all_photos?: boolean, download_mode?: DownloadMode, require_contact?: boolean, theme?: Theme, features?: EventFeaturesPatch, };
+export type EventPatch = { name?: string, photo_dir?: string, password?: string, clear_password?: boolean, cover_photo_id?: number | null, status?: EventStatus, match_threshold?: number, allow_all_photos?: boolean, download_mode?: DownloadMode, require_contact?: boolean, theme?: Theme, features?: EventFeaturesPatch, };

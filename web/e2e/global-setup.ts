@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 const assets = process.env.PF_ASSETS_DIR ? resolve(process.env.PF_ASSETS_DIR) : join(root, 'assets');
 const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(root, 'target');
-const exe = join(targetDir, 'release', process.platform === 'win32' ? 'photofinder.exe' : 'photofinder');
+const exe = join(targetDir, 'release', process.platform === 'win32' ? 'Keepsake.exe' : 'Keepsake');
 const stateUrl = `http://127.0.0.1:${PORT}/admin/api/state`;
 
 async function answers(url: string): Promise<boolean> {

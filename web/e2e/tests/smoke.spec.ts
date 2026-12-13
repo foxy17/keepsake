@@ -193,6 +193,9 @@ test('the event theme follows the guest link independently of the dashboard', as
   await expect(admin.locator('html')).toHaveAttribute('data-theme', 'limon');
   await eventSettings();
   await saved(() => admin.getByRole('radio', { name: 'Nocturne' }).check());
+  await admin.reload();
+  await eventSettings();
+  await expect(admin.getByRole('radio', { name: 'Nocturne' })).toBeChecked();
   await guest.reload();
   await expect(guest.locator('html')).toHaveAttribute('data-theme', 'nocturne');
   await expect(admin.locator('html')).toHaveAttribute('data-theme', 'limon');

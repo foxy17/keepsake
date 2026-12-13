@@ -136,7 +136,7 @@ move everything to the server:
 2. Copy two things to the server, next to `docker-compose.yml`:
    - **the photos**: the contents of the event's photo folder go into `photos/` on the
      server (or into `photos/<subfolder>/`). Keep the folders inside it exactly as they are.
-   - **the `data` folder** that sits next to `photofinder.exe` becomes `data/` on the
+   - **your data folder** (normally `%LOCALAPPDATA%\Keepsake`) becomes `data/` on the
      server. It holds the events, the indexed faces, thumbnails and the face models. It also
      holds the JPEG copies of any HEIC photos, so the server needs no conversion and serves
      them as they are.

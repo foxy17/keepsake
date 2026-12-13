@@ -12,12 +12,12 @@ use tracing_subscriber::filter::Targets;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "photofinder",
+    name = "Keepsake",
     version,
     about = pf_core::config::APP_TAGLINE
 )]
 struct Cli {
-    /// Data folder (database, models, thumbnails). Default: `data` next to the executable.
+    /// Data folder (database, models, thumbnails). Windows defaults to %LOCALAPPDATA%\Keepsake unless upgrading in place.
     #[arg(long, global = true, env = "PHOTOFINDER_DATA_DIR", value_name = "DIR")]
     data_dir: Option<PathBuf>,
 
@@ -105,9 +105,16 @@ fn print_formats() -> bool {
 
 impl Cli {
     fn data_dir(&self, exe_dir: &Path) -> PathBuf {
-        self.data_dir
-            .clone()
-            .unwrap_or_else(|| exe_dir.join("data"))
+        self.data_dir.clone().unwrap_or_else(|| {
+            let local = exe_dir.join("data");
+            #[cfg(windows)]
+            if matches!(local.join("photofinder.db").try_exists(), Ok(false))
+                && let Some(base) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())
+            {
+                return PathBuf::from(base).join("Keepsake");
+            }
+            local
+        })
     }
 
     fn models_dir(&self, exe_dir: &Path) -> PathBuf {
@@ -197,11 +204,22 @@ mod tests {
     #[test]
     fn defaults() {
         let c = parse(&[]);
+        #[cfg(not(windows))]
         assert_eq!(c.data_dir, Path::new("/opt/pf").join("data"));
-        assert_eq!(
-            c.models_dir,
-            Path::new("/opt/pf").join("data").join("models")
-        );
+        #[cfg(windows)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let cli = Cli::try_parse_from(["Keepsake"]).unwrap();
+            assert_eq!(
+                cli.data_dir(dir.path()),
+                PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Keepsake")
+            );
+            let legacy = dir.path().join("data");
+            std::fs::create_dir(&legacy).unwrap();
+            std::fs::write(legacy.join("photofinder.db"), []).unwrap();
+            assert_eq!(cli.data_dir(dir.path()), legacy);
+        }
+        assert_eq!(c.models_dir, c.data_dir.join("models"));
         assert_eq!(c.bind, IpAddr::from([127, 0, 0, 1]));
         assert_eq!((c.port, c.public_port), (0, 0));
         assert!(c.open_browser);
@@ -317,7 +335,7 @@ mod eval_and_logging_tests {
         // Without --models-dir the eval uses the same folder the server downloads into.
         assert_eq!(
             cli.models_dir(Path::new("/opt/pf")),
-            Path::new("/opt/pf").join("data").join("models")
+            cli.data_dir(Path::new("/opt/pf")).join("models")
         );
     }
 

@@ -22,6 +22,7 @@ export function analyseLine(s: RebuildStatus): string | null {
     case 'running':
       return `Analysing photos… ${count(s.done)} of ${count(s.total)}`;
     case 'done':
+      if (s.total === 0) return 'No photos needed analysis on the last run. See results in the Photos tab.';
       return `Analysed ${count(s.done - s.skipped)}, skipped ${count(s.skipped)}.`;
     case 'cancelled':
       return `Analysis stopped · ${count(s.done)} of ${count(s.total)} done`;
@@ -86,8 +87,8 @@ export function AnalysePhotos({ event, onFinished, indexBusy, rebuilding, onRunn
       <div class="row space">
         <div>
           <p class="muted">
-            Finds bursts, blurry shots, closed eyes and smiles, so you can check what it decided in the Photos tab. Original photos are not
-            changed.
+            Indexing automatically checks for bursts and blurry shots. Analyse photos fills in missing results without changing originals.
+            To check for closed eyes and smiles, turn on Extra photo analysis in <a href="#/settings">Settings</a> and run this again.
           </p>
           {waiting > 0 && !running && <p data-testid="analyse-waiting">{waitingLine(waiting)}</p>}
         </div>
@@ -115,7 +116,7 @@ export function AnalysePhotos({ event, onFinished, indexBusy, rebuilding, onRunn
         </p>
       )}
       {line && (
-        <p class={s.state === 'error' ? 'error' : undefined} data-testid="analyse-status">
+        <p class={s.state === 'error' ? 'error' : undefined} data-testid="analyse-status" role="status">
           {line}
         </p>
       )}

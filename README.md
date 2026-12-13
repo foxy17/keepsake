@@ -30,8 +30,6 @@ Rough numbers from my PC: 10,000 photos at 24 MP index in about 10 minutes on th
 card, or about an hour on the CPU alone. The link stays up only while the program runs; close
 it and the gallery goes offline.
 
-The program file, Docker image and command names are still `photofinder`.
-
 Supported photos: JPEG, PNG and HEIC/HEIF (iPhone). Camera RAW files are skipped. See
 [iPhone (HEIC) photos](docs/guide/troubleshooting.md#iphone-heic-photos) for what Keepsake does
 with HEIC files.
@@ -48,20 +46,14 @@ You need Windows 10 or 11 (64-bit) and an internet connection the first time.
 1. **Download** `keepsake-vX.Y.Z-windows-x64.zip` (X.Y.Z is the version) from the
    [Releases](../../releases) page, or [build it yourself](docs/guide/building-from-source.md).
    The same page has `SHA256SUMS.txt`, with which you can check the download.
-2. **Unzip it** into a folder of its own that OneDrive does not sync, such as
-   `C:\Keepsake`. (Right-click the zip, choose **Extract All**.) The files are in a
-   `photofinder-windows-x64` folder inside. Keepsake saves its
-   data (database, thumbnails, previews: several GB for a big event) in a `data` folder next
-   to itself, so:
-   - Not `Documents`, `Desktop` or `Pictures`: on most Windows 11 PCs OneDrive syncs those.
-     It would upload the database while Keepsake is using it, which can damage it, and
-     upload gigabytes of thumbnails over the same internet connection your guests download
-     through.
-   - Not inside the event's photo folder, or Keepsake would index its own thumbnails.
-   - Not `Program Files`, and don't run it from inside the zip.
-
-   Keep all the files together: `photofinder.exe` needs the `.dll` files beside it.
-3. **Double-click `photofinder.exe`.**
+2. **Extract All** and open the `Keepsake-windows-x64` folder. Keep the DLLs with the exe.
+   New installations store the database, models and previews in `%LOCALAPPDATA%\Keepsake`.
+   To choose another drive, use `Keepsake.exe --data-dir "D:\KeepsakeData"` or set
+   the user environment variable `PHOTOFINDER_DATA_DIR` for double-click launches.
+   Keep data outside synced folders and the photos being indexed. When upgrading, Keepsake
+   still uses an existing `data\photofinder.db` beside the exe. If extracting to a new
+   location, point it at the old data directory before starting.
+3. **Double-click `Keepsake.exe`.**
    - If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
      This appears because the app isn't signed by a big publisher.
    - A black window opens. **Leave it open.** That window is Keepsake; closing it stops
@@ -73,7 +65,7 @@ You need Windows 10 or 11 (64-bit) and an internet connection the first time.
    models (about 280 MB). The dashboard shows the progress. You can carry on meanwhile.
 6. **Create an event.** Under **Events**, fill in:
    - **Event name**, for example "Priya & Sam's engagement".
-   - **Photo folder on this computer**, for example `D:\Photos\Engagement`. Subfolders are
+   - **Photo folder on this computer**. Use **Browse folders…** on Windows or paste a path such as `D:\Photos\Engagement`. Subfolders are
      included. Keepsake only reads your photos; it never changes, moves or deletes them.
    - **Guest password**: what guests type to get in.
 7. **Index the photos.** Open the event and click **Start indexing** on the Indexing tab.
@@ -81,12 +73,15 @@ You need Windows 10 or 11 (64-bit) and an internet connection the first time.
    guests can already search the photos that are done.
 8. **Share the link.** Open the **Sharing** tab and click **Start public link**. After a few
    seconds a link appears. Click **Copy link** or **Copy invite message** and send it to your
-   guests, or print the **QR code**.
+   guests. Use **Share QR image** on supported devices or **Download QR image** to save a PNG.
+   To let anyone with the same link enter without a password, choose **Event settings → Clear password**.
+
+The guest theme is saved per event. **Settings → Dashboard appearance** changes only this browser.
 
 That's it. Leave Keepsake running for as long as you want guests to have access.
 
-To start it again later, double-click `photofinder.exe` again. Your events, settings and
-indexed faces are kept in the `data` folder.
+To start it again later, double-click `Keepsake.exe` again. Your events, settings and
+indexed faces are kept in your data folder.
 
 ## Quick start with Docker
 

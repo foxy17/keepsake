@@ -12,6 +12,7 @@ mod auth;
 mod cleanup;
 mod events;
 mod exclusion;
+mod folder;
 mod guests;
 mod indexing;
 mod links;
@@ -50,6 +51,7 @@ pub fn router() -> Router<AppState> {
         .route("/setup", post(auth::setup))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
+        .route("/pick-folder", post(folder::pick))
         .route("/events", get(events::list).post(events::create))
         .route(
             "/events/{id}",
