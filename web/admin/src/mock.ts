@@ -516,7 +516,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
 
   const base: AdminApi = {
     async state() {
-      return { needs_setup: needsSetup, authenticated, version: '0.1.0-mock' };
+      return { can_browse_folders: true, needs_setup: needsSetup, authenticated, version: '0.1.0-mock' };
     },
     async setup(password) {
       if (password.length < 8) throw new ApiError(422, 'invalid', 'Use at least 8 characters.');

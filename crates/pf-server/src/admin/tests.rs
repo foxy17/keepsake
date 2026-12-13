@@ -389,6 +389,7 @@ async fn state_reports_needs_setup_then_authenticated() {
     let app = app_without_password().await;
     let st = expect_json(api(&app, "GET", "/state", None, None).await, StatusCode::OK).await;
     assert_eq!(st["needs_setup"], true);
+    assert_eq!(st["can_browse_folders"], true);
     assert_eq!(st["authenticated"], false);
     assert!(!st["version"].as_str().unwrap().is_empty());
 
@@ -512,6 +513,7 @@ async fn setup_refused_on_public_even_when_exposed() {
     )
     .await;
     assert_eq!(st["needs_setup"], true);
+    assert_eq!(st["can_browse_folders"], false);
     let resp = call(&app.public, setup()).await;
     expect_error(resp, StatusCode::NOT_FOUND, "not_found").await;
     // Even a malformed body gets the same 404 (the route does not reveal itself).

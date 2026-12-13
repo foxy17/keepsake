@@ -291,6 +291,7 @@ pub struct FamilyInfo {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct AdminState {
+    pub can_browse_folders: bool,
     pub needs_setup: bool,
     pub authenticated: bool,
     pub version: String,

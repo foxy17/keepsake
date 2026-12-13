@@ -280,9 +280,10 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
 }
 
 /** Wraps every method so an `unauthorized` error also calls `onUnauthorized` (the session expired). */
-export function guardApi(api: AdminApi, onUnauthorized: () => void): AdminApi {
+export function guardApi(api: AdminApi, canBrowseFolders: boolean, onUnauthorized: () => void): AdminApi {
   const out = {} as Record<string, unknown>;
   for (const key of Object.keys(api) as (keyof AdminApi)[]) {
+    if (!api[key] || (!canBrowseFolders && (key === 'folders' || key === 'pickFolder'))) continue;
     out[key] = (...args: unknown[]) => {
       const r = (api[key] as (...a: unknown[]) => unknown)(...args);
       if (r instanceof Promise) {
