@@ -1,5 +1,7 @@
 //! Developer tasks: `cargo xtask fetch-assets`.
 
+mod sample;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,10 +23,16 @@ struct Cli {
 enum Command {
     /// Download models and test images into the assets folder ($PF_ASSETS_DIR or <repo>/assets).
     FetchAssets,
+    /// Create two local test galleries without personal photos or face models.
+    SampleEvent {
+        #[arg(default_value = "target/keepsake-sample")]
+        directory: PathBuf,
+    },
 }
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::SampleEvent { directory } => sample::create(&directory),
         Command::FetchAssets => fetch_assets(&pf_core::testing::assets_dir()),
     }
 }
