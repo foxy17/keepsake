@@ -34,6 +34,9 @@ fn command(exe: &Path, cfg: &ServerConfig) -> Result<String, String> {
     if cfg.bind != std::net::Ipv4Addr::LOCALHOST {
         cmd.push_str(&format!(" --bind {}", cfg.bind));
     }
+    if cfg.trust_private_proxy {
+        cmd.push_str(" --trust-private-proxy");
+    }
     if cmd.encode_utf16().count() > 260 {
         return Err("Windows startup needs a shorter app or data folder path.".into());
     }
@@ -107,6 +110,24 @@ mod tests {
         assert_eq!(
             quoted(Path::new("C:\\Test Folder\\")).unwrap(),
             "\"C:\\Test Folder\\\\\""
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_in_preserves_explicit_proxy_trust() {
+        let app = crate::testing::test_app().await;
+        let mut cfg = (*app.state.cfg).clone();
+        cfg.data_dir = Path::new(r"C:\Sample Data").into();
+        cfg.models_dir = cfg.data_dir.join("models");
+        cfg.bind = "0.0.0.0".parse().unwrap();
+        let exe = Path::new(r"C:\Keepsake.exe");
+        cfg.trust_private_proxy = false;
+        let direct = command(exe, &cfg).unwrap();
+        assert!(!direct.contains("--trust-private-proxy"));
+        cfg.trust_private_proxy = true;
+        assert_eq!(
+            command(exe, &cfg).unwrap(),
+            format!("{direct} --trust-private-proxy")
         );
     }
 

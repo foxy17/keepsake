@@ -262,7 +262,9 @@ export function Gallery(props: Props) {
   useEffect(() => () => uploadQueue.current?.cancel(), []);
   // The event as read again during the visit (downloads closed meanwhile); the app's copy until then.
   const [reread, setReread] = useState<EventPublic | null>(null);
-  useEffect(() => setReread(null), [given]);
+  useEffect(() => {
+    setReread((latest) => latest && { ...latest, uploads_open: given.uploads_open });
+  }, [given.uploads_open]);
   const event = reread ?? given;
   useEffect(() => { if (!phone) setMenu(false); }, [phone]);
   const [tab, setTab] = useState<Tab>(() => firstTab(initialScope, linkLabel));

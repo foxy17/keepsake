@@ -96,6 +96,19 @@ it('lets a contributor reach an empty browsable album without a selfie', async (
   expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'all' }));
 });
 
+it('lets a guest cancel selfie search and return to the only published collection', async () => {
+  const api = mockGuestApi({
+    ...withEvent({ allow_all_photos: false, highlights: true, session: { name: 'Mia', has_selfie: false } }),
+    photos: async () => page([9]),
+  });
+  render(<App api={api} />);
+  await screen.findByTestId('highlights-heading');
+  fireEvent.click(screen.getByTestId('find-me'));
+  fireEvent.click(await screen.findByText('Back to photos'));
+  await screen.findByTestId('highlights-heading');
+  expect(await screen.findAllByTestId('photo-tile')).toHaveLength(1);
+});
+
 describe('gallery-only mode', () => {
   it('opens the selected highlights directly when the full gallery is private', async () => {
     const photos = vi.fn(async () => page([4, 9]));
@@ -1048,11 +1061,15 @@ describe('photos withdrawn by the owner', () => {
   it('updates Highlights on a sharing revision and closes its selection when disabled', async () => {
     useFakeClock();
     let rev = 1;
+    let uploads = false;
     const api = mockGuestApi({
       event: async () => ({ ...baseEvent, ...signedIn, highlights: rev === 2 }),
       photos: async () => page([1]),
       photoIds: async () => ({ ids: [1] }),
-      heartbeat: async () => rev,
+      heartbeat: async (_page, _selfie, onUploads) => {
+        onUploads?.(uploads);
+        return rev;
+      },
     });
     render(<App api={api} />);
     await advance(0);
@@ -1061,6 +1078,10 @@ describe('photos withdrawn by the owner', () => {
     await ownerChangesSharing();
     fireEvent.click(screen.getByTestId('tab-highlights'));
     await advance(0);
+    uploads = true;
+    await ownerChangesSharing();
+    expect(screen.getByTestId('add-photos')).toBeTruthy();
+    expect(screen.getByTestId('tab-highlights').getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByTestId('select-toggle'));
     expect(screen.getByTestId('select-all')).toBeTruthy();
     rev++;

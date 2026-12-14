@@ -473,7 +473,10 @@ export function App({ api }: { api: GuestApi | null }) {
       api={guestApi}
       event={ev}
       onSessionError={onSessionError}
-      onRetake={() => setView({ kind: 'selfie' })}
+      onRetake={() => {
+        setBrowsing(true);
+        setView({ kind: 'selfie' });
+      }}
       onPage={onPage}
       photosRev={photosRev}
       store={store}
