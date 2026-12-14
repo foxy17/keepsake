@@ -54,6 +54,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/012_highlights.sql"),
     include_str!("../migrations/013_share_folders.sql"),
     include_str!("../migrations/014_upload_retries.sql"),
+    include_str!("../migrations/015_preserve_highlight_privacy.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
@@ -306,6 +307,42 @@ mod tests {
             assert_eq!(serde_json::to_value(m).unwrap(), cleanup_str(m));
             assert_eq!(parse_cleanup(cleanup_str(m)), Some(m));
         }
+    }
+
+    #[test]
+    fn upgrade_preserves_private_picks_until_the_host_republishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("upgrade.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..13] {
+                conn.execute_batch(migration).unwrap();
+            }
+            conn.execute_batch("INSERT INTO events (id,slug,name,photo_dir,password_hash,created_at,allow_all_photos,highlights_enabled)
+                VALUES (1,'private','Private','album','pw',1,0,1),(2,'public','Public','other','pw',1,1,1);
+                INSERT INTO photos (id,event_id,rel_path,file_size,mtime_ms,width,height,face_count,indexed_at,highlighted)
+                VALUES (10,1,'private.jpg',10,1,10,10,0,1,1),(20,2,'public.jpg',10,1,10,10,0,1,1);
+                PRAGMA user_version=13;").unwrap();
+        }
+        for _ in 0..2 {
+            let store = Store::open(&path).unwrap();
+            let picks = store.highlights(1).unwrap();
+            assert!(!picks.enabled);
+            assert_eq!(picks.ids, [10]);
+            assert!(!store.has_highlights(1).unwrap());
+            assert!(store.highlighted_photos(1).unwrap().is_empty());
+            assert!(!store.is_shared_highlight(1, 10).unwrap());
+            assert!(store.is_shared_highlight(2, 20).unwrap());
+        }
+        {
+            let store = Store::open(&path).unwrap();
+            let mut picks = store.highlights(1).unwrap();
+            picks.enabled = true;
+            assert!(store.save_highlights(1, &picks).unwrap());
+        }
+        let store = Store::open(&path).unwrap();
+        assert!(store.is_shared_highlight(1, 10).unwrap());
+        assert!(!store.get_event(1).unwrap().unwrap().allow_all_photos);
     }
 
     #[test]

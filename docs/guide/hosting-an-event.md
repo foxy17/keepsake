@@ -21,6 +21,8 @@ Open **Event settings → Highlights → Choose photos**.
 
 Guests see your picks in a separate **Highlights** tab. **Best shots** ranks photos automatically and does not change your picks.
 
+When upgrading from v0.4.0, albums with **All photos** off keep their picks hidden. Turn on **Show highlights** to publish those picks.
+
 Highlights starts off. Turn off **Show highlights** to hide the tab and keep your selection. If you turn off **All photos**, guests can still open your published picks. To remove a photo from both collections, choose **Hide from All photos** on that photo.
 
 ## Choosing what guests see
