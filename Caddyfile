@@ -9,7 +9,7 @@
             header_down Set-Cookie "^(.+)$" "$1; Secure"
         }
     }
-    @gallery path /e/* /_g/*
+    @gallery path /e/* /s/* /_g/*
     handle @gallery {
         reverse_proxy photofinder:8471 {
             header_up -Authorization
