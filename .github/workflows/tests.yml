@@ -194,6 +194,13 @@ jobs:
           $env:PF_E2E_EXE = (Resolve-Path dist/Keepsake-windows-x64/Keepsake.exe).Path
           npm --prefix web run test -w e2e -- "${{ matrix.suite }}.spec.ts"
 
+      - name: Test the synthetic gallery and interrupted uploads
+        if: matrix.suite == 'smoke'
+        shell: pwsh
+        run: |
+          $env:PF_E2E_EXE = (Resolve-Path dist/Keepsake-windows-x64/Keepsake.exe).Path
+          npm --prefix web run test:sample -w e2e
+
   docker:
     needs: request
     name: Linux image (${{ matrix.arch }})

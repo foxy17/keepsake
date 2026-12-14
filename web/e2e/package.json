@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test --grep-invert @tunnel",
+    "test:sample": "playwright test --config sample.config.ts",
     "test:tunnel": "playwright test --grep @tunnel"
   },
   "devDependencies": {

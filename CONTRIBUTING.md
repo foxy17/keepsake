@@ -16,7 +16,16 @@ The sample uses the real server on this computer. It needs no face models, perso
 3. Open the folder URL printed by the generator. It should show only three cards.
 4. Open [the dashboard](http://127.0.0.1:18470/admin/) to try moderation. Use a throwaway admin password. Gallery-only mode cannot index approved files.
 
-Run `cargo test -p xtask sample_is_isolated` to check the fixture. For more tests, see [Building from source](docs/guide/building-from-source.md#tests-and-coverage).
+To test the real upload and download routes with a fresh, temporary gallery, run these commands after building the web apps.
+
+```sh
+cargo build --locked --no-default-features -p photofinder -p xtask
+cd web
+npx playwright install chromium
+npm run test:sample -w e2e
+cd ..
+```
+ For more tests, see [Building from source](docs/guide/building-from-source.md#tests-and-coverage).
 
 Stop Keepsake with Ctrl+C. Delete only the sample directory you created when you are done. It contains any photos you added during the test.
 
@@ -24,4 +33,4 @@ Stop Keepsake with Ctrl+C. Delete only the sample directory you created when you
 
 Include your operating system, browser, Keepsake version, what you tried and what happened. For example, “On Android Chrome, I picked cards 01–03 and the ZIP contained only 01 and 02.”
 
-Keep real names, addresses, tokens, QR codes, private photos and databases out of public issues. For a security problem, use **Security → Report a vulnerability** if available. If the button is missing, ask the maintainer for a private reporting channel without describing the vulnerability in public.
+Keep real names, addresses, tokens, QR codes, private photos and databases out of public issues. For a security problem, [report the vulnerability privately](https://github.com/foxy17/keepsake/security/advisories/new). Use the sample album to show what went wrong.
