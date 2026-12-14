@@ -2,6 +2,7 @@ import { APP_NAME, type ModelsStatus } from '@photofinder/shared';
 import { Dialog, Icon, usePhoneLayout } from '@photofinder/shared/navigation';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { type AdminApi, ApiContext, ModelsContext, errorText, guardApi, useApi, usePoll } from './api';
+import { PhotoViewer } from './components/Enlarge';
 import { ModelsBanner } from './components/ModelsBanner';
 import { hrefFor, useRoute } from './router';
 import { Auth } from './screens/Auth';
@@ -42,17 +43,19 @@ export function App({ api }: { api: AdminApi }) {
 
   return (
     <ApiContext.Provider value={guarded}>
-      <Shell
-        version={state.data.version}
-        onLogout={async () => {
-          try {
-            await api.logout();
-          } catch {
-            // Already logged out or unreachable: show the login screen either way.
-          }
-          setAuthed(false);
-        }}
-      />
+      <PhotoViewer>
+        <Shell
+          version={state.data.version}
+          onLogout={async () => {
+            try {
+              await api.logout();
+            } catch {
+              // Already logged out or unreachable: show the login screen either way.
+            }
+            setAuthed(false);
+          }}
+        />
+      </PhotoViewer>
     </ApiContext.Provider>
   );
 }

@@ -1,3 +1,4 @@
+import { Enlarge } from '../components/Enlarge';
 import type { EventAdmin } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
 import { useContext, useState } from 'preact/hooks';
@@ -57,34 +58,37 @@ function EventCard({ ev }: { ev: EventAdmin }) {
   // A Closed event is closed whatever its link time says; one badge is enough.
   const closes = ev.status === 'closed' ? null : closesIn(ev.features.expires_at, Date.now() / 1000);
   return (
-    <a class="card event-card" href={hrefFor({ name: 'event', id: ev.id })} data-testid="event-card" data-event-id={ev.id}>
-      <div class="event-cover">
-        {ev.cover_photo_id !== null ? (
-          <img src={api.eventPhotoThumbUrl(ev.id, ev.cover_photo_id)} alt="" loading="lazy" />
-        ) : (
-          <span class="event-initial" aria-hidden="true">
-            {ev.name.trim().charAt(0).toUpperCase() || '?'}
-          </span>
-        )}
-      </div>
-      <div class="event-body">
-        <div class="event-title">
-          <h2>{ev.name}</h2>
-          {ev.status !== 'open' && <span class={`badge ${ev.status}`}>{STATUS_LABEL[ev.status]}</span>}
-          {closes && (
-            <span class={closes === 'Closed' ? 'badge closed' : 'badge'} data-testid="event-closes">
-              {closes}
+    <div class="view-anchor">
+      <a class="card event-card" href={hrefFor({ name: 'event', id: ev.id })} data-testid="event-card" data-event-id={ev.id}>
+        <div class="event-cover">
+          {ev.cover_photo_id !== null ? (
+            <img src={api.eventPhotoThumbUrl(ev.id, ev.cover_photo_id)} alt="" loading="lazy" />
+          ) : (
+            <span class="event-initial" aria-hidden="true">
+              {ev.name.trim().charAt(0).toUpperCase() || '?'}
             </span>
           )}
         </div>
-        <p class="muted small">
-          {ev.photo_count === 0
-            ? 'Not indexed yet'
-            : `${plural(ev.photo_count, 'photo')} · ${plural(ev.face_count, 'face')} · ${plural(ev.guest_count, 'guest')}`}
-        </p>
-        <p class="mono small faint">/e/{ev.slug}/</p>
-      </div>
-    </a>
+        <div class="event-body">
+          <div class="event-title">
+            <h2>{ev.name}</h2>
+            {ev.status !== 'open' && <span class={`badge ${ev.status}`}>{STATUS_LABEL[ev.status]}</span>}
+            {closes && (
+              <span class={closes === 'Closed' ? 'badge closed' : 'badge'} data-testid="event-closes">
+                {closes}
+              </span>
+            )}
+          </div>
+          <p class="muted small">
+            {ev.photo_count === 0
+              ? 'Not indexed yet'
+              : `${plural(ev.photo_count, 'photo')} · ${plural(ev.face_count, 'face')} · ${plural(ev.guest_count, 'guest')}`}
+          </p>
+          <p class="mono small faint">/e/{ev.slug}/</p>
+        </div>
+      </a>
+      {ev.cover_photo_id !== null && <Enlarge eventId={ev.id} id={ev.cover_photo_id} name={ev.name + ' banner'} />}
+    </div>
   );
 }
 

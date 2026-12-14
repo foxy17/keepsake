@@ -1,3 +1,4 @@
+import { Enlarge } from './Enlarge';
 import { GuestPreview } from './GuestPreview';
 import type { EventAdmin, TunnelStatus, ShareFolder, ShareFolderChange } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
@@ -89,7 +90,9 @@ function FolderPicker({ eventId, ids, close, onDone }: AddProps & { close(): voi
       ) : (
         <>
           <div class="folder-strip">
-            {ids.slice(0, 5).map((id) => <img key={id} alt="" src={api.eventPhotoThumbUrl(eventId, id)} />)}
+            {ids.slice(0, 5).map((id) => <Enlarge key={id} eventId={eventId} id={id} name={'photo ' + id} page={() => ids}>
+              <img alt="" src={api.eventPhotoThumbUrl(eventId, id)} />
+            </Enlarge>)}
             <strong>{count(ids)}</strong>
           </div>
           {folders.error ? <button class="btn" onClick={folders.reload}>Retry loading folders</button>
@@ -140,7 +143,9 @@ export function ShareFolders({ event, tunnel }: { event: EventAdmin; tunnel: Tun
         <div key={folder.id} class="folder-row">
           <div class="row share-folder-actions">
             <div class="folder-summary">
-              {folder.ids.length > 0 && <img alt="" loading="lazy" src={api.eventPhotoThumbUrl(eventId, folder.ids[0])} />}
+              {folder.ids.length > 0 && <Enlarge eventId={eventId} id={folder.ids[0]} name={folder.name} page={() => folder.ids}>
+                <img alt="" loading="lazy" src={api.eventPhotoThumbUrl(eventId, folder.ids[0])} />
+              </Enlarge>}
               <div><h3>{folder.name}</h3><small>{count(folder.ids)}</small></div>
             </div>
             <FolderLink origin={origin} folder={folder} />
@@ -190,10 +195,13 @@ function FolderEditor({ folder, eventId, update }: { folder: ShareFolder; eventI
       <p class="muted small">Removing photos here keeps the originals. Guests can’t see photos marked Not shared.</p>
       <div class="thumb-grid folder-members">
         {folder.ids.map((photo) => (
-          <button key={photo} class="thumb folder-pick" aria-label={'Photo ' + photo} aria-pressed={selected.includes(photo)}
-            onClick={() => setSelected(toggleId(selected, photo))}>
-            <img alt="" loading="lazy" src={api.eventPhotoThumbUrl(eventId, photo)} />
-          </button>
+          <div class="view-anchor" key={photo}>
+            <button class="thumb folder-pick" aria-label={'Photo ' + photo} aria-pressed={selected.includes(photo)}
+              onClick={() => setSelected(toggleId(selected, photo))}>
+              <img alt="" loading="lazy" src={api.eventPhotoThumbUrl(eventId, photo)} />
+            </button>
+            <Enlarge eventId={eventId} id={photo} name={'photo ' + photo} page={() => folder.ids} />
+          </div>
         ))}
       </div>
       {error && <p class="error" role="alert">{error}</p>}

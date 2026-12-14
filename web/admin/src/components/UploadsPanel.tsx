@@ -1,3 +1,4 @@
+import { Enlarge } from './Enlarge';
 import type { EventAdmin, UploadAdmin, UploadStatus } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
 import { useContext, useEffect, useState } from 'preact/hooks';
@@ -249,6 +250,7 @@ export function UploadsPanel({ event, onChange }: UploadsPanelProps) {
             );
             return (
               <li key={u.id} class={'upload-tile' + (on ? ' selected' : '')} data-testid="upload-tile" data-upload-id={u.id}>
+                {waiting && <Enlarge src={api.uploadThumbUrl(event.id, u.id)} name={u.file_name} />}
                 {waiting ? (
                   <label class="upload-pick">
                     <img src={api.uploadThumbUrl(event.id, u.id)} alt="" loading="lazy" draggable={false} />

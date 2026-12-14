@@ -1,3 +1,4 @@
+import { Enlarge } from './Enlarge';
 import type { EventAdmin } from '@photofinder/shared';
 import { useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
@@ -79,11 +80,11 @@ export function CoverPreview({ event, cover }: { event: EventAdmin; cover: numbe
     <div class="cover-preview" data-testid="cover-preview">
       <div class="cover-frames">
         <figure>
-          <div class={small ? 'cover-frame computer inset' : 'cover-frame computer'}>{img(COMPUTER_WIDTH)}</div>
+          <div class={small ? 'cover-frame computer inset' : 'cover-frame computer'}>{img(COMPUTER_WIDTH)}<Enlarge eventId={event.id} id={cover} name="computer banner" /></div>
           <figcaption>On a computer</figcaption>
         </figure>
         <figure>
-          <div class={small ? 'cover-frame phone inset' : 'cover-frame phone'}>{img(390)}</div>
+          <div class={small ? 'cover-frame phone inset' : 'cover-frame phone'}>{img(390)}<Enlarge eventId={event.id} id={cover} name="phone banner" /></div>
           <figcaption>On a phone</figcaption>
         </figure>
       </div>
@@ -135,19 +136,21 @@ function PhotoOptions({ event, cover, onPick }: { event: EventAdmin; cover: numb
       )}
       <div class="thumb-grid">
         {data.items.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            class={p.id === cover ? 'thumb selected' : 'thumb'}
-            data-testid="cover-option"
-            data-photo-id={p.id}
-            disabled={p.all_hidden}
-            title={p.all_hidden ? 'Restore to All photos before choosing this photo.' : p.rel_path}
-            aria-pressed={p.id === cover}
-            onClick={() => onPick(p.id)}
-          >
-            <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt={p.rel_path} loading="lazy" />
-          </button>
+          <div class="view-anchor" key={p.id}>
+            <button
+              type="button"
+              class={p.id === cover ? 'thumb selected' : 'thumb'}
+              data-testid="cover-option"
+              data-photo-id={p.id}
+              disabled={p.all_hidden}
+              title={p.all_hidden ? 'Restore to All photos before choosing this photo.' : p.rel_path}
+              aria-pressed={p.id === cover}
+              onClick={() => onPick(p.id)}
+            >
+              <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt={p.rel_path} loading="lazy" />
+            </button>
+            <Enlarge eventId={event.id} id={p.id} name={p.rel_path} page={() => data.items.map(item => item.id)} />
+          </div>
         ))}
       </div>
     </>

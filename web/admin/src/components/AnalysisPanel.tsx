@@ -1,3 +1,4 @@
+import { Enlarge } from './Enlarge';
 import type { EventAdmin, EyeState, FaceAnalysis, PhotoAnalysis } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -125,6 +126,8 @@ function Body({ event, a, onFrame }: { event: EventAdmin; a: PhotoAnalysis; onFr
       <p class="mono small analysis-path">{folderLabel(a.rel_path)}</p>
       <div class="analysis-preview" data-testid="analysis-preview">
         <img src={api.photoPreviewUrl(event.id, a.photo_id)} alt={folderLabel(a.rel_path)} />
+        <Enlarge eventId={event.id} id={a.photo_id} name={folderLabel(a.rel_path)}
+          page={() => a.burst.length ? a.burst.map(frame => frame.photo_id) : [a.photo_id]} />
         {a.faces.map((f, i) => (
           <div
             key={f.face_id}
@@ -199,7 +202,7 @@ function Body({ event, a, onFrame }: { event: EventAdmin; a: PhotoAnalysis; onFr
               const here = f.photo_id === a.photo_id;
               const marks = [f.best && 'Best', f.hidden && 'Hidden'].filter(Boolean).join(', ');
               return (
-                <li key={f.photo_id}>
+                <li class="view-anchor" key={f.photo_id}>
                   <button
                     type="button"
                     class={'burst-frame' + (here ? ' current' : '') + (f.hidden ? ' is-hidden' : '')}
@@ -218,6 +221,8 @@ function Body({ event, a, onFrame }: { event: EventAdmin; a: PhotoAnalysis; onFr
                     {f.best && <span class="burst-mark best">Best</span>}
                     {f.hidden && <span class="burst-mark">Hidden</span>}
                   </button>
+                  <Enlarge eventId={event.id} id={f.photo_id} name={'frame ' + (k + 1)}
+                    page={() => a.burst.map(frame => frame.photo_id)} />
                 </li>
               );
             })}

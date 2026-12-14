@@ -141,3 +141,38 @@ test('only the dashboard can diagnose originals and a changed domain stops a rem
   await expect(page.getByText(/Reset the draft before copying/)).toBeVisible();
   await expect(field).toHaveValue(edited);
 });
+
+test('enlarging and browsing preserves photo selection and returns to the enclosing dialog', async ({ page }) => {
+  const event = await sampleAdmin(page.request);
+  await page.goto('http://127.0.0.1:8480/admin/#/events/' + event.id);
+  await page.getByTestId('tab-photos').click();
+  const tiles = page.getByTestId('admin-photo');
+  const first = tiles.first();
+  await first.locator('.photo-select').click();
+  const expand = first.getByRole('button', { name: /^Enlarge / });
+  await expand.click();
+  const viewer = page.getByRole('dialog', { name: 'Photo viewer' });
+  const img = viewer.getByRole('img');
+  await expect(img).toHaveAttribute('src', /\/preview$/);
+  await viewer.getByRole('button', { name: 'Zoom' }).click();
+  await expect.poll(() => img.evaluate(el => el.clientWidth)).toBeGreaterThan(320);
+  await page.keyboard.press('ArrowRight');
+  const nextId = await tiles.nth(1).getAttribute('data-photo-id');
+  await expect(img).toHaveAttribute('src', new RegExp('/photos/' + nextId + '/preview$'));
+  const thirdId = await tiles.nth(2).getAttribute('data-photo-id');
+  await page.route('**/photos/' + thirdId + '/preview', route => route.fulfill({ status: 404 }));
+  await viewer.getByRole('button', { name: 'Next photo' }).click();
+  await expect(viewer.getByText(/Showing thumbnail/)).toBeVisible();
+  await expect(img).toHaveAttribute('src', new RegExp('/photos/' + thirdId + '/thumb$'));
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(expand).toBeFocused();
+  await expect(page.getByTestId('photos-selected')).toHaveText('1 selected');
+
+  await first.getByTestId('photo-analysis').click();
+  const analysis = page.getByRole('dialog', { name: 'Photo analysis' });
+  await analysis.getByRole('button', { name: /^Enlarge / }).click();
+  await viewer.getByRole('button', { name: 'Close' }).click();
+  await expect(analysis).toBeVisible();
+  await expect(analysis.getByRole('button', { name: /^Enlarge / })).toBeFocused();
+});
