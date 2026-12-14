@@ -34,6 +34,14 @@ Choose **Try as a guest** to open the guest page. Your browser may remember a pr
 
 A temporary tunnel gets a new address after a restart. Before printing, use a permanent address and scan the same QR code again after restarting. Anyone with a QR code that includes a password also has that password.
 
+## Send a reminder
+
+Open **Sharing → After-event reminder**. Edit the message, keep the gallery link and choose **Copy reminder**. Paste it into the chat or email you use with guests. Send passwords separately.
+
+When uploads are open, the message includes the earlier of the upload and event deadlines in your device’s time zone. If neither has a deadline, it leaves out the date. Keepsake checks the invitation again before copying. If the link changed, save any wording you want to keep before resetting the draft. A temporary link can change again after you send it.
+
+If someone cannot open the link, try [Gallery and upload diagnostics](vps-diagnostics.md#check-from-the-dashboard).
+
 ## Sharing with the public link
 
 1. Open the event and choose **Sharing → Start public link**. Keepsake downloads the Cloudflare connector on first use. Wait for an HTTPS address ending in your event name.

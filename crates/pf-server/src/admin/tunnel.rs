@@ -11,7 +11,7 @@ use crate::config::keys;
 use crate::error::{ApiResult, db};
 use crate::state::AppState;
 
-async fn tunnel_status(state: &AppState) -> ApiResult<TunnelStatus> {
+pub(super) async fn tunnel_status(state: &AppState) -> ApiResult<TunnelStatus> {
     let (last, permanent_url) = db(state, |s| {
         Ok((
             s.get_setting(keys::LAST_SHARED_URL)?,

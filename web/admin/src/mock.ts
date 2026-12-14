@@ -736,6 +736,13 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         `<text x="8" y="18" font-family="sans-serif" font-size="13" fill="#fff">${photoId}</text></svg>`;
       return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
     },
+    async diagnostics(id) {
+      return {
+        gallery_only: false, photo_dir: eventById(id).photo_dir, data_dir: '/data',
+        host_photos: null, host_data: null, readable: true, checked: 0, unavailable: 0,
+        writable: true, low_space: false, guest_port: 8471, listening: true, domain: null, resolves: null,
+      };
+    },
     async tunnel() {
       if (tunnel.state === 'downloading' || tunnel.state === 'starting') {
         tunnelTicks++;

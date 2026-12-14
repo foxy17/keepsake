@@ -277,6 +277,7 @@ form.card > h2 + .field {
   margin: 0 var(--space-4) 0 0;
   min-width: 240px;
 }
+textarea,
 input:not([type='checkbox']):not([type='range']):not([type='radio']),
 select {
   width: 100%;

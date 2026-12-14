@@ -5,6 +5,16 @@
 Work from the container outwards. A healthy container proves the dashboard answered
 inside Docker. It says nothing about the public IP, DNS or TLS.
 
+## Check from the dashboard
+
+Open the event and choose **Sharing → Gallery and upload diagnostics → Run checks**. The dashboard shows the paths Keepsake uses. With the supplied Compose file, it also shows the configured host folders. Expand **Check Docker mounts on the host** to verify them.
+
+- If DNS fails but the guest port answers, check the domain and DNS records. If the guest port fails, check the listener and the port your proxy uses.
+- If the photo folder is readable but originals fail, compare filenames and check that the correct folder is mounted. The check opens up to the first 50 indexed files.
+- The photo mount can stay read-only. The data folder needs write access. Uploads pause below 2 GiB of free space.
+
+Use **Copy report without paths** to share the results. It leaves out addresses, paths and credentials. Try the guest link from another network even if all local checks pass.
+
 ## Check the host and container
 
 Run these commands in the Compose directory. Check logs for private details before sharing them.

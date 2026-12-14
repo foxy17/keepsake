@@ -1,3 +1,6 @@
+import { copyText } from './LinkList';
+import { Reminder } from './Reminder';
+import { HostingChecks } from './HostingChecks';
 import { GuestPreview } from './GuestPreview';
 import { APP_NAME, type EventAdmin, type TunnelAction, type TunnelStatus } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -22,30 +25,6 @@ function stateMessage(t: TunnelStatus): string {
       return `Keep this computer awake and ${APP_NAME} open. Stopping the public link disconnects all events from this link.`;
     case 'error':
       return 'The public link is unavailable. Check your internet connection and try again.';
-  }
-}
-
-/** Puts text on the clipboard; falls back to a hidden textarea where the async API is missing or refused. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    let ok = false;
-    try {
-      ok = document.execCommand('copy');
-    } catch {
-      ok = false;
-    }
-    ta.remove();
-    return ok;
   }
 }
 
@@ -215,6 +194,8 @@ export function SharePanel({ event }: { event: EventAdmin }) {
             {copied === 'failed' && <p class="error small">Couldn't copy automatically. Select the text and copy it by hand.</p>}
           </>
         )}
+        <Reminder key={event.id} event={event} tunnel={t} />
+        <HostingChecks key={'checks-' + event.id} id={event.id} />
       </div>
 
       {!origin && <div class="card"><GuestPreview event={event} kind="event" tunnel={t} href={guestLink('', event.slug)} /></div>}

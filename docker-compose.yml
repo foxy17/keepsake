@@ -6,6 +6,8 @@ services:
       dockerfile: docker/Dockerfile
     restart: unless-stopped
     environment:
+      KEEPSAKE_HOST_PHOTOS: "${KEEPSAKE_PHOTOS_DIR:-./photos}"
+      KEEPSAKE_HOST_DATA: "${KEEPSAKE_DATA_DIR:-./data}"
       PHOTOFINDER_PORT: "8470"
       PHOTOFINDER_GALLERY_ONLY: "${KEEPSAKE_GALLERY_ONLY:-false}"
     ports:

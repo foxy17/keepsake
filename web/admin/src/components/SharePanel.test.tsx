@@ -147,3 +147,69 @@ describe('SharePanel invite', () => {
     expect(screen.getByTestId('link-changed-notice')).toBeTruthy();
   });
 });
+
+describe('Sharing tools', () => {
+  function clipboard() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    return writeText;
+  }
+
+  it('copies edits with the earlier event deadline and no QR password', async () => {
+    const write = clipboard();
+    const api = mockAdminApi({ tunnel: async () => RUNNING });
+    const end = Math.floor(Date.now() / 1000) + 3600;
+    await api.patchEvent(1, { features: { uploads_enabled: true, uploads_until: end + 60, expires_at: end } });
+    await show(api);
+    fireEvent.input(await screen.findByLabelText('Optional guest password'), { target: { value: 'secret' } });
+    fireEvent.click(screen.getByText('After-event reminder'));
+    const field = screen.getByLabelText('Reminder message') as HTMLTextAreaElement;
+    expect(field.value).toContain(new Date(end * 1000).toLocaleString(undefined, { timeZoneName: 'short' }));
+    expect(field.value).toContain(RUNNING.url + '/e/');
+    expect(field.value).not.toContain('secret');
+    const message = 'Hello! ' + field.value;
+    fireEvent.input(field, { target: { value: message } });
+    fireEvent.click(screen.getByText('Copy reminder'));
+    await waitFor(() => expect(write).toHaveBeenCalledWith(message));
+  });
+
+  it.each(['domain', 'uploads', 'expiry'])('rechecks a change to %s before writing the clipboard', async (change) => {
+    const write = clipboard();
+    let tunnel = RUNNING;
+    const api = mockAdminApi({ tunnel: async () => tunnel });
+    await api.patchEvent(1, { features: { uploads_enabled: true, uploads_until: null } });
+    await show(api);
+    fireEvent.click(await screen.findByText('After-event reminder'));
+    if (change === 'domain') tunnel = { ...RUNNING, permanent_url: 'https://new.example' };
+    else await api.patchEvent(1, { features: change === 'expiry' ? { expires_at: 1 } : { uploads_until: 1 } });
+    fireEvent.click(screen.getByText('Copy reminder'));
+    await screen.findByText(/Reload Sharing before copying/);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ resolves: false }, 'Lookup failed'],
+    [{ listening: false }, 'Unreachable locally'],
+    [{ readable: false }, 'Cannot read the folder'],
+    [{ unavailable: 1 }, '1 unavailable'],
+    [{ writable: false }, 'Write failed'],
+    [{ low_space: true }, 'Less than 2 GiB'],
+  ] as const)('reports %o without leaking paths or the domain', async (fault, message) => {
+    const write = clipboard();
+    const api = mockAdminApi();
+    const sample = await api.diagnostics(1);
+    api.diagnostics = async () => ({
+      ...sample, host_photos: '/private/photos', data_dir: '/private/data', photo_dir: '/private/event',
+      domain: 'private.example', resolves: true, checked: 2, ...fault,
+    });
+    await show(api);
+    fireEvent.click(await screen.findByText('Gallery and upload diagnostics'));
+    fireEvent.click(screen.getByText('Run checks'));
+    await screen.findByText('/private/event');
+    fireEvent.click(screen.getByText('Copy report without paths'));
+    const report = write.mock.calls[0][0];
+    expect(report).not.toContain('private');
+    expect(report).toContain('Unverified');
+    expect(report).toContain(message);
+  });
+});
