@@ -10,6 +10,12 @@
 4. **Before printing**, set up a [permanent address](sharing-links.md#permanent-addresses). Restart the server and scan the same QR again.
 5. **During the event**, keep the host awake and online. Check **Live now** if guests report slow loading. If you host at home, sending full-size photos uses your internet upload bandwidth.
 
+## View a photo up close
+
+In the dashboard, hover over a photo or focus it with the keyboard to reveal the expand button. On a touchscreen, tap the expand button directly. Opening the viewer keeps your selection intact.
+
+Use **Zoom** to inspect details and **Fit** to see the whole picture. In a grid, use the arrows to browse the current page. Press **Escape** or choose **Close** to return. Pending uploads and face portraits use smaller previews.
+
 ## Choose highlights
 
 Open **Event settings → Highlights → Choose photos**.
