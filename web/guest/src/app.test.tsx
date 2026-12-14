@@ -87,6 +87,15 @@ afterEach(() => {
   window.location.hash = '';
 });
 
+it('lets a contributor reach an empty browsable album without a selfie', async () => {
+  const photos = vi.fn(async () => page([]));
+  const session = { name: 'Mia', has_selfie: false };
+  render(<App api={mockGuestApi({ ...withEvent({ session, uploads_open: true }), photos })} />);
+  fireEvent.click(await screen.findByText('Browse and add photos'));
+  await screen.findByTestId('empty-upload');
+  expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'all' }));
+});
+
 describe('gallery-only mode', () => {
   it('opens All photos after sign-in and omits selfie controls', async () => {
     const photos = vi.fn(async () => page([1]));

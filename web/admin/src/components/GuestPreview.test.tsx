@@ -17,6 +17,16 @@ it('opens exactly the temporary invitation and warns about password and printing
   expect(screen.getByText(/gets the password/)).toBeTruthy();
 });
 
+it('uses the guest port when previewing on a direct dashboard', async () => {
+  const event = await mockAdminApi().event(1);
+  const port = Number(location.port) + 1;
+  render(<GuestPreview kind="event" event={event} href="/e/sample/"
+    tunnel={{ state: 'stopped', error: null, url_changed: false, url: null, public_port: port }} />);
+  const url = new URL((screen.getByRole('link') as HTMLAnchorElement).href);
+  expect(url.port).toBe(String(port));
+  expect(url.pathname).toBe('/e/sample/');
+});
+
 it('describes the restricted folder and blocks the preview after expiry', async () => {
   const event = await mockAdminApi().event(1);
   const view = render(<GuestPreview kind="folder" event={event} href="/s/sample/" />);

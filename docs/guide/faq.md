@@ -28,7 +28,7 @@ Check your browser's downloads or the Downloads folder in your file manager. A g
 
 ### Why is a photo I added missing?
 
-**Added** means the upload reached the host. It still needs approval and processing. Check for failed items before uploading again. The guest uploader accepts JPEG and PNG. For an iPhone HEIC file, export a JPEG copy first.
+**Received** means the upload reached the host. It still needs approval and processing. Use **Refresh status** to check or **Retry** for unconfirmed transfers. The guest uploader accepts JPEG and PNG. For an iPhone HEIC file, export a JPEG copy first.
 
 ## Host questions
 

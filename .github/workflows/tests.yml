@@ -143,6 +143,12 @@ jobs:
           $env:PATH = "$PWD/dist/Keepsake-windows-x64;$env:PATH"
           cargo test --release --locked -p pf-imaging -p photofinder
 
+      - name: Check sign-in defaults and opt-out in an isolated registry key
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD/dist/Keepsake-windows-x64;$env:PATH"
+          cargo test --release --locked -p pf-server --lib startup::tests
+
       - name: Pass the packaged ZIP and fixture downloader to browser tests
         uses: actions/upload-artifact@v4
         with:

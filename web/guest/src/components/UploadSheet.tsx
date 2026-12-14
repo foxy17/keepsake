@@ -103,7 +103,6 @@ export function UploadSheet({ api, onClose, onSessionError, holder, closed }: Up
     return () => {
       live = false;
       unsubscribe();
-      // A queue of the sheet's own: the photo on its way finishes, the rest are not sent.
     };
   }, [api, refresh]);
 

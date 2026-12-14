@@ -1249,6 +1249,20 @@ mod tests {
         let (other, _) = guest(&app, "Second guest").await;
         assert!(body_json(call(&app.public, get(&other)).await).await["receipts"].is_null());
         assert_eq!(info["max_bytes"], 3u64 * 1024 * 1024);
+        let upload_id = info["receipts"][0]["id"].as_i64().unwrap();
+        let store = &app.state.store;
+        assert!(
+            store
+                .decide_upload(ev.id, upload_id, Some("r1.png"), now())
+                .unwrap()
+        );
+        let approved = body_json(call(&app.public, get(&cookie)).await).await;
+        assert_eq!(approved["receipts"][0]["status"], "approved");
+        assert_eq!(approved["receipts"][0]["visible"], true);
+        let photo = store.list_shared_photo_ids(ev.id).unwrap()[0];
+        store.set_all_hidden(ev.id, &[photo], true).unwrap();
+        let hidden = body_json(call(&app.public, get(&cookie)).await).await;
+        assert_eq!(hidden["receipts"][0]["visible"], false);
 
         set_features(
             &app,

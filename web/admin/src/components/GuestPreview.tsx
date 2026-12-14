@@ -32,6 +32,10 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
   const uploads = !folder && !blocked && f.uploads_enabled && (!f.uploads_until || now < f.uploads_until);
   const downloads = blocked || event.download_mode === 'none' || (f.downloads_until && now >= f.downloads_until)
     ? 'Off' : event.download_mode === 'previews' ? 'Previews only' : 'Originals';
+  const target = new URL(href, location.origin);
+  if (href.startsWith('/') && tunnel?.public_port && location.protocol === 'http:' && Number(location.port) + 1 === tunnel.public_port) {
+    target.port = String(tunnel.public_port);
+  }
   const temporary = !tunnel?.permanent_url && tunnel?.state === 'running';
   const label = { event: 'Event invitation', folder: 'Share folder', person: 'Personal link', family: 'Family link' }[kind];
   return (
@@ -48,7 +52,7 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
       {temporary && <p class="note">Temporary address. Restarting the tunnel changes this link. Set a permanent domain before printing.</p>}
       {tunnel?.permanent_url && <p class="muted small">Permanent address. Keep the same domain and route after a restart.</p>}
       {embedded && <p class="note">Anyone who scans this QR code gets the password.</p>}
-      {!blocked && <a class="btn small" href={href} target="_blank" rel="noreferrer">Try as a guest</a>}
+      {!blocked && <a class="btn small" href={target.href} target="_blank" rel="noreferrer">Try as a guest</a>}
       <p class="muted small">{href.startsWith('/') ? 'Local preview only. Set up a public address to test from another network.' : 'Public access unverified. Open the invitation in a private tab on mobile data to check it without an existing session.'}</p>
     </details>
   );

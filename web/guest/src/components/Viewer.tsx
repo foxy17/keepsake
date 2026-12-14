@@ -19,8 +19,8 @@ interface Props {
   /** Where the grid's thumbnails are kept; the placeholder reuses the tile's. */
   store?: ThumbStore | null;
   previewUrl(id: number): string;
-  /** Null when downloads are disabled. */
   downloadSize?: GuestApi['downloadSize'];
+  /** Null when downloads are disabled. */
   downloadUrl: ((id: number) => string) | null;
   onIndex(index: number): void;
   onClose(): void;

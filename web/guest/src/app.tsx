@@ -428,6 +428,11 @@ export function App({ api }: { api: GuestApi | null }) {
           setFamilyMax(info.max);
         }}
         onFamilyOff={familyOff}
+        onBrowse={!member && ev.allow_all_photos && ev.uploads_open ? () => {
+          setBrowsing(true);
+          setStartScope('all');
+          setView({ kind: 'gallery' });
+        } : undefined}
         onBack={
           hasSelfie || linkLabel || browsing
             ? () => {

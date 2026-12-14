@@ -24,6 +24,8 @@ If you see **Highlights**, open it for the host’s picks. **Select all** in tha
 
 ## Save a copy
 
+Tap the info icon beside **Download** for instructions and an estimated file size when available. The estimate covers the selected images, up to 200 at a time. The ZIP may be a little larger.
+
 **One photo:** Open it and tap **Download**. If it does not appear in your photo library, check your browser's downloads or the Downloads folder in the Files app.
 
 **Several photos:** Choose **Select**, tap the photos you want, then choose **Download**. On a phone, **Done** leaves selection mode without downloading. Open the ZIP in your file manager and extract it. If you only want a few pictures, select those instead of the entire album.
@@ -32,8 +34,10 @@ If you cannot find Download, the host may have disabled downloads or set a deadl
 
 ## Send your own photos
 
-On a phone, open the **Album menu** (three dots). Choose **Add your photos → Choose photos**. Select JPEG or PNG files and keep the page open until the uploads finish.
+If you see **Browse and add photos** on the selfie screen, you can go straight to the album. In an empty gallery, choose **Add photos**. Otherwise, open **Album menu → Add your photos** on a phone or **Add your photos** on a computer.
 
-**Added** means the server received the file. The host reviews it before it appears in the album. If some files failed, check which ones succeeded before selecting the failed files again. If you sent the wrong photo, contact the host.
+Check the remaining allowance and maximum size before choosing JPEG or PNG files. Keep this tab open. If the connection drops, use **Retry** to resend only the files missing a confirmation. Choosing them again from your device starts new uploads.
+
+**Received** means the file reached the server. **Approved** means the host accepted it. **In All photos** means the photo is available in the shared gallery. Use **Refresh status** to check recent uploads from this visit. If you sent the wrong photo, contact the host.
 
 If the upload option is missing, ask the host whether guest uploads are open. [More answers for guests](faq.md#guest-questions).

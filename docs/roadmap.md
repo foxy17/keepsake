@@ -14,7 +14,7 @@
 
 ## v0.4.x · Event essentials
 
-Seven checkpoints remain in the [milestone](https://github.com/foxy17/keepsake/milestone/1). The plan is to use one pull request, with a separate commit and regression checks for each checkpoint. The features below are planned.
+[PR #30](https://github.com/foxy17/keepsake/pull/30) covers checkpoints 1–5. The phone and contributor trials below are still open. The reminder and dashboard diagnostics remain planned in the [milestone](https://github.com/foxy17/keepsake/milestone/1).
 
 ### 1. Reproduce an event safely [#11](https://github.com/foxy17/keepsake/issues/11)
 
