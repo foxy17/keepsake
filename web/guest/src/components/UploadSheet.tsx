@@ -111,6 +111,7 @@ export function UploadSheet({ api, onClose, onSessionError, holder }: UploadShee
   const used = info ? info.used + Math.max(0, added - doneAtRead) : 0;
   const busy = items.some((i) => i.state === 'waiting' || i.state === 'sending');
   const full = info !== null && used >= info.limit;
+  const retryable = items.filter((i) => i.retryable).length;
   const failed = items.filter((i) => i.state === 'failed').length;
   // One line for screen readers: the refusal that stopped everything, else how many were refused.
   const alert =
@@ -154,6 +155,11 @@ export function UploadSheet({ api, onClose, onSessionError, holder }: UploadShee
         <p class={stop !== null || error ? 'upload-error' : 'upload-note'} role="alert" data-testid="upload-alert" hidden={!alert && !error}>
           {error ?? alert}
         </p>
+        {retryable > 0 && info?.open && !stop && (
+          <button class="btn btn-primary btn-block" disabled={busy} onClick={() => queue?.retryFailed()}>
+            Retry {retryable} {retryable === 1 ? 'photo' : 'photos'}
+          </button>
+        )}
         {items.length > 0 && (
           <ul class="upload-list" aria-label="Your photos being added">
             {items.map((item) => (

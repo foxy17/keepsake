@@ -26,6 +26,7 @@ export interface ThumbBatchOptions {
 export type ThumbBatchFetch = (ids: number[], onThumb: ThumbSink, opts?: ThumbBatchOptions) => Promise<void>;
 
 export interface UploadOptions {
+  requestId?: string;
   signal?: AbortSignal;
   /** Bytes of the request body sent so far, and its total. */
   onProgress?: (sent: number, total: number) => void;
@@ -189,6 +190,7 @@ export function postFormWithProgress<T>(url: string, form: FormData, opts: Uploa
     }
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
+    if (opts.requestId) xhr.setRequestHeader('Idempotency-Key', opts.requestId);
     xhr.withCredentials = true;
     xhr.responseType = 'text';
     const onAbort = () => xhr.abort();

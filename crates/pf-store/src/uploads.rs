@@ -100,12 +100,38 @@ fn get_upload(conn: &Connection, event: EventId, id: i64) -> Result<Option<Uploa
 impl Store {
     /// Adds a pending upload and returns its row.
     pub fn insert_upload(&self, u: NewUpload) -> Result<UploadRow> {
+        self.insert_upload_request(u, None)
+    }
+
+    pub fn upload_request(
+        &self,
+        event: EventId,
+        guest: GuestId,
+        key: &str,
+    ) -> Result<Option<(i64, [u8; 32])>> {
+        self.conn()
+            .query_row(
+                "SELECT id, content_hash FROM uploads
+            WHERE event_id=?1 AND guest_id=?2 AND request_id=?3",
+                params![event, guest, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .db()
+    }
+
+    pub fn insert_upload_request(
+        &self,
+        u: NewUpload,
+        request: Option<(String, [u8; 32])>,
+    ) -> Result<UploadRow> {
+        let (key, digest) = request.unzip();
         let conn = self.conn();
         let size = i64::try_from(u.file_size).map_err(|_| Error::Invalid("too_large".into()))?;
         conn.execute(
             "INSERT INTO uploads (event_id, guest_id, guest_name, file_name, ext, file_size,
-                                  width, height, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                  width, height, created_at, request_id, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 u.event_id,
                 u.guest_id,
@@ -115,7 +141,9 @@ impl Store {
                 size,
                 u.width,
                 u.height,
-                u.created_at
+                u.created_at,
+                key,
+                digest
             ],
         )
         .db()?;

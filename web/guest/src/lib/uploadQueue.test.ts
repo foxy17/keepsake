@@ -320,3 +320,27 @@ describe('uploadErrorMessage', () => {
     }
   });
 });
+
+it('retries only missing receipts in a batch of 50, even after the last slot is used', async () => {
+  const attempts: string[] = [];
+  const saved = new Map<string, number>();
+  const q = createUploadQueue({
+    async uploadPhoto(_file, _name, opts) {
+      const key = opts!.requestId!;
+      attempts.push(key);
+      if (!saved.has(key)) {
+        saved.set(key, saved.size + 1);
+        if ([11, 50].includes(saved.size)) throw new ApiError(0, 'network', '');
+      }
+      return { id: saved.get(key)!, used: saved.size, limit: 50 };
+    },
+  }, { ...LIMITS, remaining: 50 });
+  q.add(Array.from({ length: 50 }, () => jpeg('same.jpg')));
+  await vi.waitFor(() => expect(q.items.filter((i) => i.retryable)).toHaveLength(2));
+  expect(q.setLimits({ ...LIMITS, remaining: 0 })).toBe(true);
+  q.retryFailed();
+  await vi.waitFor(() => expect(q.items.every((i) => i.state === 'done')).toBe(true));
+  expect(attempts.slice(50)).toEqual([attempts[10], attempts[49]]);
+  expect(saved.size).toBe(50);
+  expect(new Set(q.items.map((i) => i.receiptId)).size).toBe(50);
+});

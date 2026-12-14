@@ -11,6 +11,8 @@ export type UploadItem = {
   id: number;
   /** Sending, but the server was busy: waiting out its Retry-After before starting the file again. */
   retrying?: boolean;
+  retryable?: boolean;
+  receiptId?: number;
 };
 
 export interface UploadQueue {
@@ -20,6 +22,7 @@ export interface UploadQueue {
    * first bytes are read, in the order added.
    */
   add(files: File[]): void;
+  retryFailed(): void;
   readonly items: UploadItem[];
   /**
    * The refusal that stopped the queue: the album stopped taking photos, this guest reached the
@@ -121,6 +124,7 @@ export function createUploadQueue(
   let limits = { ...initial };
   let items: UploadItem[] = [];
   const files = new Map<number, File>();
+  const batchId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
   const listeners = new Set<() => void>();
   let nextId = 1;
   // Places left in this guest's allowance; a waiting, sending or added file holds one.
@@ -145,9 +149,9 @@ export function createUploadQueue(
     update(item.id, { state: 'sending', sent: 0, total: file.size });
     for (let attempt = 0; ; attempt++) {
       try {
-        await api.uploadPhoto(file, file.name, { onProgress: (sent, total) => update(item.id, { sent, total }) });
+        const receipt = await api.uploadPhoto(file, file.name, { requestId: batchId + '-' + item.id, onProgress: (sent, total) => update(item.id, { sent, total }) });
         const total = items.find((i) => i.id === item.id)?.total ?? file.size;
-        update(item.id, { state: 'done', sent: total, total });
+        update(item.id, { state: 'done', receiptId: receipt.id, sent: total, total });
         return;
       } catch (e) {
         if (e instanceof ApiError && e.status === 429 && attempt < BUSY_RETRIES) {
@@ -169,7 +173,8 @@ export function createUploadQueue(
           notify();
         } else {
           free += 1;
-          update(item.id, { state: 'failed', error, retrying: false });
+          const retryable = e instanceof ApiError && (e.status === 0 || e.status === 429 || e.status >= 500 || e.status === 408 || e.status === 201);
+          update(item.id, { state: 'failed', error, retrying: false, retryable });
         }
         return;
       }
@@ -185,7 +190,7 @@ export function createUploadQueue(
         const file = next && files.get(next.id);
         if (!next || !file) return;
         await send(next, file);
-        files.delete(next.id);
+        if (!items.find((i) => i.id === next.id)?.retryable) files.delete(next.id);
       }
     } finally {
       running = false;
@@ -232,6 +237,17 @@ export function createUploadQueue(
         void run();
       });
     },
+    retryFailed() {
+      if (running || stopped) return;
+      items = items.map((item) => {
+        if (!item.retryable || !files.has(item.id)) return item;
+        // An unacknowledged upload may already occupy the last slot on the server.
+        free = Math.max(0, free - 1);
+        return { ...item, state: 'waiting', sent: 0, retryable: false, error: undefined };
+      });
+      notify();
+      void run();
+    },
     setLimits(next) {
       if (running || looking > 0 || items.some((i) => i.state === 'waiting' || i.state === 'sending')) return false;
       limits = { ...next };
@@ -246,6 +262,7 @@ export function createUploadQueue(
     },
     cancel() {
       epoch += 1;
+      files.clear();
       const dropped = items.filter((i) => i.state === 'waiting');
       if (dropped.length === 0) return;
       for (const i of dropped) files.delete(i.id);
