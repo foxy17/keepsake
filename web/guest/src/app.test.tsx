@@ -97,6 +97,18 @@ it('lets a contributor reach an empty browsable album without a selfie', async (
 });
 
 describe('gallery-only mode', () => {
+  it('opens the selected highlights directly when the full gallery is private', async () => {
+    const photos = vi.fn(async () => page([4, 9]));
+    render(<App api={mockGuestApi({
+      ...withEvent({ gallery_only: true, allow_all_photos: false, highlights: true, session: { name: 'Ann', has_selfie: false } }),
+      photos,
+    })} />);
+    await screen.findByTestId('highlights-heading');
+    expect(await screen.findAllByTestId('photo-tile')).toHaveLength(2);
+    expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'highlights' }));
+    expect(screen.queryByTestId('tab-all')).toBeNull();
+  });
+
   it('opens All photos after sign-in and omits selfie controls', async () => {
     const photos = vi.fn(async () => page([1]));
     const enter = async () => ({ name: 'Mia', has_selfie: false });
@@ -588,7 +600,7 @@ describe('gallery', () => {
   });
 
   it('Select all uses photoIds and Download selected posts ids', async () => {
-    const photoIds = vi.fn(async () => ({ ids: [1, 2, 3] }));
+    const photoIds = vi.fn(async () => ({ ids: [1, 2, 3, 4, 5, 6] }));
     const api = mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2]), photoIds });
     let submitted: HTMLFormElement | null = null;
     vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
@@ -598,16 +610,16 @@ describe('gallery', () => {
     await screen.findAllByTestId('photo-tile');
     fireEvent.click(screen.getByTestId('select-toggle'));
     fireEvent.click(screen.getByTestId('select-all'));
-    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toContain('3'));
+    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toContain('6'));
     expect(photoIds).toHaveBeenCalledWith('mine', 0);
-    expect(screen.getByTestId('download-selected').textContent).toBe('Download selected (3)');
+    expect(screen.getByTestId('download-selected').textContent).toBe('Download selected (6)');
     fireEvent.click(screen.getByTestId('download-selected'));
 
     expect(submitted).not.toBeNull();
     const form = submitted! as HTMLFormElement;
     expect(form.getAttribute('action')).toBe(api.zipUrl());
     expect(form.method.toLowerCase()).toBe('post');
-    expect((form.querySelector('input[name=ids]') as HTMLInputElement).value).toBe('1,2,3');
+    expect((form.querySelector('input[name=ids]') as HTMLInputElement).value).toBe('1,2,3,4,5,6');
   });
 
   it('toggles tiles in select mode instead of opening the viewer', async () => {

@@ -42,9 +42,9 @@ Use the receipts from #7 to show what arrived, what awaits approval and what the
 
 ### 5. Help guests find their downloads [#8](https://github.com/foxy17/keepsake/issues/8)
 
-The compact selection bar and ZIP contents were tested in v0.4.0. Add **Where did my photos go?** beside the download action. Cover single images and ZIP extraction on iPhone and Android. Show an estimate only when the size of the permitted files is known. Avoid claiming the browser saved anything to Photos.
+Up to five picks download as individual images. Six or more use one ZIP. **Where did my photos go?** covers both cases on iPhone and Android. Show an estimate only when the size of the permitted files is known. Avoid claiming the browser saved anything to Photos.
 
-Check originals, preview-only and view-only albums. A preview estimate must use preview sizes. Verify the three selected files by name and content after extraction.
+Check originals, preview-only and view-only albums. A preview estimate must use preview sizes. Verify file names and contents for one, five and six photos. Check that a guest can retry any individual file the browser skipped.
 
 ### 6. Prepare a next-day reminder [#9](https://github.com/foxy17/keepsake/issues/9)
 

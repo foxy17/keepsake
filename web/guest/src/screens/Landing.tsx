@@ -65,7 +65,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
     const viewport = typeof window !== 'undefined' ? window.innerWidth : 0;
     setInsetWidth(width > 0 && viewport > 0 && width < viewport ? width : null);
   }
-  const blocked = BLOCKED[event.status] ?? (event.gallery_only && !event.allow_all_photos && !link ? LINK_REQUIRED : null);
+  const blocked = BLOCKED[event.status] ?? (event.gallery_only && !event.allow_all_photos && !event.highlights && !link ? LINK_REQUIRED : null);
 
   async function submit(e: Event) {
     e.preventDefault();

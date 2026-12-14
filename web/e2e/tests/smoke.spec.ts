@@ -333,7 +333,7 @@ test('guest: viewer and single download', async () => {
   await expect(viewer).toHaveCount(0);
 });
 
-test('guest: select three and download zip', async () => {
+test('guest: select six and download zip', async () => {
   const menu = guest.getByRole('button', { name: 'Album menu' });
   await menu.click();
   const sheet = guest.getByRole('dialog', { name: 'Album menu' });
@@ -350,8 +350,8 @@ test('guest: select three and download zip', async () => {
   await expect(guest.locator('.gallery .topbar')).toBeHidden();
   await expect(guest.locator('.gallery .toolbar')).toBeHidden();
   await expect(guest.getByTestId('download-selected')).toBeVisible();
-  for (let i = 0; i < 3; i++) await tiles(guest).nth(i).click();
-  await expect(guest.getByTestId('selected-count')).toHaveText('3 selected');
+  for (let i = 0; i < 6; i++) await tiles(guest).nth(i).click();
+  await expect(guest.getByTestId('selected-count')).toHaveText('6 selected');
   const count = await guest.getByTestId('selected-count').boundingBox();
   const button = await guest.getByTestId('download-selected').boundingBox();
   if (!count || !button) throw new Error('Missing mobile selection controls');
@@ -366,7 +366,7 @@ test('guest: select three and download zip', async () => {
   expect(zip.suggestedFilename()).toBe(`${SLUG}-photos.zip`);
   const bytes = readFileSync(await zip.path());
   expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK');
-  expect(zipNames(bytes)).toHaveLength(3);
+  expect(zipNames(bytes)).toHaveLength(6);
   await expect(guest.getByRole('navigation', { name: 'Gallery' })).toBeVisible();
 });
 
@@ -421,10 +421,14 @@ test('admin highlights reach the guest gallery and can be hidden without losing 
   await guest.getByTestId('select-toggle').click();
   await guest.getByTestId('select-all').click();
   await expect(guest.getByTestId('selected-count')).toHaveText('2 selected');
-  const downloaded = guest.waitForEvent('download');
+  const downloaded: string[] = [];
+  const collect = (file: import('@playwright/test').Download) => downloaded.push(file.suggestedFilename());
+  guest.on('download', collect);
   await guest.getByTestId('download-selected').click();
-  const zip = readFileSync(await (await downloaded).path());
-  expect(zipNames(zip).sort()).toEqual([first.path, second.path].sort());
+  await expect.poll(() => downloaded.length).toBe(2);
+  guest.off('download', collect);
+  expect(downloaded.sort()).toEqual([first.path, second.path].map((path) => path.split('/').pop()).sort());
+  await guest.getByRole('dialog', { name: 'Separate downloads' }).getByText('Done').click();
   await toggle.uncheck();
   await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();

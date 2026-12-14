@@ -19,7 +19,7 @@ export function SelectBar({ ids, downloadSize, busy, onSelectAll, onDownload, co
         <span class="selectbar-count" data-testid="selected-count" aria-live="polite">
           {count === 0 ? 'Tap photos to select' : `${count} selected`}
         </span>
-        {count > 0 && <DownloadHelp zip ids={ids} estimate={downloadSize} />}
+        {count > 0 && <DownloadHelp ids={ids} estimate={downloadSize} />}
         {!compact && <button type="button" class="link-btn" data-testid="select-all" onClick={onSelectAll} disabled={busy}>
           Select all
         </button>}

@@ -66,9 +66,9 @@ G7  Open "All photos". Expect: many different people; the count reads "293 photo
 G8  Open "Your photos" and click any photo. Expect: a full-screen view with "n of 24" at the top; the arrows at the left and right
     edges (or the Left/Right keys) change the photo; the download icon at the top right saves a .jpg (named like
     George_W_Bush_0015.jpg) to Downloads; the X at the top left (or Esc) returns to the grid.
-G9  On "Your photos" click "Select" (top right), click 3 photos ("3 selected"), click "Download selected (3)".
-    Expect: the notice "Preparing 3 photos. Your download will start shortly." and sample-engagement-photos.zip in Downloads;
-    opening it shows 3 .jpg files.
+G9  On "Your photos" click "Select" (top right), click 6 photos ("6 selected"), click "Download selected (6)".
+    Expect: the notice "Preparing 6 photos. Look for the ZIP in Downloads." and sample-engagement-photos.zip in Downloads;
+    opening it shows 6 .jpg files.
 G10 Click "Select" again, then "Select all". Expect: "24 selected", equal to the number of your photos. Click "Cancel" (top right).
 G11 Click "Not you? Retake selfie", then "Upload a photo instead" and choose Selfie 2.
     Expect: the grid now shows a woman tennis player (often in a pink headband), "24 photos" (at least 18 passes).
@@ -80,7 +80,7 @@ A6  Click "Live now". Expect: a row "Smoke Tester" with event "Sample Engagement
     last seen "just now" or a few seconds ago; and the "Upload speed in use" card shows a bandwidth figure (for example 0.3 KB/s).
 A7  Click "Access log". Expect rows for: "Wrong password (typed name: Smoke Tester)", "Entered the event",
     two "Searched with a selfie · 24 matches", at least one "Viewed photo #n", one "Downloaded photo #n",
-    and "Downloaded 3 photos as a zip".
+    and "Downloaded 6 photos as a zip".
     In the "Guest" dropdown pick "Smoke Tester": only their rows remain (the wrong-password row has no guest, so it drops out).
     Click "Export CSV": photofinder-log.csv downloads; its first line is `time,event,guest,contact,kind,detail,ip,country,device`.
     Set the Guest dropdown back to "All guests".
@@ -178,8 +178,7 @@ H2  Sharing tab: "Start public link" (or use http://localhost:8471/e/heic-test/)
     the colours match the photo on the phone (not washed out).
 H3  Click the download icon on the portrait photo. Expect: a file named `IMG_xxxx.jpg` (the HEIC's name with `.jpg`) in
     Downloads. It opens in Windows Photos, upright. Right-click > Properties > Details: "Date taken" is when the photo was taken.
-H4  "Select" > "Select all" > "Download selected (3)". Expect: the zip holds 3 entries, every name ends in `.jpg`
-    (the twins appear as `IMG_0001.jpg` and `IMG_0001-<n>.jpg`), there is no `MISSING.txt`, and each one opens upright.
+H4  "Select" > "Select all" > "Download selected (3)". Expect three separate JPEGs. Check that each opens upright.
 H5  Run the H0 command again with `heic-after.txt`, then
     `Compare-Object (Get-Content $env:TEMP\heic-before.txt) (Get-Content $env:TEMP\heic-after.txt)`.
     Expect: no output (same files, sizes and dates; Keepsake wrote nothing into the photo folder).
@@ -244,10 +243,9 @@ P2  Expiry. Set "Link works until" to two minutes from now. Keep the guest windo
     Set "Downloads close at" to a minute ago. Reload the guest window. Expect: "Downloads for this album have closed.",
     no "Select" button and no download icon in the full-screen view. Click "Clear" ("Downloads now close with the
     link.") and reload: the download controls are back.
-P3  Uploads. Guest window: Album menu (the three dots) > "Add your photos". Expect: "0 of 50 added. The host looks at
-    each photo before it joins the album." Choose photos: t1.jpg, Tom_Hanks_54745.png and notes.jpg (all three at once
+P3  Uploads. Guest window: Tap Upload in the phone bar. Check the remaining allowance, formats and file size limit. Choose photos: t1.jpg, Tom_Hanks_54745.png and notes.jpg (all three at once
     if the file dialog allows, else one by one). Expect: notes.jpg reads "Only JPEG and PNG photos can be added." and
-    is never sent (DevTools Network: two POST requests to `uploads`, not three); the other two read "Added";
+    is never sent (DevTools Network: two POST requests to `uploads`, not three); the other two read "Received · Pending approval";
     "2 of 50 added." and "1 photo was not added.". Click "Done".
     Dashboard: reload the event. Expect: the "Uploads" tab shows a badge "2". Open it: two photos with the guest's
     name, file name and size. Select t1.jpg, click "Approve" ("Approved. They appear in the album once indexed."). Select

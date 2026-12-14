@@ -65,6 +65,7 @@ export function stripLinkToken() {
 
 function sessionView(event: EventPublic, session: GuestSessionInfo): View {
   if (session.link_label || session.has_selfie) return { kind: 'gallery' };
+  if (!event.allow_all_photos && event.highlights) return { kind: 'gallery' };
   if (!event.gallery_only) return { kind: 'selfie' };
   return event.allow_all_photos ? { kind: 'gallery' } : { kind: 'message', text: LINK_REQUIRED, retry: true };
 }
@@ -265,7 +266,7 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     if (e.code === 'all_photos_disabled' && now.current.event?.gallery_only && !now.current.linkLabel) {
-      setView({ kind: 'message', text: LINK_REQUIRED, retry: true });
+      void load();
       return true;
     }
     if (e.code === 'link_gone') {
@@ -278,7 +279,7 @@ export function App({ api }: { api: GuestApi | null }) {
       setNotice(LINK_GONE);
       setStartScope(undefined);
       const { hasSelfie: selfie, event: ev } = now.current;
-      if (selfie || ev?.allow_all_photos) {
+      if (selfie || ev?.allow_all_photos || ev?.highlights) {
         setBrowsing(!selfie);
         setGalleryKey((k) => k + 1);
         setView({ kind: 'gallery' });

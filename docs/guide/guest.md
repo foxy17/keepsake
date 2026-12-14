@@ -28,13 +28,16 @@ Tap the info icon beside **Download** for instructions and an estimated file siz
 
 **One photo:** Open it and tap **Download**. If it does not appear in your photo library, check your browser's downloads or the Downloads folder in the Files app.
 
-**Several photos:** Choose **Select**, tap the photos you want, then choose **Download**. On a phone, **Done** leaves selection mode without downloading. Open the ZIP in your file manager and extract it. If you only want a few pictures, select those instead of the entire album.
+**Select multiple photos.** Choose **Select**, tap the photos you want, then choose **Download**. On a phone, **Done** exits selection mode.
+
+- **1–5 photos** download as separate images. If the browser asks, allow multiple downloads. Tap any missing photo in **Separate downloads** to save it individually.
+- **6 or more** arrive in one ZIP. Open it in your file manager and extract the photos.
 
 If you cannot find Download, the host may have disabled downloads or set a deadline. If you are unsure which version you received, ask whether the host offers full-size photos or smaller copies.
 
 ## Send your own photos
 
-If you see **Browse and add photos** on the selfie screen, you can go straight to the album. In an empty gallery, choose **Add photos**. Otherwise, open **Album menu → Add your photos** on a phone or **Add your photos** on a computer.
+If you see **Browse and add photos** on the selfie screen, you can go straight to the album. In an empty gallery, choose **Add photos**. Otherwise, tap **Upload** in the floating bar at the bottom of the phone screen or **Add your photos** on a computer.
 
 Check the remaining allowance and maximum size before choosing JPEG or PNG files. Keep this tab open. If the connection drops, use **Retry** to resend only the files missing a confirmation. Choosing them again from your device starts new uploads.
 

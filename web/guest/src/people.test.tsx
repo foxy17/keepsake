@@ -202,7 +202,7 @@ describe('family views', () => {
     /** The link's label is the only name a guest sees, and only as the title of its photos. */
     function labelOnlyAsTitle(where: string) {
       for (const el of screen.queryAllByText(LINK_LABEL)) {
-        expect(el.matches('[data-testid="tab-link"], .gallery-heading'), where).toBe(true);
+        expect(el.closest('[data-testid="tab-link"], .gallery-heading'), where).not.toBeNull();
       }
     }
 
