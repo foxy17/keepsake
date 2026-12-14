@@ -12,7 +12,14 @@
 
 ## Choose highlights
 
-In **Event settings → Highlights**, click **Choose photos**. Select photos across as many pages as you need, then choose **Save and enable**. Guests see your picks in a separate **Highlights** tab. **Best shots** ranks photos automatically and does not change your picks.
+Open **Event settings → Highlights → Choose photos**.
+
+1. Search by filename, folder or a name you assigned in **People**. Search covers the whole event. Hidden people do not appear by name.
+2. Choose **Time range** to narrow results. The ending minute is included. **Camera** shows the time recorded by the camera. **File** uses the file date in your browser’s time zone. Photos without a timestamp stay out of time searches.
+3. Tap a photo to select it. Use its expand button for a larger view. Move between photos with the arrows and choose **Select photo** to add a pick.
+4. Choose **Selected** to review your picks across pages. **Save and enable** publishes them. **Cancel** leaves the previous selection in place.
+
+Guests see your picks in a separate **Highlights** tab. **Best shots** ranks photos automatically and does not change your picks.
 
 Highlights starts off. Turn off **Show highlights** to hide the tab and keep your selection. If you turn off **All photos**, guests can still open your published picks. To remove a photo from both collections, choose **Hide from All photos** on that photo.
 

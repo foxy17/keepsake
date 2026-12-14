@@ -1181,6 +1181,59 @@ fn old_rows_read_back_with_null_signals() {
     assert_eq!(counts.pending_uploads, 0);
 }
 
+#[test]
+fn highlight_search_handles_camera_and_file_times_before_paging() {
+    use pf_core::api::HighlightSearch;
+    let s = store();
+    let ev = s.create_event(new_event("gallery", 1)).unwrap();
+    let other = s.create_event(new_event("other", 1)).unwrap();
+    s.insert_photo(new_photo(other.id, "day/c.jpg"), &[])
+        .unwrap();
+    let add = |name: &str, mtime_ms, analysis| {
+        s.insert_photo(
+            NewPhoto {
+                mtime_ms,
+                analysis,
+                ..new_photo(ev.id, name)
+            },
+            &[],
+        )
+        .unwrap()
+        .0
+    };
+    let a = add("day/a.jpg", 1, Some(photo_signals(1)));
+    let b = add("day/b.jpg", 1_700_003_600_000, None);
+    add("day/c.jpg", 1_700_003_660_000, None);
+    add("day/no-date.jpg", 0, None);
+    let hidden = add("day/hidden.jpg", 1_700_003_600_000, None);
+    s.set_all_hidden(ev.id, &[hidden], true).unwrap();
+    let excluded = add("day/excluded.jpg", 1_700_003_600_000, None);
+    s.set_photos_excluded(ev.id, &[excluded], true, 2).unwrap();
+    let mut q = HighlightSearch {
+        limit: 1,
+        search: "DAY/".into(),
+        camera_from: Some(1_700_000_000),
+        camera_until: Some(1_700_000_060),
+        file_from: Some(1_700_003_600),
+        file_until: Some(1_700_003_660),
+        ..Default::default()
+    };
+    let first = s.search_highlights(ev.id, &q, true).unwrap();
+    assert_eq!(first.total, 2);
+    assert_eq!(first.items[0].id, a);
+    assert!(first.items[0].taken_exif);
+    q.offset = 1;
+    let second = s.search_highlights(ev.id, &q, true).unwrap();
+    assert_eq!(second.items[0].id, b);
+    assert_eq!(second.items[0].taken_at, Some(1_700_003_600));
+    assert!(!second.items[0].taken_exif);
+    q.offset = 0;
+    q.selected = Some(vec![b, hidden, excluded]);
+    assert_eq!(s.search_highlights(ev.id, &q, true).unwrap().total, 1);
+    q.search = "a.jpg".into();
+    assert_eq!(s.search_highlights(ev.id, &q, true).unwrap().total, 0);
+}
+
 fn photo_signals(dhash: u64) -> pf_core::types::PhotoSignals {
     pf_core::types::PhotoSignals {
         taken_at: 1_700_000_000,

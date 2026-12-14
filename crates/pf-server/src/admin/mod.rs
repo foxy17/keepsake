@@ -78,6 +78,10 @@ pub fn router() -> Router<AppState> {
             "/events/{id}/share-folders",
             get(share_folders::list).post(share_folders::edit),
         )
+        .route(
+            "/events/{id}/highlights/photos",
+            post(events::highlight_photos),
+        )
         .route("/events/{id}/photos", get(events::photos))
         .route("/events/{id}/photos/{pid}/thumb", get(events::thumb))
         .route("/events/{id}/photos/{pid}/analysis", get(analysis::photo))

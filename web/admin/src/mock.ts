@@ -672,6 +672,20 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       folders.set(id, rows);
       return rows;
     },
+    async highlightPhotos(id, q) {
+      const term = q.search.trim().toLowerCase();
+      const people = term && eventById(id).features.people_enabled
+        ? peopleOf(id).filter((p) => !p.hidden && p.name?.toLowerCase().includes(term))
+        : [];
+      const matches = new Set(people.flatMap((p) => [...photosOf(p, false)]));
+      const selected = q.selected && new Set(q.selected);
+      const results = allPhotos(id)
+        .filter((p) => !p.excluded && !p.all_hidden && (!selected || selected.has(p.id)))
+        .filter((p) => p.rel_path.toLowerCase().includes(term) || matches.has(p.id))
+        .map((p) => ({ id: p.id, rel_path: p.rel_path, taken_at: t0 - 86400 * 4 + (p.id - 1) * 7, taken_exif: false }))
+        .filter((p) => (q.file_from === null || p.taken_at >= q.file_from) && (q.file_until === null || p.taken_at < q.file_until));
+      return { items: results.slice(q.offset, q.offset + q.limit), total: results.length };
+    },
     async highlights(id) {
       return highlights.get(id) ?? { enabled: false, ids: [] };
     },

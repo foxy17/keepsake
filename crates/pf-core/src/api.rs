@@ -294,6 +294,42 @@ pub enum ShareFolderChange {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
+pub struct HighlightPhoto {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub rel_path: String,
+    #[ts(type = "number | null")]
+    pub taken_at: Option<i64>,
+    pub taken_exif: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct HighlightPage {
+    pub items: Vec<HighlightPhoto>,
+    pub total: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, TS)]
+#[ts(export)]
+pub struct HighlightSearch {
+    pub search: String,
+    pub offset: u32,
+    pub limit: u32,
+    #[ts(type = "number[] | null")]
+    pub selected: Option<Vec<i64>>,
+    #[ts(type = "number | null")]
+    pub camera_from: Option<i64>,
+    #[ts(type = "number | null")]
+    pub camera_until: Option<i64>,
+    #[ts(type = "number | null")]
+    pub file_from: Option<i64>,
+    #[ts(type = "number | null")]
+    pub file_until: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
 pub struct Highlights {
     pub enabled: bool,
     #[ts(type = "Array<number>")]

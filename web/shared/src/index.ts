@@ -2,6 +2,9 @@
 export * from './brand';
 export * from './wire';
 export * from './features';
+export type * from './generated/HighlightPage';
+export type * from './generated/HighlightPhoto';
+export type * from './generated/HighlightSearch';
 export type * from './generated/Highlights';
 export type * from './generated/ShareFolder';
 export type * from './generated/ShareFolderChange';

@@ -639,6 +639,29 @@ describe('photos', () => {
     expect(await api.highlights(1)).toEqual({ enabled: false, ids: [id] });
   });
 
+  it('filters a camera minute and the corresponding local file minute, then cancels without publishing', async () => {
+    const api = mockAdminApi();
+    const search = vi.spyOn(api, 'highlightPhotos');
+    const save = vi.spyOn(api, 'saveHighlights');
+    show(api, '#/events/1');
+    await openTab('settings');
+    fireEvent.click(await screen.findByText('Choose photos'));
+    const picker = within(await screen.findByRole('dialog', { name: 'Choose highlights' }));
+    fireEvent.click((await picker.findAllByTestId('highlight-option'))[0]);
+    fireEvent.click(picker.getByText('Time range'));
+    const minute = '2026-06-19T18:30';
+    fireEvent.input(picker.getByLabelText('From'), { target: { value: minute } });
+    fireEvent.input(picker.getByLabelText('Through'), { target: { value: minute } });
+    const camera = Date.UTC(2026, 5, 19, 18, 30) / 1000;
+    const file = new Date(2026, 5, 19, 18, 30).getTime() / 1000;
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(1, expect.objectContaining({
+      offset: 0, camera_from: camera, camera_until: camera + 60, file_from: file, file_until: file + 60,
+    })));
+    fireEvent.click(picker.getByText('Cancel'));
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('keeps an unsaved highlights edit available for retry without replacing the published picks', async () => {
     const api = mockAdminApi();
     const [oldPhoto, newPhoto] = (await api.eventPhotos(1, { filter: 'shared' })).items;

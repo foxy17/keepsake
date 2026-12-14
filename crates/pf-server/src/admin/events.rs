@@ -24,6 +24,24 @@ use crate::auth::{AdminSession, hash_password};
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
 
+pub(crate) async fn highlight_photos(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<EventId>,
+    ApiJson(mut q): ApiJson<pf_core::api::HighlightSearch>,
+) -> ApiResult<Json<pf_core::api::HighlightPage>> {
+    let event = load_event(&state, id).await?;
+    q.limit = q.limit.clamp(1, PAGE_MAX);
+    if q.search.chars().count() > 256 {
+        return Err(invalid("Use a shorter search."));
+    }
+    db(&state, move |s| {
+        s.search_highlights(id, &q, event.features.people_enabled)
+    })
+    .await
+    .map(Json)
+}
+
 pub(crate) async fn highlights(
     _: AdminSession,
     State(state): State<AppState>,

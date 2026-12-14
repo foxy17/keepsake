@@ -406,10 +406,19 @@ test('admin highlights reach the guest gallery and can be hidden without losing 
     return { id, path };
   }
   const first = await pick(2);
-  await admin.getByRole('region', { name: 'Highlights' }).getByRole('button', { name: /Next/ }).click();
+  const picker = admin.getByRole('dialog', { name: 'Choose highlights' });
+  await picker.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(choices.nth(2)).not.toHaveAttribute('data-photo-id', first.id);
   const second = await pick(5);
-  await admin.getByRole('button', { name: 'Save and enable' }).click();
+  await picker.getByRole('searchbox').fill(first.path);
+  await expect(choices).toHaveCount(1);
+  await expect(choices.first()).toHaveAttribute('aria-pressed', 'true');
+  await picker.getByRole('button', { name: 'Enlarge ' + first.path }).click();
+  await expect(picker.getByRole('button', { name: '✓ Selected' })).toBeVisible();
+  await picker.getByRole('button', { name: 'Back to grid' }).click();
+  await picker.getByRole('button', { name: 'Selected (2)' }).click();
+  await expect(choices).toHaveCount(2);
+  await picker.getByRole('button', { name: 'Save and enable' }).click();
   await expect(toggle).toBeChecked();
   await expect(toggle).toBeEnabled();
   await guest.reload();
