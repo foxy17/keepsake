@@ -619,6 +619,51 @@ describe('photos', () => {
     await waitFor(() => expect(document.querySelector('.page-head p')?.textContent).toContain('4 guests · 2 not shared'));
   });
 
+  it('keeps the highlight selection when the owner hides the tab', async () => {
+    const api = mockAdminApi();
+    show(api, '#/events/1');
+    await openTab('settings');
+    const toggle = await screen.findByLabelText('Show highlights') as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    const [photo] = await screen.findAllByTestId('highlight-option');
+    const id = Number(photo.dataset.photoId);
+    const save = screen.getByText('Save and enable') as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(photo);
+    fireEvent.click(save);
+    await waitFor(() => expect(toggle.checked).toBe(true));
+    expect(await api.highlights(1)).toEqual({ enabled: true, ids: [id] });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.checked).toBe(false));
+    expect(await api.highlights(1)).toEqual({ enabled: false, ids: [id] });
+  });
+
+  it('keeps an unsaved highlights edit available for retry without replacing the published picks', async () => {
+    const api = mockAdminApi();
+    const [oldPhoto, newPhoto] = (await api.eventPhotos(1, { filter: 'shared' })).items;
+    const original = { enabled: true, ids: [oldPhoto.id] };
+    await api.saveHighlights(1, original);
+    vi.spyOn(api, 'saveHighlights').mockRejectedValueOnce(new ApiError(503, 'busy', 'Try saving again.'));
+    show(api, '#/events/1');
+    await openTab('settings');
+    fireEvent.click(await screen.findByText('Edit highlights (1)'));
+    const options = await screen.findAllByTestId('highlight-option');
+    const option = (id: number) => options.find((el) => Number(el.dataset.photoId) === id)!;
+    fireEvent.click(option(oldPhoto.id));
+    fireEvent.click(option(newPhoto.id));
+    const panel = within(screen.getByRole('region', { name: 'Highlights' }));
+    fireEvent.click(panel.getByText('Save changes'));
+    expect((await panel.findByRole('alert')).textContent).toBe('Try saving again.');
+    expect(await api.highlights(1)).toEqual(original);
+    expect(option(oldPhoto.id).getAttribute('aria-pressed')).toBe('false');
+    expect(option(newPhoto.id).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(panel.getByText('Save changes'));
+    await panel.findByText('Edit highlights (1)');
+    expect(panel.queryByRole('alert')).toBeNull();
+    expect(await api.highlights(1)).toEqual({ enabled: true, ids: [newPhoto.id] });
+  });
+
   it('cover picker offers only shared photos', async () => {
     const api = mockAdminApi();
     await api.setExclusion(1, { excluded: true, photo_ids: [7], folder: null });

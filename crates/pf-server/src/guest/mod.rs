@@ -41,6 +41,8 @@ mod collapse;
 mod enter;
 mod event;
 mod family;
+mod folder;
+pub(crate) use folder::{FolderRoute, folder_router, folder_unavailable};
 mod heartbeat;
 mod images;
 mod link;
@@ -307,6 +309,10 @@ async fn accessible_photos(
     ids: &[PhotoId],
 ) -> ApiResult<Vec<PhotoRow>> {
     let ids = ids.to_vec();
+    if let Some(folder) = session.folder_id {
+        let event = session.event.id;
+        return db(state, move |s| s.shared_folder_photos(event, folder, &ids)).await;
+    }
     let guest = session.guest.id;
     let session = session.clone();
     let app = state.clone();
@@ -465,10 +471,15 @@ fn attachment(filename: &str) -> String {
 
 /// For routes a browser opens directly (the zip form post, the single download link): a refusal
 /// becomes a small HTML page when the request accepts `text/html`, else the usual JSON body.
-fn page_or_json(result: ApiResult<Response>, headers: &HeaderMap, slug: &str) -> Response {
+fn page_or_json(
+    folder: bool,
+    result: ApiResult<Response>,
+    headers: &HeaderMap,
+    slug: &str,
+) -> Response {
     match result {
         Ok(resp) => resp,
-        Err(e) if wants_html(headers) => html_error(slug, &e),
+        Err(e) if wants_html(headers) => html_error(folder, slug, &e),
         Err(e) => e.into_response(),
     }
 }
@@ -497,8 +508,8 @@ fn escape_html(s: &str) -> String {
 
 /// The refusal as a small page with a link back to the gallery; same status code and
 /// `Retry-After`.
-fn html_error(slug: &str, e: &ApiError) -> Response {
-    let mut back = String::from("/e/");
+fn html_error(folder: bool, slug: &str, e: &ApiError) -> Response {
+    let mut back = String::from(if folder { "/s/" } else { "/e/" });
     for b in slug.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
             back.push(char::from(b));

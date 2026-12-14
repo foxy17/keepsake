@@ -44,6 +44,9 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub fn build_router(state: AppState, surface: Surface) -> Router {
     let mut routes = Router::new()
         .nest("/e/{slug}/api", guest::router())
+        .nest("/s/{slug}/api", guest::folder_router())
+        .route("/s/{slug}", get(assets::guest_index))
+        .route("/s/{slug}/", get(assets::guest_index))
         .nest("/admin/api", admin::router())
         .route("/e/{slug}", get(add_slash))
         .route("/e/{slug}/", get(assets::guest_index))

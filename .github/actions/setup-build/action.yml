@@ -1,0 +1,48 @@
+name: Prepare Keepsake build
+description: Build the web bundles, install native dependencies and restore Cargo and ONNX caches.
+inputs:
+  mode:
+    description: Linux feature set for the Rust cache
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install libheif
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-libde265 pkg-config
+
+    - name: Set ONNX Runtime download cache
+      shell: bash
+      run: echo "ORT_CACHE_DIR=$RUNNER_TEMP/ort-cache" >> "$GITHUB_ENV"
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+    - name: Install web dependencies
+      shell: bash
+      run: npm --prefix web ci
+    - name: Build web
+      shell: bash
+      run: npm --prefix web run build
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+    - uses: actions/cache@v6
+      if: runner.os == 'Windows'
+      with:
+        path: |
+          ${{ runner.temp }}/vcpkg
+          !${{ runner.temp }}/vcpkg/buildtrees
+          !${{ runner.temp }}/vcpkg/downloads
+          !${{ runner.temp }}/vcpkg/packages
+        key: vcpkg-libheif-${{ runner.os }}-${{ hashFiles('scripts/setup-libheif.ps1') }}
+    - name: Install libheif (vcpkg)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./scripts/setup-libheif.ps1 -Root "$env:RUNNER_TEMP\vcpkg"
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.mode }}
+        cache-directories: ${{ runner.temp }}/ort-cache

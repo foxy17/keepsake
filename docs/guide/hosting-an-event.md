@@ -10,6 +10,12 @@
 4. **Before printing**, set up a [permanent address](sharing-links.md#permanent-addresses). Restart the server and scan the same QR again.
 5. **During the event**, keep the host awake and online. Check **Live now** if guests report slow loading. If you host at home, sending full-size photos uses your internet upload bandwidth.
 
+## Choose highlights
+
+In **Event settings → Highlights**, click **Choose photos**. Select photos across as many pages as you need, then choose **Save and enable**. Guests see your picks in a separate **Highlights** tab. **Best shots** ranks photos automatically and does not change your picks.
+
+Highlights starts off. Turn off **Show highlights** to hide the tab and keep your selection. Only photos available in **All photos** can appear in Highlights. Turning off general browsing hides both tabs.
+
 ## Choosing what guests see
 
 Open **Photos**. Indexed photos are shared by default. Choose the control that matches your goal.

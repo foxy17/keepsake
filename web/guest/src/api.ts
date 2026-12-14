@@ -43,6 +43,7 @@ export interface PhotosRequest {
 }
 
 export interface GuestApi {
+  readonly folder?: boolean;
   /** `linkToken`: the `k` of a person or family link; the answer then says whether it is live (`link_ok`). */
   event(linkToken?: string): Promise<EventPublic>;
   enter(req: EnterRequest): Promise<GuestSessionInfo>;
@@ -222,8 +223,8 @@ function post(body: unknown): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
-export function httpGuestApi(slug: string): GuestApi {
-  const base = `/e/${encodeURIComponent(slug)}/api`;
+export function httpGuestApi(slug: string, folder = false): GuestApi {
+  const base = `/${folder ? 's' : 'e'}/${encodeURIComponent(slug)}/api`;
   // Reads are retried on any transient failure. Writes only when the tunnel refused them
   // (they never reached the gallery), so a dropped connection cannot enter a guest twice.
   const get = <T,>(url: string) => withRetry(() => json<T>(url));
@@ -232,8 +233,9 @@ export function httpGuestApi(slug: string): GuestApi {
   let rev = 0;
   const imageQuery = () => (rev > 0 ? `?v=${rev}` : '');
   return {
+    folder,
     event: async (linkToken) => {
-      const ev = await get<EventPublic>(`${base}/event${linkToken ? `?${new URLSearchParams({ k: linkToken })}` : ''}`);
+      const ev = folder ? await json<EventPublic>(base + '/open', post({})) : await get<EventPublic>(`${base}/event${linkToken ? `?${new URLSearchParams({ k: linkToken })}` : ''}`);
       rev = ev.derivative_rev ?? 0;
       return ev;
     },
@@ -344,6 +346,10 @@ export function errorMessage(e: unknown): string {
       return "This photo isn't available to download right now.";
     case 'no_selfie':
       return RETAKE;
+    case 'folder_gone':
+      return 'This folder link is no longer active.';
+    case 'event_expired':
+      return 'This link has expired.';
     case 'link_gone':
       return LINK_GONE;
     case 'family_off':

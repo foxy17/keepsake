@@ -47,12 +47,16 @@ pub(super) async fn event_info(
     let session = session.filter(|s| s.event.id == ev.id);
     let link = session.as_ref().and_then(|s| s.guest.link_id);
     let event = ev.clone();
-    let (link_ok, link_label) = db(&state, move |s| {
+    let (link_ok, link_label, highlights) = db(&state, move |s| {
         let link_ok = match token {
             Some(token) => Some(super::link::live_by_token(s, &event, &token)?.is_some()),
             None => None,
         };
-        Ok((link_ok, super::link::live_label(s, &event, link)?))
+        Ok((
+            link_ok,
+            super::link::live_label(s, &event, link)?,
+            s.has_highlights(event.id)?,
+        ))
     })
     .await?;
     let session = session.map(|s| GuestSessionInfo {
@@ -79,6 +83,7 @@ pub(super) async fn event_info(
         require_contact: ev.require_contact,
         theme: ev.theme,
         passwordless: (ev.password_hash == crate::auth::PASSWORDLESS).then_some(true),
+        highlights: highlights.then_some(true),
         allow_all_photos: ev.allow_all_photos,
         download_mode: ev.download_mode,
         session,

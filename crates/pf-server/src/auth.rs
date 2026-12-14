@@ -184,8 +184,14 @@ fn password_changed() -> ApiError {
 /// those rejections.
 #[derive(Clone, Debug)]
 pub struct GuestSession {
+    pub folder_id: Option<i64>,
     pub guest: GuestRow,
     pub event: EventRow,
+}
+
+// A folder cookie must never authenticate on the event route or another folder.
+pub(crate) fn folder_session_hash(folder: i64, token: &str) -> [u8; 32] {
+    token_hash(&format!("folder:{folder}:{token}"))
 }
 
 async fn path_slug(parts: &mut Parts, state: &AppState) -> Option<String> {
@@ -204,11 +210,33 @@ impl FromRequestParts<AppState> for GuestSession {
             .await
             .ok_or_else(ApiError::unauthorized)?;
         let token = signed_token(parts, state, GUEST_COOKIE).ok_or_else(ApiError::unauthorized)?;
-        let hash = token_hash(&token);
-        let (guest, event) = db(state, move |s| {
-            Ok((s.find_guest_by_token(&hash)?, s.get_event_by_slug(&slug)?))
+        let folder_route = parts
+            .extensions
+            .get::<crate::guest::FolderRoute>()
+            .is_some();
+        let Some((guest, event, folder_id)) = db(state, move |s| {
+            if folder_route {
+                let Some((id, event, _)) = s.folder_by_token(&slug)? else {
+                    return Ok(None);
+                };
+                let hash = folder_session_hash(id, &token);
+                Ok(Some((
+                    s.find_guest_by_token(&hash)?,
+                    s.get_event(event)?,
+                    Some(id),
+                )))
+            } else {
+                Ok(Some((
+                    s.find_guest_by_token(&token_hash(&token))?,
+                    s.get_event_by_slug(&slug)?,
+                    None,
+                )))
+            }
         })
-        .await?;
+        .await?
+        else {
+            return Err(crate::guest::folder_unavailable());
+        };
         let (Some(guest), Some(event)) = (guest, event) else {
             return Err(ApiError::unauthorized());
         };
@@ -237,7 +265,11 @@ impl FromRequestParts<AppState> for GuestSession {
             return Err(crate::expiry::expired_error());
         }
         state.guest_mem.touch(guest.id, std::time::Instant::now());
-        Ok(GuestSession { guest, event })
+        Ok(GuestSession {
+            guest,
+            event,
+            folder_id,
+        })
     }
 }
 

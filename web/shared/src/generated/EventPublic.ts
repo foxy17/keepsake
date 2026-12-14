@@ -37,4 +37,4 @@ cleanup?: CleanupMode,
 /**
  * Present when the request carried `k`: whether that link is live.
  */
-link_ok?: boolean, gallery_only?: boolean, passwordless?: boolean, };
+link_ok?: boolean, gallery_only?: boolean, passwordless?: boolean, highlights?: boolean, };

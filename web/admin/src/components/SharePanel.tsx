@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { guestLink, guestOrigin, inviteMessage } from '../lib/invite';
 import { QrCode, qrCanvas } from './QrCode';
+import { ShareFolders } from './ShareFolders';
 import './SharePanel.css';
 
 const settling = (t: TunnelStatus | undefined) => t?.state === 'downloading' || t?.state === 'starting';
@@ -215,6 +216,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
         )}
       </div>
 
+      <ShareFolders key={event.id} eventId={event.id} origin={origin} />
       {origin && (
         <div class="share-grid">
           <div class="card">

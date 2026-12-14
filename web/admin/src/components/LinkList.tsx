@@ -70,7 +70,7 @@ export function linkAddress(t: TunnelStatus | undefined, path: string): string |
 }
 
 /** Puts text on the clipboard; falls back to a hidden textarea where the async API is missing or refused. */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;

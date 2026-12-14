@@ -7,7 +7,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use pf_core::api::{
     AdminPhoto, AdminPhotoPage, EventAdmin, EventCreate, EventFeatures, EventFeaturesPatch,
-    EventPatch, PhotoFilter,
+    EventPatch, Highlights, PhotoFilter,
 };
 use pf_core::config::{
     BG_FACE_RATIO_MAX, BG_FACE_RATIO_MIN, PAGE_DEFAULT, PAGE_MAX, THRESHOLD_MAX, THRESHOLD_MIN,
@@ -23,6 +23,28 @@ use super::{ApiJson, ApiPath, ApiQuery, drop_event_op_lock, event_op_lock, inval
 use crate::auth::{AdminSession, hash_password};
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
+
+pub(crate) async fn highlights(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<EventId>,
+) -> ApiResult<Json<Highlights>> {
+    load_event(&state, id).await?;
+    db(&state, move |s| s.highlights(id)).await.map(Json)
+}
+
+pub(crate) async fn save_highlights(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<EventId>,
+    ApiJson(picks): ApiJson<Highlights>,
+) -> ApiResult<Json<Highlights>> {
+    load_event(&state, id).await?;
+    if !db(&state, move |s| s.save_highlights(id, &picks)).await? {
+        return Err(invalid("Choose at least one photo shared in All photos."));
+    }
+    db(&state, move |s| s.highlights(id)).await.map(Json)
+}
 
 /// Longest event name, in characters.
 const MAX_NAME_CHARS: usize = 120;

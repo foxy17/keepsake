@@ -210,6 +210,8 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}, settings: Partia
   /** Every frame of a list, in list order (before cleanup). */
   const listIds = (scope: Scope, adjust: number): number[] => {
     switch (scope) {
+      case 'highlights':
+        return [];
       case 'all':
         return allIds();
       case 'link':

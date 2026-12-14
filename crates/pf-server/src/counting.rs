@@ -18,7 +18,7 @@ use crate::state::AppState;
 
 /// Guest traffic: the guest page and API (`/e/...`) and the guest assets (`/_g/...`).
 pub(crate) fn is_guest_path(path: &str) -> bool {
-    path.starts_with("/e/") || path.starts_with("/_g/")
+    path.starts_with("/e/") || path.starts_with("/s/") || path.starts_with("/_g/")
 }
 
 /// Wraps `body` so every byte that leaves through it is added to `meter`.

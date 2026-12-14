@@ -38,6 +38,9 @@ export const EXTRA_MODELS_BYTES = 5_030_888 + 7_272_678 + 16_049_834;
  * Any method can be replaced through `overrides` (and spied on with `vi.spyOn`).
  */
 export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
+  const folders = new Map<number, import('@photofinder/shared').ShareFolder[]>();
+  let folderId = 0;
+  const highlights = new Map<number, { enabled: boolean; ids: number[] }>();
   const now = () => Math.floor(Date.now() / 1000);
   const t0 = now();
   const clone = <T>(v: T): T => structuredClone(v);
@@ -651,6 +654,30 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       }
       rebuilds.set(id, st);
       return clone(st);
+    },
+    async shareFolders(id) { return folders.get(id) ?? []; },
+    async editShareFolder(id, change) {
+      let rows = folders.get(id) ?? [];
+      if (change.action === 'create') {
+        rows = [{ id: ++folderId, name: change.name, ids: change.ids, path: '/s/demo-' + folderId + '/' }, ...rows];
+      } else if (change.action === 'revoke') {
+        rows = rows.filter((row) => row.id !== change.id);
+      } else {
+        rows = rows.map((row) => {
+          if (row.id !== change.id) return row;
+          if (change.action === 'rename') return { ...row, name: change.name };
+          return { ...row, ids: change.action === 'add' ? [...new Set([...row.ids, ...change.ids])] : row.ids.filter((n) => !change.ids.includes(n)) };
+        });
+      }
+      folders.set(id, rows);
+      return rows;
+    },
+    async highlights(id) {
+      return highlights.get(id) ?? { enabled: false, ids: [] };
+    },
+    async saveHighlights(id, picks) {
+      highlights.set(id, picks);
+      return picks;
     },
     async eventPhotos(id, { offset = 0, limit = 60, filter = 'all', folder } = {}) {
       const all = allPhotos(id).filter((p) => (!folder || inFolder(p, folder)) && photoMatches(p, filter));

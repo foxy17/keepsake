@@ -56,7 +56,7 @@ async function gridSettled(page: Page) {
  * Runs a guest action that reloads the grid from the top, waits for that exact request
  * (scope and adjust) to be answered and for the grid to settle.
  */
-async function reloadsGrid(page: Page, want: { scope: 'mine' | 'all'; adjust?: number }, action: () => Promise<void>) {
+async function reloadsGrid(page: Page, want: { scope: 'mine' | 'all' | 'highlights'; adjust?: number }, action: () => Promise<void>) {
   const answered = page.waitForResponse((r) => {
     const u = new URL(r.url());
     if (!u.pathname.endsWith('/api/photos') || u.searchParams.get('offset') !== '0') return false;
@@ -121,21 +121,22 @@ async function saved(change: () => Promise<void>) {
 }
 
 /**
- * Counts the central-directory records of a zip by walking them from the end-of-central-
+ * Reads the entry names of a zip by walking them from the end-of-central-
  * directory record (no zip library needed; zip64 is not expected for three small photos).
  */
-function centralRecords(zip: Buffer): number {
+function zipNames(zip: Buffer): string[] {
   const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   expect(eocd, 'end of central directory record').toBeGreaterThan(0);
   const total = zip.readUInt16LE(eocd + 10);
   let at = zip.readUInt32LE(eocd + 16);
-  let records = 0;
+  const names: string[] = [];
   while (zip.readUInt32LE(at) === 0x02014b50) {
-    records++;
-    at += 46 + zip.readUInt16LE(at + 28) + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+    const length = zip.readUInt16LE(at + 28);
+    names.push(zip.toString('utf8', at + 46, at + 46 + length));
+    at += 46 + length + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
-  expect(records, 'central records match the EOCD count').toBe(total);
-  return records;
+  expect(names, 'central records match the EOCD count').toHaveLength(total);
+  return names;
 }
 
 test('admin: first-run setup and login', async () => {
@@ -345,9 +346,19 @@ test('guest: select three and download zip', async () => {
   await expect(menu).toBeFocused();
   await guest.getByTestId('select-toggle').click();
   await expect(guest.getByRole('navigation', { name: 'Gallery' })).toHaveCount(0);
-  await expect(guest.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(guest.getByRole('button', { name: 'Done' })).toBeVisible();
+  await expect(guest.locator('.gallery .topbar')).toBeHidden();
+  await expect(guest.locator('.gallery .toolbar')).toBeHidden();
+  await expect(guest.getByTestId('download-selected')).toBeVisible();
   for (let i = 0; i < 3; i++) await tiles(guest).nth(i).click();
   await expect(guest.getByTestId('selected-count')).toHaveText('3 selected');
+  const count = await guest.getByTestId('selected-count').boundingBox();
+  const button = await guest.getByTestId('download-selected').boundingBox();
+  if (!count || !button) throw new Error('Missing mobile selection controls');
+  expect(count.x + count.width).toBeLessThanOrEqual(button.x);
+  expect(count.y + count.height / 2).toBeGreaterThanOrEqual(button.y);
+  expect(count.y + count.height / 2).toBeLessThanOrEqual(button.y + button.height);
+  await expect(guest.getByTestId('download-selected')).toBeInViewport({ ratio: 1 });
 
   const download = guest.waitForEvent('download');
   await guest.getByTestId('download-selected').click();
@@ -355,7 +366,7 @@ test('guest: select three and download zip', async () => {
   expect(zip.suggestedFilename()).toBe(`${SLUG}-photos.zip`);
   const bytes = readFileSync(await zip.path());
   expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK');
-  expect(centralRecords(bytes)).toBe(3);
+  expect(zipNames(bytes)).toHaveLength(3);
   await expect(guest.getByRole('navigation', { name: 'Gallery' })).toBeVisible();
 });
 
@@ -376,6 +387,60 @@ test('admin: live shows the guest and the log has entries', async () => {
   for (const kind of ['enter_failed', 'enter', 'search', 'view', 'download', 'zip']) {
     await expect(admin.locator(`[data-testid="log-row"][data-kind="${kind}"]`).first(), `a ${kind} entry`).toBeVisible();
   }
+});
+
+test('admin highlights reach the guest gallery and can be hidden without losing the picks', async () => {
+  await expect(guest.getByTestId('tab-highlights')).toHaveCount(0);
+  await eventSettings();
+  const toggle = admin.getByLabel('Show highlights');
+  await expect(toggle).not.toBeChecked();
+  await admin.getByRole('button', { name: 'Choose photos', exact: true }).click();
+  const choices = admin.getByTestId('highlight-option');
+  async function pick(index: number) {
+    const choice = choices.nth(index);
+    await choice.click();
+    await expect(choice).toHaveAttribute('aria-pressed', 'true');
+    const id = await choice.getAttribute('data-photo-id');
+    const path = await choice.locator('img').getAttribute('alt');
+    if (!id || !path) throw new Error('Missing photo ID or filename');
+    return { id, path };
+  }
+  const first = await pick(2);
+  await admin.getByRole('region', { name: 'Highlights' }).getByRole('button', { name: /Next/ }).click();
+  await expect(choices.nth(2)).not.toHaveAttribute('data-photo-id', first.id);
+  const second = await pick(5);
+  await admin.getByRole('button', { name: 'Save and enable' }).click();
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeEnabled();
+  await guest.reload();
+  await reloadsGrid(guest, { scope: 'highlights' }, () => guest.getByTestId('tab-highlights').click());
+  await expect(tiles(guest)).toHaveCount(2);
+  const shown = await tiles(guest).evaluateAll((items) => items.map((item) => item.getAttribute('data-photo-id')));
+  const expectedIds = [first.id, second.id].sort();
+  expect(shown.sort()).toEqual(expectedIds);
+  await guest.getByTestId('select-toggle').click();
+  await guest.getByTestId('select-all').click();
+  await expect(guest.getByTestId('selected-count')).toHaveText('2 selected');
+  const downloaded = guest.waitForEvent('download');
+  await guest.getByTestId('download-selected').click();
+  const zip = readFileSync(await (await downloaded).path());
+  expect(zipNames(zip).sort()).toEqual([first.path, second.path].sort());
+  await toggle.uncheck();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await eventSettings();
+  await expect(admin.getByText('Edit highlights (2)')).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  await guest.reload();
+  await expect(guest.getByTestId('tab-all')).toBeVisible();
+  await expect(guest.getByTestId('tab-highlights')).toHaveCount(0);
+  await toggle.check();
+  await expect(toggle).toBeEnabled();
+  const restored = await guest.request.get('/e/' + SLUG + '/api/photo-ids?scope=highlights');
+  expect(restored.ok()).toBe(true);
+  expect((await restored.json()).ids.map(String).sort()).toEqual(expectedIds);
+  await toggle.uncheck();
+  await expect(toggle).toBeEnabled();
 });
 
 test('admin: turning off All photos hides the tab for the guest', async () => {
@@ -467,7 +532,7 @@ test('admin: a photo marked not shared leaves the guest gallery and comes back',
     expect(await gone.text(), route).toBe(await never.text());
   }
   const zip = await guest.request.post(`${api}/zip`, { form: { ids: `${first},${second}` } });
-  expect(centralRecords(await zip.body())).toBe(1);
+  expect(zipNames(await zip.body())).toHaveLength(1);
 
   await guest.reload();
   await reloadsGrid(guest, { scope: 'all' }, () => guest.getByTestId('tab-all').click());
@@ -753,4 +818,66 @@ test('admin: rebuilding thumbnails keeps the gallery up and refreshes phones', a
   await expect(viewer.locator('img.viewer-img')).toHaveAttribute('src', /\/photos\/\d+\/preview\?v=1$/);
   await guest.getByTestId('viewer-close').click();
   await expect(viewer).toHaveCount(0);
+});
+
+test('share folder opens without the event password and only shows picks from Photos and People', async () => {
+  await admin.goto(eventUrl(eventId!));
+  await admin.getByTestId('tab-photos').click();
+  const tile = admin.getByTestId('admin-photo').first();
+  await tile.locator('.photo-select').click();
+  const firstId = await tile.getAttribute('data-photo-id');
+  const firstName = await tile.getAttribute('title');
+  await admin.getByRole('button', { name: 'Add to share folder' }).click();
+  const dialog = admin.getByRole('dialog');
+  await dialog.getByLabel('Folder name').fill('Family portraits');
+  await dialog.getByRole('button', { name: 'Create folder' }).click();
+  const path = await dialog.getByRole('link', { name: 'Preview' }).getAttribute('href');
+  expect(path).toMatch(/^\/s\/[\w-]+\/$/);
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await admin.getByTestId('tab-people').click();
+  await admin.getByTestId('person-card').first().click();
+  const portraits = admin.getByTestId('person-photo').getByRole('button');
+  await portraits.first().waitFor();
+  const different = portraits.filter({ hasNot: admin.getByAltText(firstName!, { exact: true }) }).first();
+  await different.click();
+  await admin.getByRole('button', { name: 'Add to share folder' }).click();
+  await dialog.getByRole('combobox').selectOption({ index: 1 });
+  await dialog.getByRole('button', { name: 'Add 1 photo' }).click();
+  await expect(dialog.getByText('2 photos in this folder.', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+
+  const visitor = await guestCtx.newPage();
+  try {
+    await visitor.goto(path!);
+    await expect(visitor.getByRole('heading', { name: 'Family portraits' })).toBeVisible();
+    await expect(loadedThumbs(visitor)).toHaveCount(2);
+    await expect(visitor.locator('[data-photo-id="' + firstId + '"]')).toBeVisible();
+    await expect(visitor.getByRole('tab')).toHaveCount(0);
+    await expect(visitor.getByTestId('enter-password')).toHaveCount(0);
+    await admin.getByTestId('tab-sharing').click();
+    const folders = admin.getByRole('region', { name: 'Share folders' });
+    await folders.getByRole('button', { name: 'Manage' }).click();
+    await folders.scrollIntoViewIfNeeded();
+    await folders.getByLabel('Folder name').fill('Portraits');
+    await folders.getByRole('button', { name: 'Rename' }).click();
+    await expect(folders.getByRole('heading', { name: 'Portraits', exact: true })).toBeVisible();
+    await expect(folders.getByRole('link', { name: 'Preview' })).toHaveAttribute('href', path!);
+    await admin.setViewportSize({ width: 320, height: 720 });
+    await folders.scrollIntoViewIfNeeded();
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await folders.getByRole('button', { name: 'Photo ' + firstId, exact: true }).click();
+    await folders.getByRole('button', { name: 'Remove 1 photo' }).click();
+    await expect(folders.getByText('1 photo', { exact: true })).toBeVisible();
+    await visitor.reload();
+    await expect(loadedThumbs(visitor)).toHaveCount(1);
+    await expect(visitor.locator('[data-photo-id="' + firstId + '"]')).toHaveCount(0);
+    await folders.getByRole('button', { name: 'Revoke link' }).click();
+    await dialog.getByRole('button', { name: 'Revoke and delete folder' }).click();
+    await expect(folders.getByRole('heading', { name: 'Portraits', exact: true })).toHaveCount(0);
+    await visitor.reload();
+    await expect(visitor.getByText('This folder link is no longer active.')).toBeVisible();
+  } finally {
+    await visitor.close();
+    await admin.setViewportSize({ width: 1280, height: 800 });
+  }
 });

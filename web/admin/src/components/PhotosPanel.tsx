@@ -5,6 +5,7 @@ import { plural } from '../lib/format';
 import { Dialog } from '@photofinder/shared/navigation';
 import { AnalysisPanel, folderLabel } from './AnalysisPanel';
 import { CoverPreview } from './CoverPicker';
+import { AddToFolder } from './ShareFolders';
 import './PhotosPanel.css';
 import './PhotosPanel.hidden.css';
 
@@ -336,7 +337,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
         >
           Select all on this page
         </button>
-        {/* Every button is always there and the count comes last, so selecting a photo never moves them. */}
+        <AddToFolder eventId={event.id} ids={toHide} disabled={busy || toHide.length !== n} onDone={() => select(NO_SELECTION)} />
         <button
           type="button"
           class="btn small primary photos-sel-action"

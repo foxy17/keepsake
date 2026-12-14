@@ -4,7 +4,8 @@
 
 # Keepsake
 
-[![Tests on main](https://img.shields.io/github/actions/workflow/status/foxy17/keepsake/ci.yml?branch=main&label=tests)](https://github.com/foxy17/keepsake/actions/workflows/ci.yml)
+[![Build on main](https://img.shields.io/github/actions/workflow/status/foxy17/keepsake/ci.yml?branch=main&label=build)](https://github.com/foxy17/keepsake/actions/workflows/ci.yml)
+[![Tests on request](https://img.shields.io/badge/tests-on_request-315f97)](https://github.com/foxy17/keepsake/actions/workflows/tests.yml)
 [![Rust line coverage 92.37%](https://img.shields.io/badge/Rust_lines-92.37%25-28754e)](docs/guide/building-from-source.md#tests-and-coverage)
 [![Web line coverage 89.80%](https://img.shields.io/badge/web_lines-89.80%25-28754e)](docs/guide/building-from-source.md#tests-and-coverage)
 
@@ -17,9 +18,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**Version note.** This branch describes the v0.4.0 review build. The
-[latest published release](https://github.com/foxy17/keepsake/releases/latest)
-may have different controls. Check the version at the bottom of **App settings**.
+**New in v0.4.0** · [Share selected photos](docs/guide/sharing-links.md#share-a-folder), [choose highlights](docs/guide/hosting-an-event.md#choose-highlights) or [serve a gallery from a small VPS](docs/guide/docker-and-vps.md).
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models

@@ -105,7 +105,7 @@ pub(super) async fn zip(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
     TunnelBudget(one_per_guest): TunnelBudget,
-    headers: HeaderMap,
+    (headers, folder): (HeaderMap, Option<axum::Extension<super::FolderRoute>>),
     session: Result<GuestSession, ApiError>,
     client: ClientInfo,
     form: Result<Form<ZipForm>, FormRejection>,
@@ -114,7 +114,7 @@ pub(super) async fn zip(
         Ok(session) => start(state, one_per_guest, session, client, form).await,
         Err(e) => Err(e),
     };
-    page_or_json(result, &headers, &slug)
+    page_or_json(folder.is_some(), result, &headers, &slug)
 }
 
 /// `one_per_guest`: tunnel budget mode, where a guest may stream one zip at a time.
@@ -225,7 +225,12 @@ async fn start(
     let (writer, reader) = tokio::io::duplex(CHUNK);
     let (done_tx, done_rx) = oneshot::channel();
     let check_state = state.clone();
-    let filename = format!("{}-photos.zip", session.event.slug);
+    let folder_id = session.folder_id;
+    let filename = if folder_id.is_some() {
+        "shared-photos.zip".to_string()
+    } else {
+        format!("{}-photos.zip", session.event.slug)
+    };
     let guest_id = session.guest.id;
     let still_shared = move |id: PhotoId| {
         let state = check_state.clone();
@@ -241,7 +246,11 @@ async fn start(
                 Ok((guest.revoked_at.is_none()
                     && guest.event_id == event_id
                     && guest.password_version == event.password_version)
-                    .then_some(GuestSession { guest, event }))
+                    .then_some(GuestSession {
+                        guest,
+                        event,
+                        folder_id,
+                    }))
             })
             .await
             else {

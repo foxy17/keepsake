@@ -1024,6 +1024,31 @@ describe('photos withdrawn by the owner', () => {
   const tile = (id: number) => document.querySelector(`[data-photo-id="${id}"]`) as HTMLElement | null;
   const viewerCount = () => document.querySelector('.viewer-count')?.textContent?.replace(/\s+/g, ' ').trim();
 
+  it('updates Highlights on a sharing revision and closes its selection when disabled', async () => {
+    useFakeClock();
+    let rev = 1;
+    const api = mockGuestApi({
+      event: async () => ({ ...baseEvent, ...signedIn, highlights: rev === 2 }),
+      photos: async () => page([1]),
+      photoIds: async () => ({ ids: [1] }),
+      heartbeat: async () => rev,
+    });
+    render(<App api={api} />);
+    await advance(0);
+    expect(screen.queryByTestId('tab-highlights')).toBeNull();
+    rev++;
+    await ownerChangesSharing();
+    fireEvent.click(screen.getByTestId('tab-highlights'));
+    await advance(0);
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    expect(screen.getByTestId('select-all')).toBeTruthy();
+    rev++;
+    await ownerChangesSharing();
+    expect(screen.queryByTestId('tab-highlights')).toBeNull();
+    expect(screen.queryByTestId('select-all')).toBeNull();
+    expect(screen.getByTestId('tab-all').getAttribute('aria-selected')).toBe('true');
+  });
+
   it('removes a photo the owner stopped sharing, without a reload', async () => {
     const { photos, photoIds } = setup();
     await advance(0);

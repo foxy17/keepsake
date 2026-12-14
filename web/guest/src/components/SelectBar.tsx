@@ -5,21 +5,20 @@ interface Props {
   busy: boolean;
   onSelectAll(): void;
   onDownload(): void;
-  onCancel?: () => void;
+  compact: boolean;
 }
 
-export function SelectBar({ count, busy, onSelectAll, onDownload, onCancel }: Props) {
+export function SelectBar({ count, busy, onSelectAll, onDownload, compact }: Props) {
   return (
     <div class="selectbar" role="toolbar" aria-label="Selection">
       <div class="selectbar-row">
         <span class="selectbar-count" data-testid="selected-count" aria-live="polite">
           {count === 0 ? 'Tap photos to select' : `${count} selected`}
         </span>
-        <button type="button" class="link-btn" data-testid="select-all" onClick={onSelectAll} disabled={busy}>
+        {!compact && <button type="button" class="link-btn" data-testid="select-all" onClick={onSelectAll} disabled={busy}>
           Select all
-        </button>
+        </button>}
       </div>
-      {onCancel && <button type="button" class="btn btn-ghost" data-testid="select-toggle" aria-pressed="true" onClick={onCancel}>Cancel</button>}
       <button
         type="button"
         class="btn btn-primary btn-block"
@@ -28,7 +27,7 @@ export function SelectBar({ count, busy, onSelectAll, onDownload, onCancel }: Pr
         onClick={onDownload}
         disabled={count === 0}
       >
-        {onCancel ? <><Icon name="download" />Download</> : `Download selected (${count})`}
+        {compact ? <><Icon name="download" />Download</> : `Download selected (${count})`}
       </button>
     </div>
   );

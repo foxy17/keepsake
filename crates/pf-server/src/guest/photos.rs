@@ -80,9 +80,25 @@ async fn listing(
         None
     };
     let event = session.event.id;
-    let own = !matches!(q.scope, Scope::All | Scope::Link);
+    if let Some(folder) = session.folder_id {
+        if q.scope != Scope::Link {
+            return Err(ApiError::not_found());
+        }
+        let rows = db(state, move |s| s.folder_photos(event, folder)).await?;
+        return Ok((
+            collapse(rows, CleanupMode::Off, false, false, true),
+            HashMap::new(),
+        ));
+    }
+    let own = !matches!(q.scope, Scope::All | Scope::Highlights | Scope::Link);
     let mut scores = HashMap::new();
     let rows = match q.scope {
+        Scope::Highlights => {
+            if !session.event.allow_all_photos {
+                return Err(all_photos_disabled());
+            }
+            db(state, move |s| s.highlighted_photos(event)).await?
+        }
         Scope::All => {
             if !session.event.allow_all_photos {
                 return Err(all_photos_disabled());
@@ -100,6 +116,9 @@ async fn listing(
             db(state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?
         }
     };
+    if q.scope == Scope::Highlights {
+        return Ok((collapse(rows, CleanupMode::Off, false, false, true), scores));
+    }
     let best = q.best.unwrap_or(false);
     let mut mode = session.event.features.cleanup;
     if best && mode == CleanupMode::Off {
@@ -148,7 +167,8 @@ pub(super) async fn photos(
         .map(|t| to_item(t, &score_of))
         .collect();
     let end = offset.saturating_add(to_u32(items.len()));
-    let counted = mode != CleanupMode::Off;
+    let counted =
+        session.folder_id.is_none() && mode != CleanupMode::Off && q.scope != Scope::Highlights;
     Ok(Json(PhotoPage {
         items,
         total,
@@ -165,7 +185,17 @@ pub(super) async fn photo_ids(
     query: Result<Query<PhotosQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoIds>> {
     let Query(q) = query.map_err(bad_query)?;
-    let ids = if !q.best.unwrap_or(false) && !matches!(q.scope, Scope::All | Scope::Link) {
+    if let Some(folder) = session.folder_id {
+        if q.scope != Scope::Link {
+            return Err(ApiError::not_found());
+        }
+        let event = session.event.id;
+        let ids = db(&state, move |s| s.folder_photo_ids(event, folder)).await?;
+        return Ok(Json(PhotoIds { ids }));
+    }
+    let ids = if !q.best.unwrap_or(false)
+        && !matches!(q.scope, Scope::All | Scope::Highlights | Scope::Link)
+    {
         own_matches(&state, &session, q.scope, q.adjust)
             .await?
             .into_iter()
@@ -389,6 +419,36 @@ mod tests {
             fx.ids(&cookie, "scope=all&ungrouped=true").await,
             [a1, a2, b1, b2]
         );
+    }
+
+    #[tokio::test]
+    async fn highlights_page_the_chosen_frames_even_when_cleanup_prefers_other_shots() {
+        let fx = fixture(CleanupMode::CollapseHide).await;
+        let [a1, _, a3, _, b2, _] = RELS.map(|r| fx.id(r));
+        let picks = pf_core::api::Highlights {
+            enabled: true,
+            ids: vec![b2, a3, a1],
+        };
+        assert!(
+            fx.app
+                .state
+                .store
+                .save_highlights(fx.ev.id, &picks)
+                .unwrap()
+        );
+        let guest = fx.guest("Ann", false).await;
+        for query in ["scope=highlights", "scope=highlights&best=true"] {
+            let first = fx.page(&guest, &format!("{query}&limit=2")).await;
+            assert_eq!((first.total, first.next_offset), (3, Some(2)));
+            assert_eq!(
+                shape(&first.items),
+                [(a1, false, vec![]), (a3, false, vec![])]
+            );
+            let last = fx.page(&guest, &format!("{query}&offset=2&limit=2")).await;
+            assert_eq!(shape(&last.items), [(b2, false, vec![])]);
+            assert_eq!(last.next_offset, None);
+            assert_eq!(fx.ids(&guest, query).await, [a1, a3, b2]);
+        }
     }
 
     #[tokio::test]

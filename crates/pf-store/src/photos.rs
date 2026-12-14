@@ -375,7 +375,7 @@ impl Store {
 
     /// Photos in the order of `ids`; ids that are unknown or belong to another event are dropped.
     pub fn get_photos_by_ids(&self, event: EventId, ids: &[PhotoId]) -> Result<Vec<PhotoRow>> {
-        self.photos_by_ids(event, ids, PhotoFilter::All)
+        self.photos_by_ids(event, ids, PhotoFilter::All, None)
     }
 
     /// Like [`Store::get_photos_by_ids`], but excluded photos are dropped too.
@@ -384,7 +384,16 @@ impl Store {
         event: EventId,
         ids: &[PhotoId],
     ) -> Result<Vec<PhotoRow>> {
-        self.photos_by_ids(event, ids, PhotoFilter::Shared)
+        self.photos_by_ids(event, ids, PhotoFilter::Shared, None)
+    }
+
+    pub fn shared_folder_photos(
+        &self,
+        event: EventId,
+        folder: i64,
+        ids: &[PhotoId],
+    ) -> Result<Vec<PhotoRow>> {
+        self.photos_by_ids(event, ids, PhotoFilter::Shared, Some(folder))
     }
 
     fn photos_by_ids(
@@ -392,18 +401,20 @@ impl Store {
         event: EventId,
         ids: &[PhotoId],
         filter: PhotoFilter,
+        folder: Option<i64>,
     ) -> Result<Vec<PhotoRow>> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare_cached(&format!(
-                "SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1 AND id = ?2 AND {}",
+                "SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1 AND id = ?2 AND
+                 (?3 IS NULL OR EXISTS (SELECT 1 FROM share_folder_photos WHERE folder_id=?3 AND photo_id=photos.id)) AND {}",
                 filter_sql(filter)
             ))
             .db()?;
         let mut out = Vec::with_capacity(ids.len());
         for &id in ids {
             if let Some(row) = stmt
-                .query_row([event, id], photo_from_row)
+                .query_row(params![event, id, folder], photo_from_row)
                 .optional()
                 .db()?
             {

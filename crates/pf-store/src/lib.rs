@@ -12,6 +12,7 @@ mod people;
 mod photos;
 mod rows;
 mod settings;
+mod share_folders;
 mod transfer;
 mod uploads;
 
@@ -50,6 +51,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/009_uploads.sql"),
     include_str!("../migrations/010_people.sql"),
     include_str!("../migrations/011_all_hidden.sql"),
+    include_str!("../migrations/012_highlights.sql"),
+    include_str!("../migrations/013_share_folders.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
