@@ -78,7 +78,7 @@ impl Store {
         self.conn()
             .query_row(
                 &format!(
-                    "SELECT highlights_enabled AND allow_all_photos AND EXISTS (
+                    "SELECT highlights_enabled AND EXISTS (
                 SELECT 1 FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
             ) FROM events WHERE id=?1",
                     crate::photos::ALL_HIDDEN
@@ -87,6 +87,14 @@ impl Store {
                 |r| r.get(0),
             )
             .db()
+    }
+
+    pub fn is_shared_highlight(&self, event: EventId, photo: PhotoId) -> Result<bool> {
+        self.conn().query_row(&format!(
+            "SELECT EXISTS (SELECT 1 FROM photos WHERE event_id=?1 AND id=?2 AND highlighted=1
+             AND {SHARED} AND NOT {} AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled))",
+            crate::photos::ALL_HIDDEN
+        ), params![event, photo], |r| r.get(0)).db()
     }
 
     pub fn save_highlights(&self, event: EventId, picks: &Highlights) -> Result<bool> {
@@ -138,11 +146,15 @@ impl Store {
 
     pub fn highlighted_photos(&self, event: EventId) -> Result<Vec<ListRow>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {} FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
-              AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled AND allow_all_photos)
-              ORDER BY rel_path", list_cols(), crate::photos::ALL_HIDDEN
-        )).db()?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {} FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
+              AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled)
+              ORDER BY rel_path",
+                list_cols(),
+                crate::photos::ALL_HIDDEN
+            ))
+            .db()?;
         stmt.query_map([event], list_row)
             .db()?
             .collect::<rusqlite::Result<_>>()

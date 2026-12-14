@@ -14,7 +14,7 @@
 
 In **Event settings → Highlights**, click **Choose photos**. Select photos across as many pages as you need, then choose **Save and enable**. Guests see your picks in a separate **Highlights** tab. **Best shots** ranks photos automatically and does not change your picks.
 
-Highlights starts off. Turn off **Show highlights** to hide the tab and keep your selection. Only photos available in **All photos** can appear in Highlights. Turning off general browsing hides both tabs.
+Highlights starts off. Turn off **Show highlights** to hide the tab and keep your selection. If you turn off **All photos**, guests can still open your published picks. To remove a photo from both collections, choose **Hide from All photos** on that photo.
 
 ## Choosing what guests see
 
@@ -24,7 +24,7 @@ Open **Photos**. Indexed photos are shared by default. Choose the control that m
 | --- | --- |
 | Block a photo for every guest | Select it and choose **Hide**. The button shows the number selected. |
 | Allow only matches and personal links to show it | Select it and choose **Hide from All photos**. |
-| Stop general browsing for the event | Turn off **Show the “All photos” tab to guests**. Guests on a gallery-only server will need personal links. |
+| Stop general browsing for the event | Turn off **Show the “All photos” tab to guests**. Guests still see published Highlights. Turn those off too if you want to limit access to matches and direct links. |
 | Make a burst easier to browse | Use **Event settings → Photo analysis → Cleanup**. Guests can [reveal weak frames](photo-cleanup.md#tidying-similar-and-bad-shots). |
 
 Hiding a photo stops future access through Keepsake. Guests may already have a saved copy.
@@ -48,7 +48,7 @@ A past deadline takes effect immediately. A ZIP that has already started can fin
 ## Letting guests add photos
 
 1. In **Event settings → Guest uploads**, turn on **Guests can add photos**. Set **Uploads per guest**, **Max upload size (MB)** and **Uploads open until**.
-2. Guests choose **Add your photos** in the gallery. On a phone, it is in the three-dot menu. [Instructions for guests](guest.md#send-your-own-photos).
+2. Guests choose **Add your photos** in the gallery. On a phone, tap **Upload** in the floating bottom bar. [Instructions for guests](guest.md#send-your-own-photos).
 3. In **Uploads**, select entries and choose **Approve** or **Reject**. Rejecting deletes the submission and frees that guest's allowance.
 
 **Full mode** indexes approved photos automatically after any current indexing job. They appear under **Guest uploads** in Photos. **Gallery-only mode** saves approved files on the server. Export them and process them on your PC before adding them to the gallery. A new VPS export will not merge into an existing server.

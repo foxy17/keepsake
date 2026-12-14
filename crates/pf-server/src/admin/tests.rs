@@ -226,6 +226,27 @@ async fn gallery_only_serves_existing_photos_without_starting_processing() {
     assert_eq!(resp.status(), StatusCode::OK);
     let denied = guest_enter(&app, &ev.slug, "Guest", "pw").await;
     assert_eq!(body_json(denied).await["error"], "link_required");
+    let picked = items_id(&app, ev.id, "a.png");
+    assert!(
+        app.state
+            .store
+            .save_highlights(
+                ev.id,
+                &pf_core::api::Highlights {
+                    enabled: true,
+                    ids: vec![picked]
+                }
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        guest_enter(&app, &ev.slug, "Guest", "pw").await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        guest_enter(&app, &ev.slug, "Guest", "wrong").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 fn live_guest(guest_id: i64, event_id: i64, name: &str) -> LiveGuest {

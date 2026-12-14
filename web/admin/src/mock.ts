@@ -676,6 +676,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       return highlights.get(id) ?? { enabled: false, ids: [] };
     },
     async saveHighlights(id, picks) {
+      eventById(id).highlights = picks.enabled && picks.ids.length > 0;
       highlights.set(id, picks);
       return picks;
     },

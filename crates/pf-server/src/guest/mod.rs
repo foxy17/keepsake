@@ -327,6 +327,13 @@ async fn accessible_photos(
             let via_link = snapshot
                 .as_ref()
                 .is_none_or(|(ids, _)| ids.contains(&photo.id));
+            if !session.event.allow_all_photos
+                && !photo.all_hidden
+                && s.is_shared_highlight(session.event.id, photo.id)?
+            {
+                allowed.push(photo);
+                continue;
+            }
             match grant(&app, &session, &photo, via_link) {
                 Grant::Open => allowed.push(photo),
                 Grant::Link(link) => {

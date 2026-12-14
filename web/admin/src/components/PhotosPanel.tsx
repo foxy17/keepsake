@@ -236,7 +236,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
         Show the “All photos” tab to guests
       </label>
       <p class="muted small">
-        “Hide from All photos” keeps selected photos available through selfie matches and personal links.
+        “Hide from All photos” also hides a photo from Highlights. Selfie matches and personal links still work.
         Hiding the banner clears it. Choose “Hide” to stop sharing everywhere.
       </p>
       <p class="muted small">

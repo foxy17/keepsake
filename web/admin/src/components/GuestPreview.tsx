@@ -17,7 +17,7 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
   const now = Date.now() / 1000;
   const expired = f.expires_at !== null && now >= f.expires_at;
   const folder = kind === 'folder';
-  const requiresLink = kind === 'event' && galleryOnly && !event.allow_all_photos;
+  const requiresLink = kind === 'event' && galleryOnly && !event.allow_all_photos && !event.highlights;
   const blocked = expired ? 'This invitation has expired.'
     : event.status === 'closed' ? 'This event is closed.'
     : event.status === 'locked' ? 'This event is locked to new guests.'
@@ -27,7 +27,7 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
   ].filter(Boolean).join(', ');
   const photos = folder ? 'Only the selected photos' : [
     kind === 'person' && 'Personal collection', kind === 'family' && 'Family collection',
-    event.allow_all_photos && 'All photos', !galleryOnly && 'Selfie matches',
+    event.allow_all_photos && 'All photos', event.highlights && 'Highlights', !galleryOnly && 'Selfie matches',
   ].filter(Boolean).join(' · ');
   const uploads = !folder && !blocked && f.uploads_enabled && (!f.uploads_until || now < f.uploads_until);
   const downloads = blocked || event.download_mode === 'none' || (f.downloads_until && now >= f.downloads_until)

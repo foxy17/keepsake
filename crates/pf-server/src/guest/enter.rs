@@ -128,7 +128,10 @@ pub(super) async fn enter(
 
     // After the password, so a wrong password says nothing about the link.
     let link = match req.link.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        None if state.cfg.gallery_only && !ev.allow_all_photos => {
+        None if state.cfg.gallery_only
+            && !ev.allow_all_photos
+            && !db(&state, move |s| s.has_highlights(ev.id)).await? =>
+        {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "link_required",

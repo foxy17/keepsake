@@ -154,7 +154,7 @@ function PhotoOptions({ event, selected, onPick, multiple = false }: { event: Ev
   );
 }
 
-export function HighlightsPicker({ event }: { event: EventAdmin }) {
+export function HighlightsPicker({ event, onPublish }: { event: EventAdmin; onPublish(enabled: boolean): void }) {
   const api = useApi();
   const saved = usePoll(() => api.highlights(event.id), () => null, [api, event.id]);
   const [draft, setDraft] = useState<Set<number> | null>(null);
@@ -166,7 +166,9 @@ export function HighlightsPicker({ event }: { event: EventAdmin }) {
     setPending(enabled);
     setError('');
     try {
-      saved.set(await api.saveHighlights(event.id, { enabled, ids }));
+      const result = await api.saveHighlights(event.id, { enabled, ids });
+      saved.set(result);
+      onPublish(result.enabled && result.ids.length > 0);
       setDraft(null);
     } catch (e) {
       setError(errorText(e));
@@ -184,8 +186,7 @@ export function HighlightsPicker({ event }: { event: EventAdmin }) {
   return (
     <section class="card" aria-labelledby="highlights-title">
       <h2 id="highlights-title">Highlights</h2>
-      <p class="muted small">Feature photos in a separate guest tab. They stay in All photos too.</p>
-      {!event.allow_all_photos && <p class="hint">Guests can see Highlights only when All photos is on.</p>}
+      <p class="muted small">Guests can see your picks even when All photos is off.</p>
       {saved.error && <button type="button" class="btn small" onClick={saved.reload}>Retry loading highlights</button>}
       {picks && (
         <fieldset disabled={pending !== null} class="highlight-controls">

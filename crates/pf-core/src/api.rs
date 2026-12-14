@@ -401,6 +401,9 @@ pub struct EventAdmin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub passwordless: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highlights: Option<bool>,
 }
 
 /// How strictly a feature groups or hides: `Strict` groups and hides least, `Loose` most.

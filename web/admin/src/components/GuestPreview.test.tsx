@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, expect, it } from 'vitest';
+import { ModelsContext } from '../api';
 import { mockAdminApi } from '../mock';
 import { GuestPreview } from './GuestPreview';
 
@@ -37,4 +38,13 @@ it('describes the restricted folder and blocks the preview after expiry', async 
   view.rerender(<GuestPreview kind="folder" event={{ ...event, features: { ...event.features, expires_at: 1 } }} href="/s/sample/" />);
   expect(screen.queryByText('Try as a guest')).toBeNull();
   expect(screen.getByText(/has expired/)).toBeTruthy();
+});
+
+it('previews a highlights-only gallery without promising access to other photos', async () => {
+  const api = mockAdminApi();
+  const event = { ...await api.event(1), highlights: true, allow_all_photos: false };
+  const models = { ...await api.models(), state: 'gallery_only' as const };
+  render(<ModelsContext.Provider value={models}><GuestPreview kind="event" event={event} href="/e/sample/" /></ModelsContext.Provider>);
+  expect(screen.getByText('Photos').nextElementSibling?.textContent).toBe('Highlights');
+  expect(screen.getByRole('link', { name: 'Try as a guest' })).toBeTruthy();
 });

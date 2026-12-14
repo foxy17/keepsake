@@ -8,13 +8,13 @@
 |---|---|---|
 | Suitable for | Small Oracle Cloud or EC2 VMs | Hosts with room for inference |
 | Indexing, face grouping and analysis | Prepare on a PC | Run on the server or import |
-| Guest access | All photos or personal and family links | Also supports selfie search |
+| Guest access | All photos, Highlights or direct links | Also supports selfie search |
 | Models on the VPS | No download or inference | Downloads on first start |
 | Changes on the VPS | Access, visibility, banners, links, downloads and uploads | Also processes new photos |
 
 Both modes serve thumbnails, previews and originals. A transferred index contains face data.
 Matching a **new** selfie still requires a model to process that selfie. In gallery-only mode,
-send personal links before turning off All photos. Approved uploads need a separate processing pass.
+publish Highlights or send direct links before turning off All photos. Approved uploads need a separate processing pass.
 
 Use Linux x86-64 (AMD or Intel) or ARM64 (Oracle Ampere A1 or AWS Graviton). Check
 `uname -m` for `x86_64` or `aarch64`. Docker chooses the native image. Avoid emulation.
