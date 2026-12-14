@@ -108,8 +108,27 @@ describe('events', () => {
     expect((await screen.findByTestId('models-banner')).textContent).toContain('Gallery-only mode');
     await screen.findByTestId('photos-summary');
     expect(screen.queryByTestId('tab-indexing')).toBeNull();
+    expect(screen.queryByTestId('event-counts')).toBeNull();
+    expect(screen.queryByTestId('event-folder')).toBeNull();
     await openTab('settings');
     expect(await screen.findByTestId('setting-name')).toBeTruthy();
+  });
+
+  it('shows the event summary only on Indexing and keeps the event name on every tab', async () => {
+    const api = mockAdminApi();
+    const event = await api.event(1);
+    show(api, '#/events/1');
+    await screen.findByTestId('event-counts');
+    for (const tab of ['photos', 'uploads', 'people', 'sharing', 'settings', 'guests']) {
+      fireEvent.click(screen.getByTestId('tab-' + tab));
+      expect(screen.queryByTestId('event-counts')).toBeNull();
+      expect(screen.queryByTestId('event-folder')).toBeNull();
+      expect(screen.queryByText('Rename event')).toBeNull();
+      expect(screen.getByRole('heading', { name: event.name, level: 1 })).toBeTruthy();
+    }
+    await openTab('indexing');
+    expect(screen.getByTestId('event-folder').textContent).toContain(event.photo_dir);
+    expect(screen.getByTestId('event-counts').textContent).toContain('photos');
   });
 
   it('opens the event name editor and saves without changing the link', async () => {

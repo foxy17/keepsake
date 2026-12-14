@@ -642,6 +642,8 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
     for (const tab of ['indexing', 'photos', 'uploads', 'sharing', 'settings', 'guests']) {
       await phone.getByTestId(`tab-${tab}`).click();
       await expect(phone.getByTestId(`tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
+      await expect(phone.getByTestId('event-counts')).toHaveCount(tab === 'indexing' ? 1 : 0);
+      await expect(phone.getByTestId('event-folder')).toHaveCount(tab === 'indexing' ? 1 : 0);
       if (tab === 'photos') await expect(phone.getByTestId('admin-photo').first()).toBeVisible();
       if (tab === 'guests') await expect(phone.getByTestId('guest-row').first()).toBeVisible();
       await fits(`event ${tab} tab`);
