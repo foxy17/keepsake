@@ -138,7 +138,7 @@ function Shell({ version, onLogout }: { version: string; onLogout: () => void })
       </Dialog>}
       <ModelsBanner />
       <main class="page">
-        {route.name === 'events' && <Events />}
+        {route.name === 'events' && <Events phone={phone} />}
         {route.name === 'event' && <EventDetail key={route.id} id={route.id} phone={phone} onTitle={setEventName} />}
         {route.name === 'live' && <Live />}
         {route.name === 'log' && <Log />}

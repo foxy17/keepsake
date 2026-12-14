@@ -613,6 +613,16 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
   };
   try {
     await phone.goto('/admin/#/events');
+    await expect(phone.getByTestId('event-card').first()).toBeVisible();
+    await expect(phone.getByTestId('event-create-submit')).toBeHidden();
+    await phone.setViewportSize({ width: 900, height: 844 });
+    await phone.getByTestId('event-create-name').fill('Unfinished event');
+    await phone.setViewportSize({ width: 320, height: 844 });
+    await expect(phone.getByTestId('event-create-name')).toBeHidden();
+    await expect(phone.getByTestId('event-card').first()).toBeVisible();
+    await phone.setViewportSize({ width: 900, height: 844 });
+    await expect(phone.getByTestId('event-create-name')).toHaveValue('Unfinished event');
+    await phone.setViewportSize({ width: 390, height: 844 });
     for (const [id, heading] of [['events', 'Events'], ['live', 'Live now'], ['log', 'Access log'], ['settings', 'App settings']]) {
       const link = phone.getByRole('navigation', { name: 'Dashboard' }).getByTestId(`nav-${id}`);
       await link.click();

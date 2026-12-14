@@ -8,7 +8,7 @@ import { hrefFor } from '../router';
 export const STATUS_LABEL: Record<EventAdmin['status'], string> = { open: 'Open', locked: 'Locked', closed: 'Closed' };
 
 /** `#/events`: the list of events and the create form. */
-export function Events() {
+export function Events({ phone }: { phone: boolean }) {
   const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   const api = useApi();
   const list = usePoll(() => api.events(), () => null, [api]);
@@ -31,7 +31,11 @@ export function Events() {
         ) : list.data.length === 0 ? (
           <div class="card empty">
             <h2>No events yet</h2>
-            <p class="muted">{galleryOnly ? 'Import an indexed gallery from your processing computer.' : 'Use the form to create your first event. Your photos stay where they are.'}</p>
+            <p class="muted">
+              {galleryOnly ? 'Import an indexed gallery from your processing computer.'
+                : phone ? 'Open the dashboard on a computer to create your first event.'
+                : 'Use the form to create your first event. Your photos stay where they are.'}
+            </p>
           </div>
         ) : (
           <div class="event-grid">
@@ -41,7 +45,7 @@ export function Events() {
           </div>
         )}
       </section>
-      {!galleryOnly && <aside>
+      {!galleryOnly && <aside hidden={phone}>
         <CreateEvent onCreated={(ev) => list.set([...(list.data ?? []), ev])} />
       </aside>}
     </div>

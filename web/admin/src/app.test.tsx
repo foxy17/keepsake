@@ -94,6 +94,14 @@ describe('auth', () => {
 });
 
 describe('events', () => {
+  it('directs phone users with no events to the desktop dashboard', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    show(mockAdminApi({ events: async () => [] }));
+    await screen.findByText('Open the dashboard on a computer to create your first event.');
+    expect(screen.queryByRole('button', { name: 'Create event' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Browse folders…' })).toBeNull();
+  });
+
   it('opens precomputed photos directly in gallery-only mode and keeps settings accessible', async () => {
     const api = mockAdminApi({ models: async () => ({ state: 'gallery_only', files: [], error: null, provider: null }) });
     show(api, '#/events/1');
