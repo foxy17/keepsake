@@ -31,7 +31,7 @@ export function itemText(item: UploadItem): string {
       if (item.retrying) return 'Waiting for a turn';
       return item.total > 0 ? `${Math.min(100, Math.round((item.sent / item.total) * 100))}%` : 'Sending';
     case 'done':
-      return 'Received · Pending approval';
+      return 'Received';
     case 'failed':
       return item.error ?? 'Not added';
   }

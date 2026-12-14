@@ -218,38 +218,32 @@ pub(super) async fn receive(
     })
     .await?;
     let pending = pending_dir(&state.uploads_dir(), event.id);
-    if let Some((id, digest)) = previous {
-        let mut body = multipart.map_err(|_| no_photo())?;
-        let part = receive_part(&mut body, &pending, event).await?;
-        if digest != part.digest {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "upload_conflict",
-                "This upload ID belongs to another photo.",
-            ));
+    if previous.is_none() {
+        if used >= limit {
+            return Err(upload_limit(limit));
         }
-        return Ok((StatusCode::OK, Json(UploadReceipt { id, used, limit })));
+        // Every correct `/enter` makes a fresh guest with a fresh allowance, so the event and the
+        // disk have ceilings of their own, checked before any file is made.
+        let waiting = db(&state, move |s| {
+            s.count_uploads(event_id, UploadStatus::Pending)
+        })
+        .await?;
+        if waiting >= UPLOADS_PENDING_EVENT_MAX {
+            return Err(event_full());
+        }
+        let room = state.upload_gate.free_space(&state.cfg.data_dir);
+        if room.is_some_and(|free| free < UPLOAD_FREE_SPACE_MIN) {
+            tracing::warn!("guest upload refused: the data folder's disk has {room:?} bytes free");
+            return Err(storage_full());
+        }
     }
-    if used >= limit {
-        return Err(upload_limit(limit));
-    }
-    // Every correct `/enter` makes a fresh guest with a fresh allowance, so the event and the
-    // disk have ceilings of their own, checked before any file is made.
-    let waiting = db(&state, move |s| {
-        s.count_uploads(event_id, UploadStatus::Pending)
-    })
-    .await?;
-    if waiting >= UPLOADS_PENDING_EVENT_MAX {
-        return Err(event_full());
-    }
-    let room = state.upload_gate.free_space(&state.cfg.data_dir);
-    if room.is_some_and(|free| free < UPLOAD_FREE_SPACE_MIN) {
-        tracing::warn!("guest upload refused: the data folder's disk has {room:?} bytes free");
-        return Err(storage_full());
-    }
-
     let mut multipart = multipart.map_err(|_| no_photo())?;
-    let part = receive_part(&mut multipart, &pending, event).await?;
+    let part = match receive_part(&mut multipart, &pending, event, previous).await? {
+        Incoming::Saved(id) => {
+            return Ok((StatusCode::OK, Json(UploadReceipt { id, used, limit })));
+        }
+        Incoming::New(part) => part,
+    };
     let path = part.file.0.clone();
     let (checked, permit) = tokio::task::spawn_blocking(move || (check_image(&path), permit))
         .await
@@ -289,10 +283,7 @@ pub(super) async fn receive(
     ))
 }
 
-/// Adds the row, renames the part file to `pending/<id>.<ext>`, writes `pending/<id>.thumb.jpg`
-/// and logs the upload; the upload's id. If a file step fails, the row and both files are
-/// removed again: 503 `storage`. The guest's upload slot is held until it returns, so their
-/// next upload counts this one.
+/// Stage the thumbnail before taking the database lock. Only the two renames need the new ID.
 async fn save(
     state: AppState,
     pending: PathBuf,
@@ -300,26 +291,34 @@ async fn save(
     (new, request): (NewUpload, Option<(String, [u8; 32])>),
     thumb_bytes: Vec<u8>,
     client: ClientInfo,
-    _permit: UploadPermit,
+    permit: UploadPermit,
 ) -> ApiResult<i64> {
-    let row = db(&state, move |s| s.insert_upload_request(new, request)).await?;
-    let saved = pending.join(format!("{}.{}", row.id, row.ext));
-    let thumb = pending.join(format!("{}.thumb.jpg", row.id));
-    let stored = async {
-        tokio::fs::rename(&part.0, &saved).await?;
-        tokio::fs::write(&thumb, &thumb_bytes).await
-    }
-    .await;
-    if let Err(e) = stored {
-        for file in [&saved, &thumb] {
-            remove_quietly(file);
-        }
-        let id = row.id;
-        if let Err(del) = db(&state, move |s| s.delete_upload(id)).await {
-            tracing::error!("upload {id} could not be removed after a failed save: {del}");
-        }
-        return Err(storage(e));
-    }
+    let store = state.store.clone();
+    let row = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let _permit = permit;
+        let staged = PartFile(part.0.with_extension("thumb.part"));
+        let mut output = std::fs::File::create(&staged.0)?;
+        output.write_all(&thumb_bytes)?;
+        output.sync_all()?;
+        drop(output);
+        store.insert_upload_request(new, request, |row| {
+            let saved = pending.join(format!("{}.{}", row.id, row.ext));
+            let thumb = pending.join(format!("{}.thumb.jpg", row.id));
+            std::fs::rename(&part.0, &saved)?;
+            if let Err(e) = std::fs::rename(&staged.0, &thumb) {
+                remove_quietly(&saved);
+                return Err(e);
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| match e {
+        pf_core::Error::Io(cause) => storage(cause),
+        other => ApiError::from(other),
+    })?;
     let detail = json!({ "upload_id": row.id, "name": row.file_name, "bytes": row.file_size });
     let entry = log_entry(
         row.event_id,
@@ -350,6 +349,11 @@ fn remove_quietly(path: &Path) {
     }
 }
 
+enum Incoming {
+    Saved(i64),
+    New(Received),
+}
+
 /// The photo part, received.
 struct Received {
     digest: [u8; 32],
@@ -367,7 +371,8 @@ async fn receive_part(
     multipart: &mut Multipart,
     pending: &Path,
     event: &EventRow,
-) -> ApiResult<Received> {
+    previous: Option<(i64, [u8; 32])>,
+) -> ApiResult<Incoming> {
     let max = max_bytes(event);
     let mut pace = Pace::new();
     while let Some(mut field) = pace.read(multipart.next_field()).await? {
@@ -387,6 +392,9 @@ async fn receive_part(
             if size > max {
                 return Err(too_large(event.features.upload_max_mb));
             }
+            if previous.is_some() {
+                continue;
+            }
             match &mut out {
                 Some((_, file, _)) => file.write_all(&chunk).await.map_err(storage)?,
                 None => {
@@ -397,20 +405,32 @@ async fn receive_part(
                 }
             }
         }
+        let digest: [u8; 32] = hash.finalize().into();
+        if let Some((id, expected)) = previous {
+            if expected != digest {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "upload_conflict",
+                    "This upload ID belongs to another photo.",
+                ));
+            }
+            return Ok(Incoming::Saved(id));
+        }
         // A photo shorter than the longest signature.
         let (file, mut handle, ext) = match out {
             Some(out) => out,
             None => start_part(pending, &head).await?,
         };
         handle.flush().await.map_err(storage)?;
+        handle.sync_all().await.map_err(storage)?;
         drop(handle);
-        return Ok(Received {
-            digest: hash.finalize().into(),
+        return Ok(Incoming::New(Received {
+            digest,
             file,
             raw_name,
             ext,
             size,
-        });
+        }));
     }
     Err(no_photo())
 }
@@ -441,15 +461,18 @@ impl Pace {
         idle.min(self.start + earned)
     }
 
-    /// One read of the request body. A read that does not answer by [`Self::deadline`] drops
-    /// the request like an unreadable one (422 `invalid`); the part file goes with it.
     async fn read<T, E>(
         &self,
         read: impl std::future::Future<Output = Result<T, E>>,
     ) -> ApiResult<T> {
         match tokio::time::timeout_at(self.deadline(), read).await {
             Ok(Ok(v)) => Ok(v),
-            Ok(Err(_)) | Err(_) => Err(invalid(
+            Err(_) => Err(ApiError::new(
+                StatusCode::REQUEST_TIMEOUT,
+                "upload_timeout",
+                "The upload timed out. Please try again.",
+            )),
+            Ok(Err(_)) => Err(invalid(
                 "The photo could not be received. Please try again.",
             )),
         }
@@ -705,6 +728,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_replay_checks_the_bytes_without_creating_a_part_file() {
+        use axum::extract::{FromRequest, Multipart};
+        use sha2::{Digest, Sha256};
+        let (_app, ev, cookie, _) = alpha().await;
+        let bytes = jpeg(64, 64);
+        let req = post(
+            "/e/alpha/api/uploads",
+            &cookie,
+            Body::from(form("again.jpg", &bytes)),
+        );
+        let mut body = Multipart::from_request(req, &()).await.unwrap();
+        let not_a_directory = Path::new(&ev.photo_dir).join("r1.png");
+        assert!(not_a_directory.is_file());
+        let prior = Some((42, Sha256::digest(&bytes).into()));
+        let result = super::receive_part(&mut body, &not_a_directory, &ev, prior)
+            .await
+            .unwrap();
+        assert!(matches!(result, super::Incoming::Saved(42)));
+    }
+
+    #[tokio::test]
     async fn lost_last_receipt_does_not_duplicate_a_file_or_charge_another_slot() {
         let (app, ev, cookie, guest_id) = alpha().await;
         set_features(
@@ -729,6 +773,7 @@ mod tests {
         let first = send(&cookie, &bytes).await;
         assert_eq!(first.status(), StatusCode::CREATED);
         let saved = body_json(first).await;
+        app.state.upload_gate.set_free_space(|_| Some(0));
         let (one, two) = tokio::join!(send(&cookie, &bytes), send(&cookie, &bytes));
         for response in [one, two] {
             match response.status() {
@@ -745,6 +790,7 @@ mod tests {
         );
         assert_eq!(app.state.store.count_guest_uploads(guest_id).unwrap(), 1);
         assert_eq!(names_in(&pending(&app, &ev)).len(), 2);
+        app.state.upload_gate.set_free_space(|_| None);
         let (other, _) = guest(&app, "Other").await;
         assert_eq!(send(&other, &bytes).await.status(), StatusCode::CREATED);
     }
@@ -1428,9 +1474,9 @@ mod tests {
             .unwrap();
         assert_refused(
             resp,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid",
-            "The photo could not be received. Please try again.",
+            StatusCode::REQUEST_TIMEOUT,
+            "upload_timeout",
+            "The upload timed out. Please try again.",
         )
         .await;
         assert_eq!(app.state.upload_gate.in_flight(), 0);
@@ -1489,9 +1535,9 @@ mod tests {
         );
         assert_refused(
             resp,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid",
-            "The photo could not be received. Please try again.",
+            StatusCode::REQUEST_TIMEOUT,
+            "upload_timeout",
+            "The upload timed out. Please try again.",
         )
         .await;
         assert_eq!(app.state.upload_gate.in_flight(), 0);

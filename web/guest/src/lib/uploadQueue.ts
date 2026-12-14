@@ -69,6 +69,7 @@ const UPLOAD_TEXT: Record<string, string> = {
   bad_image: 'That photo could not be read.',
   busy: 'Lots of guests are adding photos right now. Please try again in a moment.',
   http_429: 'Lots of guests are adding photos right now. Please try again in a moment.',
+  upload_timeout: 'The upload timed out. Please try again.',
   storage: 'The photo could not be saved. Please tell the host.',
   storage_full: 'There is no room for more photos right now.',
   unauthorized: 'Your visit has ended. Please sign in again.',

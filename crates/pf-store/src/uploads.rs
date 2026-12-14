@@ -100,7 +100,7 @@ fn get_upload(conn: &Connection, event: EventId, id: i64) -> Result<Option<Uploa
 impl Store {
     /// Adds a pending upload and returns its row.
     pub fn insert_upload(&self, u: NewUpload) -> Result<UploadRow> {
-        self.insert_upload_request(u, None)
+        self.insert_upload_request(u, None, |_| Ok(()))
     }
 
     pub fn upload_request(
@@ -124,9 +124,11 @@ impl Store {
         &self,
         u: NewUpload,
         request: Option<(String, [u8; 32])>,
+        publish: impl FnOnce(&UploadRow) -> std::io::Result<()>,
     ) -> Result<UploadRow> {
         let (key, digest) = request.unzip();
-        let conn = self.conn();
+        let mut db = self.conn();
+        let conn = db.transaction().db()?;
         let size = i64::try_from(u.file_size).map_err(|_| Error::Invalid("too_large".into()))?;
         conn.execute(
             "INSERT INTO uploads (event_id, guest_id, guest_name, file_name, ext, file_size,
@@ -147,7 +149,12 @@ impl Store {
             ],
         )
         .db()?;
-        get_upload(&conn, u.event_id, conn.last_insert_rowid())?.ok_or(Error::NotFound)
+        let row =
+            get_upload(&conn, u.event_id, conn.last_insert_rowid())?.ok_or(Error::NotFound)?;
+        // A retry must never see a receipt before both files are in place.
+        publish(&row)?;
+        conn.commit().db()?;
+        Ok(row)
     }
 
     /// Removes the row whatever its status (an upload whose file could not be saved).
@@ -212,19 +219,28 @@ impl Store {
                 SELECT 1 FROM photo_unhide h WHERE h.event_id=u.event_id AND h.rel_path=u.rel_path
              ))
              FROM uploads u LEFT JOIN photos ON photos.event_id=u.event_id AND photos.rel_path=u.rel_path
-             WHERE u.event_id=?1 AND u.guest_id=?2 ORDER BY u.id DESC LIMIT 200",
+             WHERE u.event_id=?1 AND u.guest_id=?2 ORDER BY u.id DESC LIMIT ?5",
              crate::cleanup::SHARED,crate::photos::ALL_HIDDEN
         )).db()?;
-        stmt.query_map(params![event, guest, browsing, hide_weak], |r| {
-            let status: String = r.get(2)?;
-            Ok(pf_core::api::GuestUpload {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                status: parse_status(&status).ok_or_else(|| bad_column(2, status))?,
-                request_id: r.get(3)?,
-                visible: r.get(4)?,
-            })
-        })
+        stmt.query_map(
+            params![
+                event,
+                guest,
+                browsing,
+                hide_weak,
+                pf_core::config::UPLOAD_MAX_COUNT_LIMIT
+            ],
+            |r| {
+                let status: String = r.get(2)?;
+                Ok(pf_core::api::GuestUpload {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    status: parse_status(&status).ok_or_else(|| bad_column(2, status))?,
+                    request_id: r.get(3)?,
+                    visible: r.get(4)?,
+                })
+            },
+        )
         .db()?
         .collect::<rusqlite::Result<_>>()
         .db()

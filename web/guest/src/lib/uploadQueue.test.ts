@@ -344,3 +344,20 @@ it('retries only missing receipts in a batch of 50, even after the last slot is 
   expect(saved.size).toBe(50);
   expect(new Set(q.items.map((i) => i.receiptId)).size).toBe(50);
 });
+
+it('retains a timed out file for retry but does not resend a rejected image', async () => {
+  const f = fakeApi();
+  const queue = createUploadQueue(f.api, LIMITS);
+  queue.add([jpeg('slow.jpg'), jpeg('broken.jpg')]);
+  await flush();
+  f.calls[0].reject(new ApiError(408, 'upload_timeout', ''));
+  await flush();
+  f.calls[1].reject(new ApiError(422, 'bad_image', ''));
+  await flush();
+  queue.retryFailed();
+  expect(f.calls.map((call) => call.name)).toEqual(['slow.jpg', 'broken.jpg', 'slow.jpg']);
+  expect(f.calls[2].opts?.requestId).toBe(f.calls[0].opts?.requestId);
+  f.ok(2);
+  await flush();
+  expect(states(queue)).toEqual(['slow.jpg:done', 'broken.jpg:failed']);
+});

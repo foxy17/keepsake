@@ -52,6 +52,47 @@ fn upload(event_id: EventId, guest_id: GuestId, file_name: &str, created_at: i64
 }
 
 #[test]
+fn failed_file_publication_rolls_back_the_receipt_and_allows_retry() {
+    let store = store();
+    let ev = event(&store, "event");
+    let g = guest(&store, ev, "Guest", 1);
+    let key = "retry-after-failed-save";
+    let request = || Some((key.to_string(), [1; 32]));
+    let original = || upload(ev, g, "a.jpg", 1);
+    let result = store.insert_upload_request(original(), request(), |_| {
+        Err(std::io::Error::other("rename failed"))
+    });
+    assert!(result.is_err());
+    assert!(store.upload_request(ev, g, key).unwrap().is_none());
+    assert_eq!(store.count_guest_uploads(g).unwrap(), 0);
+    let row = store
+        .insert_upload_request(original(), request(), |_| Ok(()))
+        .unwrap();
+    assert_eq!(
+        store.upload_request(ev, g, key).unwrap(),
+        Some((row.id, [1; 32]))
+    );
+    assert_eq!(store.count_guest_uploads(g).unwrap(), 1);
+}
+
+#[test]
+fn receipt_refresh_includes_the_first_photo_of_a_full_batch() {
+    let s = store();
+    let ev = event(&s, "event");
+    let g = guest(&s, ev, "Guest", 1);
+    let first = s.insert_upload(upload(ev, g, "first.jpg", 1)).unwrap();
+    for i in 1..pf_core::config::UPLOAD_MAX_COUNT_LIMIT {
+        s.insert_upload(upload(ev, g, "photo.jpg", i.into()))
+            .unwrap();
+    }
+    s.decide_upload(ev, first.id, None, 999).unwrap();
+    let receipts = s.guest_receipts(ev, g, true, false).unwrap();
+    let oldest = receipts.last().unwrap();
+    assert_eq!(oldest.id, first.id);
+    assert_eq!(oldest.status, UploadStatus::Rejected);
+}
+
+#[test]
 fn uploads_list_oldest_first_by_status() {
     let s = store();
     let ev = event(&s, "a");
