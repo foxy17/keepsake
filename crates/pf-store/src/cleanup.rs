@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 
 use pf_core::Result;
+use pf_core::api::Highlights;
 use pf_core::types::{EventId, PhotoId};
 use rusqlite::{Row, params};
 
@@ -37,7 +38,7 @@ fn list_cols() -> String {
 }
 
 /// The photo is shared with guests (no exclusion row matches its event and path).
-const SHARED: &str = "NOT EXISTS (SELECT 1 FROM photo_exclusions x \
+pub(crate) const SHARED: &str = "NOT EXISTS (SELECT 1 FROM photo_exclusions x \
      WHERE x.event_id = photos.event_id AND x.rel_path = photos.rel_path)";
 
 fn list_row(r: &Row<'_>) -> rusqlite::Result<ListRow> {
@@ -52,6 +53,102 @@ fn list_row(r: &Row<'_>) -> rusqlite::Result<ListRow> {
 }
 
 impl Store {
+    pub fn highlights(&self, event: EventId) -> Result<Highlights> {
+        let conn = self.conn();
+        let enabled = conn
+            .query_row(
+                "SELECT highlights_enabled FROM events WHERE id=?1",
+                [event],
+                |r| r.get(0),
+            )
+            .db()?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {} ORDER BY rel_path",
+            crate::photos::ALL_HIDDEN
+        )).db()?;
+        let ids = stmt
+            .query_map([event], |r| r.get(0))
+            .db()?
+            .collect::<rusqlite::Result<_>>()
+            .db()?;
+        Ok(Highlights { enabled, ids })
+    }
+
+    pub fn has_highlights(&self, event: EventId) -> Result<bool> {
+        self.conn()
+            .query_row(
+                &format!(
+                    "SELECT highlights_enabled AND allow_all_photos AND EXISTS (
+                SELECT 1 FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
+            ) FROM events WHERE id=?1",
+                    crate::photos::ALL_HIDDEN
+                ),
+                [event],
+                |r| r.get(0),
+            )
+            .db()
+    }
+
+    pub fn save_highlights(&self, event: EventId, picks: &Highlights) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        if picks.enabled {
+            if picks.ids.is_empty() {
+                return Ok(false);
+            }
+            tx.execute(
+                "UPDATE photos SET highlighted=0 WHERE event_id=?1 AND highlighted=1",
+                [event],
+            )
+            .db()?;
+            let mut mark = tx.prepare(&format!(
+                "UPDATE photos SET highlighted=1 WHERE event_id=?1 AND id=?2 AND {SHARED} AND NOT {}",
+                crate::photos::ALL_HIDDEN
+            )).db()?;
+            for id in &picks.ids {
+                if mark.execute(params![event, id]).db()? != 1 {
+                    return Ok(false);
+                }
+            }
+        }
+        tx.execute(
+            "UPDATE events SET highlights_enabled=?2, exclusion_rev=exclusion_rev+1 WHERE id=?1",
+            params![event, picks.enabled],
+        )
+        .db()?;
+        tx.commit().db()?;
+        Ok(true)
+    }
+
+    pub fn folder_photos(&self, event: EventId, folder: i64) -> Result<Vec<ListRow>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {} FROM photos WHERE event_id=?1 AND id IN
+             (SELECT photo_id FROM share_folder_photos WHERE folder_id=?2)
+             AND {SHARED} ORDER BY rel_path",
+                list_cols()
+            ))
+            .db()?;
+        stmt.query_map(params![event, folder], list_row)
+            .db()?
+            .collect::<rusqlite::Result<_>>()
+            .db()
+    }
+
+    pub fn highlighted_photos(&self, event: EventId) -> Result<Vec<ListRow>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {} FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
+              AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled AND allow_all_photos)
+              ORDER BY rel_path", list_cols(), crate::photos::ALL_HIDDEN
+        )).db()?;
+        stmt.query_map([event], list_row)
+            .db()?
+            .collect::<rusqlite::Result<_>>()
+            .db()
+    }
+
     /// The event's browsable photos with their cleanup columns, by `rel_path`.
     pub fn list_shared_cleanup(&self, event: EventId) -> Result<Vec<ListRow>> {
         let conn = self.conn();

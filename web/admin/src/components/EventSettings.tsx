@@ -4,7 +4,7 @@ import { errorText, useApi } from '../api';
 import { navigate } from '../router';
 import { BrowseFolder, cleanPath } from '../screens/Events';
 import { Appearance } from './Appearance';
-import { CoverPicker } from './CoverPicker';
+import { CoverPicker, HighlightsPicker } from './CoverPicker';
 import { Dialog } from '@photofinder/shared/navigation';
 import { FeatureSettings } from './FeatureSettings';
 import './EventSettings.css';
@@ -226,6 +226,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
         <SaveNote fb={fb} k="cover" />
       </section>
 
+      <HighlightsPicker key={event.id} event={event} />
       <FeatureSettings event={event} patch={patch} fb={fb} />
 
       <section class="card" aria-labelledby="removal-heading">

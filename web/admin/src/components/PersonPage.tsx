@@ -1,4 +1,5 @@
 import type { EventAdmin, PersonGroupFilter, PersonSummary, SplitRequest, SplitTo } from '@photofinder/shared';
+import { AddToFolder, toggleId } from './ShareFolders';
 import { Dialog } from '@photofinder/shared/navigation';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
@@ -176,7 +177,7 @@ export function PersonPage({ event, person, people, onBack, onChange }: PersonPa
         </Dialog>
       )}
 
-      <PersonPhotos event={event} person={person} people={people} />
+      <PersonPhotos key={person.id} event={event} person={person} people={people} />
       <PersonFaces event={event} person={person} people={people} onChange={onChange} />
 
       <div class="card">
@@ -189,6 +190,7 @@ export function PersonPage({ event, person, people, onBack, onChange }: PersonPa
 /** The person's photos with the Alone / With others / Group, "Together with…" and main subject filters. */
 function PersonPhotos({ event, person, people }: { event: EventAdmin; person: PersonSummary; people: PersonSummary[] }) {
   const api = useApi();
+  const [picks, setPicks] = useState<number[]>([]);
   const [group, setGroup] = useState<PersonGroupFilter>('any');
   const [together, setTogether] = useState<number[]>([]);
   const [mainOnly, setMainOnly] = useState(true);
@@ -277,10 +279,19 @@ function PersonPhotos({ event, person, people }: { event: EventAdmin; person: Pe
           <p class="muted small" data-testid="person-photos-total">
             {plural(total, 'photo')}
           </p>
+          <div class="row share-folder-actions">
+            <AddToFolder eventId={event.id} ids={picks} onDone={() => setPicks([])} />
+            <button class="btn small ghost" onClick={() => setPicks([...new Set([...picks, ...items.filter((p) => !p.excluded).map((p) => p.id)])])}>Select page</button>
+            {picks.length > 0 && <button class="btn small ghost" onClick={() => setPicks([])}>Clear ({picks.length})</button>}
+          </div>
           <ul class="person-photos">
             {items.map((ph) => (
               <li key={ph.id} class="person-photo" data-testid="person-photo">
-                <img src={api.eventPhotoThumbUrl(event.id, ph.id)} alt={ph.rel_path} title={ph.rel_path} loading="lazy" draggable={false} />
+                <button class="thumb folder-pick" type="button" aria-pressed={picks.includes(ph.id)} disabled={ph.excluded}
+                  title={ph.excluded ? 'Not shared' : ph.rel_path}
+                  onClick={() => setPicks(toggleId(picks, ph.id))}>
+                  <img src={api.eventPhotoThumbUrl(event.id, ph.id)} alt={ph.rel_path} loading="lazy" draggable={false} />
+                </button>
               </li>
             ))}
           </ul>

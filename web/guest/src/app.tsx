@@ -117,7 +117,7 @@ export function App({ api }: { api: GuestApi | null }) {
     const wiped = thumbsWiped.current;
     return createThumbStore({
       fetchBatch: api.thumbs,
-      cache: wiped.then(() => openThumbCache(slug, derivativeRev)),
+      cache: api.folder ? Promise.resolve(null) : wiped.then(() => openThumbCache(slug, derivativeRev)),
       key: api.thumbUrl,
       onFatal: (e) => {
         sessionError.current(e);
@@ -237,6 +237,11 @@ export function App({ api }: { api: GuestApi | null }) {
 
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
+    if (e.code === 'folder_gone' || (api?.folder && e.status === 401)) {
+      clearThumbs();
+      setView({ kind: 'message', text: e.status === 401 ? 'Reopen the folder link to continue.' : errorMessage(e) });
+      return true;
+    }
     if (e.status === 401) {
       clearThumbs();
       setSignedOut(signedOutNotice(e));
@@ -292,7 +297,7 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     return false;
-  }, [clearThumbs, load, forgetLink]);
+  }, [api, clearThumbs, load, forgetLink]);
   sessionError.current = onSessionError;
 
   const inSession = view.kind === 'selfie' || view.kind === 'gallery';

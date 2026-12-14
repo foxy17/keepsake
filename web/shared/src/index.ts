@@ -2,6 +2,9 @@
 export * from './brand';
 export * from './wire';
 export * from './features';
+export type * from './generated/Highlights';
+export type * from './generated/ShareFolder';
+export type * from './generated/ShareFolderChange';
 export type * from './generated/AdminPhoto';
 export type * from './generated/AdminPhotoPage';
 export type * from './generated/AdminState';

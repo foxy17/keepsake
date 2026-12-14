@@ -63,6 +63,51 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('Gallery highlights', () => {
+  it('only offers highlights with browsing enabled', () => {
+    show({ ...event, highlights: true, allow_all_photos: false });
+    expect(screen.queryByTestId('tab-highlights')).toBeNull();
+  });
+
+  it('ignores a late Select all response after Done and a new selection in the same tab', async () => {
+    phoneLayout(true);
+    let finish!: (answer: { ids: number[] }) => void;
+    const pending = new Promise<{ ids: number[] }>((resolve) => { finish = resolve; });
+    show({ ...event, highlights: true }, { photoIds: () => pending });
+    fireEvent.click(screen.getByTestId('tab-highlights'));
+    await screen.findAllByTestId('photo-tile');
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    expect((screen.getByTestId('select-all') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText('Done'));
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    const tiles = screen.getAllByTestId('photo-tile');
+    fireEvent.click(tiles[1]);
+    finish({ ids: [1, 2, 3] });
+    await waitFor(() => expect((screen.getByTestId('select-all') as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByTestId('selected-count').textContent).toBe('1 selected');
+    expect(tiles.map((tile) => tile.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+  });
+
+  it('selects only the curated set and restores the phone dock after Done', async () => {
+    phoneLayout(true);
+    const photoIds = vi.fn(async () => ({ ids: [9] }));
+    show({ ...event, highlights: true }, {
+      photos: async ({ scope }) => page(scope === 'highlights' ? [9] : [1, 2]),
+      photoIds,
+    });
+    fireEvent.click(screen.getByTestId('tab-highlights'));
+    await waitFor(() => expect((screen.getByTestId('select-toggle') as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText('Best shots')).toBeNull();
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(screen.getByTestId('select-all'));
+    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toBe('1 selected'));
+    expect(photoIds).toHaveBeenCalledWith('highlights', 0);
+    fireEvent.click(screen.getByText('Done'));
+    expect(screen.getByTestId('tab-highlights').getAttribute('aria-selected')).toBe('true');
+  });
+});
+
 describe('Gallery: Add your photos', () => {
   it('is a header control on a wide screen when the album takes photos', async () => {
     phoneLayout(false);

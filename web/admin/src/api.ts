@@ -13,6 +13,9 @@ import type {
   GlobalSettings,
   GlobalSettingsPatch,
   GuestAdmin,
+  Highlights,
+  ShareFolder,
+  ShareFolderChange,
   IndexAction,
   IndexErrorItem,
   IndexStatus,
@@ -108,6 +111,10 @@ export interface AdminApi {
   indexErrors(id: number): Promise<IndexErrorItem[]>;
   rebuildStatus(id: number): Promise<RebuildStatus>;
   rebuildCommand(id: number, action: RebuildAction): Promise<RebuildStatus>;
+  shareFolders(id: number): Promise<ShareFolder[]>;
+  editShareFolder(id: number, change: ShareFolderChange): Promise<ShareFolder[]>;
+  highlights(id: number): Promise<Highlights>;
+  saveHighlights(id: number, picks: Highlights): Promise<Highlights>;
   eventPhotos(id: number, q?: PhotoQuery): Promise<AdminPhotoPage>;
   eventPhotoThumbUrl(id: number, photoId: number): string;
   photoFolders(id: number): Promise<PhotoFolder[]>;
@@ -226,6 +233,10 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     indexErrors: (id) => get(`/events/${id}/index/errors`),
     rebuildStatus: (id) => get(`/events/${id}/rebuild`),
     rebuildCommand: (id, action) => post(`/events/${id}/rebuild`, { action }),
+    shareFolders: (id) => call('GET', '/events/' + id + '/share-folders'),
+    editShareFolder: (id, change) => post('/events/' + id + '/share-folders', change),
+    highlights: (id) => call('GET', '/events/' + id + '/highlights'),
+    saveHighlights: (id, picks) => call('POST', '/events/' + id + '/highlights', picks),
     eventPhotos: (id, q = {}) =>
       get(`/events/${id}/photos${query({ offset: q.offset, limit: q.limit, filter: q.filter, folder: q.folder })}`),
     eventPhotoThumbUrl: (id, photoId) => `${base}/events/${id}/photos/${photoId}/thumb`,
@@ -308,6 +319,8 @@ export function errorText(e: unknown): string {
         return "That password isn't right.";
       case 'rate_limited':
         return e.retryAfterSecs ? `Too many tries. Try again in ${e.retryAfterSecs} s.` : 'Too many tries. Wait a moment and try again.';
+      case 'photo_not_shared':
+        return 'Some photos are no longer shared. Refresh the list and check your selection.';
       case 'folder_not_found':
         return "That folder doesn't exist on this computer.";
       case 'name_required':

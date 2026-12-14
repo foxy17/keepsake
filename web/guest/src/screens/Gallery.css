@@ -63,7 +63,32 @@
   .gallery .adjust .chip:focus-visible { z-index: 1; }
   .gallery.has-dock { padding-bottom: calc(5rem + var(--safe-bottom)); }
   .gallery.has-dock > .toast { bottom: calc(4.75rem + var(--safe-bottom)); }
-  .gallery.has-selectbar > .toast { bottom: calc(8rem + var(--safe-bottom)); }
+  .gallery.has-selectbar { padding-bottom: calc(5rem + var(--safe-bottom)); }
+  .gallery.has-selectbar > .toast { bottom: calc(5rem + var(--safe-bottom)); }
+  .has-selectbar > .topbar, .has-selectbar > .toolbar { display: none; }
+  .selection-heading {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    gap: 12px;
+    padding: calc(6px + var(--safe-top)) 12px 6px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+  .selection-heading strong {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .selection-heading button { min-height: 44px; }
+  .dock-tabs .dock-item { overflow-wrap: anywhere; }
+  @media (prefers-reduced-motion: no-preference) {
+    .selection-heading { animation: compact-heading 190ms ease-out; }
+    @keyframes compact-heading { from { transform: translateY(36px); opacity: 0; } }
+  }
   .dock-tabs { display: contents; }
   .dock .select-action { position: relative; color: var(--ink); }
   .select-action::before { content: ''; position: absolute; left: 0; height: 55%; border-left: 1px solid var(--line); }
@@ -71,14 +96,32 @@
     inset: auto 0 0;
     width: auto;
     transform: none;
-    grid-template-columns: auto minmax(0,1fr);
+    grid-template-columns: minmax(0,1fr) auto;
     gap: 4px 10px;
-    padding: 2px 16px calc(10px + var(--safe-bottom));
+    padding: 8px 12px calc(8px + var(--safe-bottom));
     border: 0;
     border-top: 1px solid var(--line);
     border-radius: 0;
     animation: none;
   }
-  .selectbar-row { grid-column: 1 / -1; }
+  .selectbar-row { min-width: 0; }
   .selectbar .btn { min-width: 0; padding-inline: 10px; }
+}
+
+.shared-folder .gallery-heading { overflow-wrap: anywhere; }
+.shared-folder .grid {
+  max-width: 1200px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.shared-folder .grid:has(.tile:only-child) { max-width: 560px; }
+.shared-folder .tile { border-radius: 5px; }
+@media (max-width: 719px) {
+  .shared-folder .grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px; }
+  .shared-folder .grid:has(.tile:only-child) { grid-template-columns: 1fr; }
+  .shared-folder .grid:has(.tile:nth-child(2):last-child) {
+    grid-template-columns: 1fr;
+    max-width: 460px;
+  }
+  .shared-folder .grid:has(.tile:nth-child(2):last-child) .tile { aspect-ratio: 4 / 3; }
+  .shared-folder .toolbar-row:empty { display: none; }
 }

@@ -10,3 +10,11 @@
   font: 600 0.6875rem/1.2 var(--sans, inherit);
   pointer-events: none;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tile.is-picked .tile-check { animation: pick-photo 180ms ease-out; }
+  @keyframes pick-photo {
+    from { transform: scale(.8); }
+    65% { transform: scale(1.12); }
+  }
+}

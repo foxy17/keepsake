@@ -126,6 +126,9 @@ pub struct EventPublic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub passwordless: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highlights: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -183,6 +186,7 @@ pub enum Scope {
     Mine,
     /// Every shared photo, when the owner allows it.
     All,
+    Highlights,
     /// Photos of any family member the guest added.
     Family,
     /// Photos of the guest together with every family member.
@@ -243,6 +247,57 @@ pub struct PhotoPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub all_count: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct ShareFolder {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    #[ts(type = "number[]")]
+    pub ids: Vec<i64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+#[ts(export)]
+pub enum ShareFolderChange {
+    Create {
+        name: String,
+        #[ts(type = "number[]")]
+        ids: Vec<i64>,
+    },
+    Add {
+        #[ts(type = "number")]
+        id: i64,
+        #[ts(type = "number[]")]
+        ids: Vec<i64>,
+    },
+    Remove {
+        #[ts(type = "number")]
+        id: i64,
+        #[ts(type = "number[]")]
+        ids: Vec<i64>,
+    },
+    Rename {
+        #[ts(type = "number")]
+        id: i64,
+        name: String,
+    },
+    Revoke {
+        #[ts(type = "number")]
+        id: i64,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct Highlights {
+    pub enabled: bool,
+    #[ts(type = "Array<number>")]
+    pub ids: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]

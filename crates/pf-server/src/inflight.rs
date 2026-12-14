@@ -193,6 +193,7 @@ pub fn is_deferrable(method: &Method, path: &str) -> bool {
     }
     let Some((slug, rest)) = path
         .strip_prefix("/e/")
+        .or_else(|| path.strip_prefix("/s/"))
         .and_then(|rest| rest.split_once('/'))
     else {
         return false;

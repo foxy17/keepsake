@@ -102,6 +102,7 @@ pub(super) async fn download(
     State(state): State<AppState>,
     Path(path): Path<DownloadPath>,
     headers: HeaderMap,
+    folder: Option<axum::Extension<super::FolderRoute>>,
     session: Result<GuestSession, ApiError>,
     client: ClientInfo,
 ) -> Response {
@@ -109,7 +110,7 @@ pub(super) async fn download(
         Ok(session) => send_download(&state, &session, &client, &path.id).await,
         Err(e) => Err(e),
     };
-    page_or_json(result, &headers, &path.slug)
+    page_or_json(folder.is_some(), result, &headers, &path.slug)
 }
 
 async fn send_download(

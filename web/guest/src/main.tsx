@@ -5,6 +5,8 @@ import { slugFromPath } from './lib/slug';
 import './styles.css';
 
 async function pickApi(): Promise<GuestApi | null> {
+  const folder = /^\/s\/([\w-]+)\/?$/.exec(location.pathname);
+  if (folder) return httpGuestApi(folder[1], true);
   const slug = slugFromPath(location.pathname);
   // `npm run dev:mock` loads .env.mock, which sets VITE_MOCK.
   if (import.meta.env.VITE_MOCK) {

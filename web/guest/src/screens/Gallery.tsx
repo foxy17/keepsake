@@ -33,7 +33,7 @@ const TOAST_MS = 4000;
 const UNDO_MS = 6000;
 
 /** The tabs: a link's photos, the guest's own (one of three views when they added family), and All photos. */
-type Tab = 'link' | 'mine' | 'all';
+type Tab = 'link' | 'mine' | 'all' | 'highlights';
 /** The three views of "Your photos" once the guest added a family member. */
 type Who = 'mine' | 'family' | 'together';
 const WHO: [Who, string][] = [
@@ -52,6 +52,7 @@ const own = (scope: Scope) => scope === 'mine' || scope === 'family' || scope ==
 function pageOf(scope: Scope): GuestPage {
   switch (scope) {
     case 'all':
+    case 'highlights':
       return 'all';
     case 'mine':
     case 'family':
@@ -73,12 +74,14 @@ function emptyText(scope: Scope): string {
       return EMPTY_LINK;
     case 'all':
       return EMPTY_ALL;
+    case 'highlights':
+      return 'No highlights are available right now.';
   }
 }
 
 /** The tab a gallery opens on. */
 function firstTab(initialScope: Scope | undefined, linkLabel: string | null): Tab {
-  if (initialScope === 'all' || initialScope === 'link') return initialScope;
+  if (initialScope === 'highlights' || initialScope === 'all' || initialScope === 'link') return initialScope;
   if (initialScope !== undefined) return 'mine';
   return linkLabel ? 'link' : 'mine';
 }
@@ -146,7 +149,7 @@ interface ListState {
 const EMPTY_LIST: ListState = { items: [], total: 0, next: null, loaded: false };
 
 /** Lists that name only each tile's shown frame in `photoIds`; the guest's own lists name every frame. */
-const leadsOnly = (scope: Scope) => scope === 'all' || scope === 'link';
+const leadsOnly = (scope: Scope) => scope === 'all' || scope === 'highlights' || scope === 'link';
 
 /** The ids of every frame a tile stands for. */
 const framesOf = (p: PhotoItem) => [p.id, ...(p.similar ?? []).map((f) => f.id)];
@@ -279,7 +282,7 @@ export function Gallery(props: Props) {
   /** Ids of the tiles whose burst is opened in place. */
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   /** "Show hidden" in All photos: hidden shots are listed too, marked. */
-  const [best, setBest] = useState(false);
+  const [preferBest, setBest] = useState(false);
   const [ungrouped, setUngrouped] = useState(() => {
     try {
       return localStorage.getItem(UNGROUPED_KEY) === 'true';
@@ -297,6 +300,7 @@ export function Gallery(props: Props) {
   // lands; a refresh that fails is tried again on the next heartbeat, which repeats the revision.
   const appliedRev = useRef<number | null>(null);
   const latestRev = useRef<number | null>(null);
+  const settingsRev = useRef<number | null>(null);
   const syncing = useRef(false);
   const [stale, setStale] = useState(false);
   // Bumped by every refresh that lands, with the shared ids it brought: a Select all answered from
@@ -310,6 +314,7 @@ export function Gallery(props: Props) {
   const canDownload = event.download_mode !== 'none' && !downloadsClosed;
   // A link visitor without a selfie has no photos of their own yet.
   const shownTabs: Tab[] = [...(linkLabel ? (['link'] as const) : []), ...(hasSelfie ? (['mine'] as const) : []), ...(allOff ? [] : (['all'] as const))];
+  if (!allOff && event.highlights) shownTabs.push('highlights');
   // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
   const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
   const current: Tab = tabs.includes(tab) ? tab : tabs[0];
@@ -321,6 +326,7 @@ export function Gallery(props: Props) {
   const canAddMember = familyOn && !familyFull;
   const scope: Scope = current === 'mine' ? (hasFamily ? who : 'mine') : current;
   // Hidden shots are only ever left out of the lists that are not the guest's own, so only there can they be asked for.
+  const best = !api.folder && scope !== 'highlights' && preferBest;
   const hiddenOn = !best && leadsOnly(scope) && showHidden;
   const view = best ? { best } : { ...(ungrouped ? { ungrouped } : {}), ...(hiddenOn ? { showHidden: true } : {}) };
   function photoIds() {
@@ -489,6 +495,26 @@ export function Gallery(props: Props) {
     if (appliedRev.current === null) appliedRev.current = photosRev.rev;
     else if (photosRev.rev !== appliedRev.current && !syncing.current) setStale(true);
   }, [photosRev]);
+
+  useEffect(() => {
+    if (!photosRev) return;
+    const { rev } = photosRev;
+    settingsRev.current ??= rev;
+    if (settingsRev.current === rev) return;
+    let cancelled = false;
+    api.event().then((fresh) => {
+      if (cancelled) return;
+      settingsRev.current = rev;
+      setReread((previous) => api.folder ? fresh : { ...(previous ?? given), highlights: fresh.highlights });
+      setAllOff(!fresh.allow_all_photos);
+      if (latest.current.scope === 'highlights' && !fresh.highlights) {
+        setViewer(null);
+        setTab(fresh.allow_all_photos ? 'all' : linkLabel ? 'link' : 'mine');
+        resetList();
+      }
+    }, () => { /* Retry on the next heartbeat. */ });
+    return () => { cancelled = true; };
+  }, [api, photosRev, linkLabel, given]);
 
   /**
    * The owner stopped (or started) sharing, hiding or grouping some photos: drop the withdrawn ones
@@ -826,13 +852,13 @@ export function Gallery(props: Props) {
       {DOWNLOADS_CLOSED}
     </p>
   );
-  const tabLabel = (t: Tab) => (t === 'link' ? linkLabel : t === 'mine' ? 'Your photos' : 'All photos');
+  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? event.session?.link_label : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
   const tabList = !single && (
     <div class={phone ? 'dock-tabs' : 'tabs'} role="tablist" aria-label="Photo collections">
       {tabs.map((id) =>
         <button key={id} type="button" role="tab" class={phone ? 'dock-item' : 'tab'} data-testid={`tab-${id}`}
           aria-selected={current === id} aria-current={current === id ? 'page' : undefined} onClick={() => switchTab(id)}>
-          {phone && <Icon name={id === 'link' ? 'people' : id === 'mine' ? 'mine' : 'photos'} />}{tabLabel(id)}
+          {phone && <Icon name={id === 'link' ? 'people' : id === 'mine' ? 'mine' : id === 'highlights' ? 'star' : 'photos'} />}{tabLabel(id)}
         </button>
       )}
     </div>
@@ -864,7 +890,14 @@ export function Gallery(props: Props) {
   }
 
   return (
-    <div class={`gallery${selecting ? ' has-selectbar' : dock ? ' has-dock' : ''}`}>
+    <div class={`gallery${api.folder ? ' shared-folder' : ''}${selecting ? ' has-selectbar' : dock ? ' has-dock' : ''}`}>
+      {phone && selecting && (
+        <div class="selection-heading">
+          <strong>{tabLabel(current)}</strong>
+          <button type="button" class="link-btn" data-testid="select-all" disabled={selectingAll} onClick={selectAll}>Select all</button>
+          <button type="button" class="btn btn-ghost" data-testid="select-toggle" aria-pressed="true" onClick={stopSelecting}>Done</button>
+        </div>
+      )}
       <header class="topbar">
         <div class="topbar-row">
           <span class="topbar-title">{event.name}</span>
@@ -955,12 +988,12 @@ export function Gallery(props: Props) {
         <div class="toolbar-row">
           {!phone && countLabel}
           {phone && closedNote}
-          <button type="button" class="chip best-shots" aria-pressed={best} onClick={() => {
+          {!api.folder && scope !== 'highlights' && <button type="button" class="chip best-shots" aria-pressed={best} onClick={() => {
             setBest(!best);
             resetList();
           }}>
             Best shots
-          </button>
+          </button>}
           {best && <span class="best-explanation">Highest quality first, one photo per burst.</span>}
           {!best && list.allCount !== undefined && (
             <button type="button" class="chip group-similar" aria-pressed={!ungrouped} onClick={toggleGrouping}>
@@ -1048,7 +1081,7 @@ export function Gallery(props: Props) {
 
       {dock && !selecting && viewer === null && <nav class="dock" aria-label="Gallery">{tabList}{select}</nav>}
       {selecting && (
-        <SelectBar count={selection.count} busy={selectingAll} onSelectAll={selectAll} onDownload={download} onCancel={phone ? stopSelecting : undefined} />
+        <SelectBar count={selection.count} busy={selectingAll} onSelectAll={selectAll} onDownload={download} compact={phone} />
       )}
 
       {/* While the viewer is open the toast sits inside it, where its Undo can be reached. */}

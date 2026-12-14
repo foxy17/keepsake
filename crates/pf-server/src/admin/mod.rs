@@ -22,6 +22,7 @@ mod models;
 mod people;
 mod rebuild;
 mod settings;
+mod share_folders;
 pub(crate) mod tunnel;
 mod uploads;
 
@@ -68,6 +69,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/events/{id}/rebuild",
             get(rebuild::status).post(rebuild::command),
+        )
+        .route(
+            "/events/{id}/highlights",
+            get(events::highlights).post(events::save_highlights),
+        )
+        .route(
+            "/events/{id}/share-folders",
+            get(share_folders::list).post(share_folders::edit),
         )
         .route("/events/{id}/photos", get(events::photos))
         .route("/events/{id}/photos/{pid}/thumb", get(events::thumb))

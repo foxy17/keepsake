@@ -80,6 +80,20 @@ describe('SharePanel link states', () => {
 });
 
 describe('SharePanel invite', () => {
+  it('copies only the folder URL and keeps its path when the host sets a domain', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const api = mockAdminApi();
+    const [folder] = await api.editShareFolder(1, { action: 'create', name: 'Reception', ids: [3] });
+    await show(api);
+    fireEvent.click(await screen.findByText('Copy local link'));
+    expect(writeText).toHaveBeenCalledWith(location.origin + folder.path);
+    fireEvent.input(screen.getByLabelText('Permanent HTTPS domain'), { target: { value: 'https://photos.example.org/' } });
+    fireEvent.click(screen.getByText('Save domain'));
+    fireEvent.click(await screen.findByText('Copy folder link'));
+    expect(writeText).toHaveBeenLastCalledWith('https://photos.example.org' + folder.path);
+  });
+
   it('uses the saved domain for links, QR and invitations with the temporary tunnel stopped', async () => {
     const api = mockAdminApi();
     await show(api);

@@ -48,7 +48,7 @@ export function CoverPicker({ event, onPick }: { event: EventAdmin; onPick: (pho
         )}
       </div>
       <div id={`cover-options-${event.id}`} hidden={!open}>
-        {open && <CoverOptions event={event} cover={cover} onPick={(id) => void pick(id)} />}
+        {open && <PhotoOptions event={event} selected={(id) => id === cover} onPick={(id) => void pick(id)} />}
       </div>
     </div>
   );
@@ -96,7 +96,7 @@ export function CoverPreview({ event, cover }: { event: EventAdmin; cover: numbe
   );
 }
 
-function CoverOptions({ event, cover, onPick }: { event: EventAdmin; cover: number | null; onPick: (id: number) => void }) {
+function PhotoOptions({ event, selected, onPick, multiple = false }: { event: EventAdmin; selected(id: number): boolean; multiple?: boolean; onPick: (id: number) => void }) {
   const api = useApi();
   const [offset, setOffset] = useState(0);
   const page = usePoll(() => api.eventPhotos(event.id, { offset, limit: PAGE, filter: 'shared' }), () => null, [api, event.id, offset]);
@@ -107,8 +107,8 @@ function CoverOptions({ event, cover, onPick }: { event: EventAdmin; cover: numb
     return (
       <p class="muted small">
         {event.photo_count > 0
-          ? 'Every photo is marked "Not shared". Share one again on the Photos tab to use it as the cover.'
-          : 'Index the photos first, then pick a cover here.'}
+          ? 'Every photo is marked "Not shared". Share one again on the Photos tab to choose it here.'
+          : 'Index the photos first, then choose photos here.'}
       </p>
     );
   const data = page.data;
@@ -138,12 +138,12 @@ function CoverOptions({ event, cover, onPick }: { event: EventAdmin; cover: numb
           <button
             key={p.id}
             type="button"
-            class={p.id === cover ? 'thumb selected' : 'thumb'}
-            data-testid="cover-option"
+            class={selected(p.id) ? 'thumb selected' : 'thumb'}
+            data-testid={multiple ? 'highlight-option' : 'cover-option'}
             data-photo-id={p.id}
             disabled={p.all_hidden}
-            title={p.all_hidden ? 'Restore to All photos before using as a banner.' : p.rel_path}
-            aria-pressed={p.id === cover}
+            title={p.all_hidden ? 'Restore to All photos before choosing this photo.' : p.rel_path}
+            aria-pressed={selected(p.id)}
             onClick={() => onPick(p.id)}
           >
             <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt={p.rel_path} loading="lazy" />
@@ -151,5 +151,71 @@ function CoverOptions({ event, cover, onPick }: { event: EventAdmin; cover: numb
         ))}
       </div>
     </>
+  );
+}
+
+export function HighlightsPicker({ event }: { event: EventAdmin }) {
+  const api = useApi();
+  const saved = usePoll(() => api.highlights(event.id), () => null, [api, event.id]);
+  const [draft, setDraft] = useState<Set<number> | null>(null);
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [error, setError] = useState('');
+  const picks = saved.data;
+
+  async function save(enabled: boolean, ids: number[]) {
+    setPending(enabled);
+    setError('');
+    try {
+      saved.set(await api.saveHighlights(event.id, { enabled, ids }));
+      setDraft(null);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  function toggle(id: number) {
+    const next = new Set(draft);
+    if (!next.delete(id)) next.add(id);
+    setDraft(next);
+  }
+
+  return (
+    <section class="card" aria-labelledby="highlights-title">
+      <h2 id="highlights-title">Highlights</h2>
+      <p class="muted small">Feature photos in a separate guest tab. They stay in All photos too.</p>
+      {!event.allow_all_photos && <p class="hint">Guests can see Highlights only when All photos is on.</p>}
+      {saved.error && <button type="button" class="btn small" onClick={saved.reload}>Retry loading highlights</button>}
+      {picks && (
+        <fieldset disabled={pending !== null} class="highlight-controls">
+          <label class="row">
+            <input type="checkbox" checked={pending ?? picks.enabled} disabled={draft !== null}
+              onChange={() => {
+                if (!picks.enabled && !picks.ids.length) setDraft(new Set());
+                else void save(!picks.enabled, picks.ids);
+              }} />
+            Show highlights
+          </label>
+          {draft ? (
+            <>
+              <div class="row cover-actions">
+                <span role="status">{draft.size} selected</span>
+                <button type="button" class="btn small" disabled={!draft.size} onClick={() => void save(true, [...draft])}>
+                  {picks.enabled ? 'Save changes' : 'Save and enable'}
+                </button>
+                <button type="button" class="btn small ghost" onClick={() => { setDraft(null); setError(''); }}>Cancel</button>
+              </div>
+              <PhotoOptions multiple event={event} selected={(id) => draft.has(id)} onPick={toggle} />
+            </>
+          ) : (
+            <button type="button" class="btn small" onClick={() => setDraft(new Set(picks.ids))}>
+              {picks.ids.length ? 'Edit highlights (' + picks.ids.length + ')' : 'Choose photos'}
+            </button>
+          )}
+        </fieldset>
+      )}
+      {error && <p role="alert" class="error">{error}</p>}
+    </section>
   );
 }

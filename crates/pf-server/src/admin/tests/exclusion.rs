@@ -549,3 +549,275 @@ async fn exclusion_survives_rescan_of_a_changed_file() {
     assert_eq!(ids, vec![items_id(&app, id, "b.png")], "{page}");
     assert_eq!(page["total"], 1, "{page}");
 }
+
+#[tokio::test]
+async fn rejected_highlight_edits_leave_both_events_unchanged() {
+    let app = test_app().await;
+    let owner = app.admin_cookie().await;
+    let (alpha, [first, replacement, ..]) = seed_alpha(&app).await;
+    let beta = app
+        .seed_event("Beta", "pw", &[photo("a.png", BLUE, BLUE)])
+        .await;
+    let foreign = items_id(&app, beta.id, "a.png");
+    let path = format!("/events/{}/highlights", alpha.id);
+    let save = |ids: Vec<i64>| {
+        api(
+            &app,
+            "POST",
+            &path,
+            Some(&owner),
+            Some(json!({"enabled":true,"ids":ids})),
+        )
+    };
+    let original = expect_json(save(vec![first]).await, StatusCode::OK).await;
+
+    for bad in [vec![replacement, foreign], vec![]] {
+        assert_eq!(save(bad).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(get_json(&app, &owner, &path).await, original);
+    }
+    let other = format!("/events/{}/highlights", beta.id);
+    assert_eq!(
+        get_json(&app, &owner, &other).await,
+        json!({"enabled":false,"ids":[]})
+    );
+}
+
+#[tokio::test]
+async fn highlights_follow_browsing_and_exclusions_on_both_guest_lists() {
+    let app = test_app().await;
+    let owner = app.admin_cookie().await;
+    let (ev, [a, b, c, _]) = seed_alpha(&app).await;
+    let guest = app.guest_cookie("alpha", "Guest").await;
+    let path = format!("/events/{}/highlights", ev.id);
+    let save = |body| api(&app, "POST", &path, Some(&owner), Some(body));
+    let ids = || guest_get(&app, &guest, "/e/alpha/api/photo-ids?scope=highlights");
+    let info = || guest_get(&app, &guest, "/e/alpha/api/event");
+    assert_eq!(
+        get_json(&app, &owner, &path).await,
+        json!({"enabled":false,"ids":[]})
+    );
+    assert_eq!(
+        expect_json(ids().await, StatusCode::OK).await["ids"],
+        json!([])
+    );
+    assert!(expect_json(info().await, StatusCode::OK).await["highlights"].is_null());
+    let picks = json!({"enabled":true,"ids":[a,b,c]});
+    assert_eq!(
+        expect_json(save(picks.clone()).await, StatusCode::OK).await,
+        picks
+    );
+    assert_eq!(
+        expect_json(info().await, StatusCode::OK).await["highlights"],
+        true
+    );
+    assert_eq!(
+        expect_json(ids().await, StatusCode::OK).await["ids"],
+        json!([a, b, c])
+    );
+    let off = json!({"enabled":false,"ids":[]});
+    assert_eq!(
+        expect_json(save(off).await, StatusCode::OK).await["ids"],
+        json!([a, b, c])
+    );
+    assert_eq!(
+        expect_json(ids().await, StatusCode::OK).await["ids"],
+        json!([])
+    );
+    assert_eq!(save(picks.clone()).await.status(), StatusCode::OK);
+    for (photo, all_only) in [(a, true), (b, false)] {
+        let change = json!({"excluded":true,"all_only":all_only,"photo_ids":[photo]});
+        assert_eq!(
+            set_exclusion(&app, &owner, ev.id, change).await.status(),
+            StatusCode::OK
+        );
+    }
+    assert_eq!(save(picks).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        expect_json(ids().await, StatusCode::OK).await["ids"],
+        json!([c])
+    );
+    let page = guest_get(
+        &app,
+        &guest,
+        "/e/alpha/api/photos?scope=highlights&show_hidden=true",
+    )
+    .await;
+    let page = expect_json(page, StatusCode::OK).await;
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["id"], c);
+    app.state
+        .store
+        .update_event(
+            ev.id,
+            pf_store::EventUpdate {
+                allow_all_photos: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(ids().await.status(), StatusCode::FORBIDDEN);
+    assert!(expect_json(info().await, StatusCode::OK).await["highlights"].is_null());
+}
+
+#[tokio::test]
+async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
+    let app = test_app().await;
+    let owner = app.admin_cookie().await;
+    let (ev, [a, b, c, _]) = seed_alpha(&app).await;
+    let admin = format!("/events/{}/share-folders", ev.id);
+    let change = |body| api(&app, "POST", &admin, Some(&owner), Some(body));
+    let folder = expect_json(
+        change(json!({"action":"create","name":"Portraits","ids":[a,b]})).await,
+        StatusCode::OK,
+    )
+    .await[0]
+        .clone();
+    let id = &folder["id"];
+    let other = expect_json(
+        change(json!({"action":"create","name":"Friends","ids":[c]})).await,
+        StatusCode::OK,
+    )
+    .await[0]
+        .clone();
+    assert_ne!(folder["path"], other["path"]);
+    let base = format!("{}api", folder["path"].as_str().unwrap());
+    let open = || {
+        call(
+            &app.public,
+            Request::post(format!("{base}/open"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let entered = open().await;
+    assert_eq!(entered.status(), StatusCode::OK);
+    let cookie = entered.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let info = body_json(entered).await;
+    assert_eq!(info["session"]["link_label"], "Portraits");
+    assert_eq!(info["allow_all_photos"], false);
+    let get = |path: &str| {
+        let req = Request::get(format!("{base}/{path}"))
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        call(&app.public, req)
+    };
+    assert_eq!(
+        guest_get(&app, &cookie, "/e/alpha/api/photos?scope=all")
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let second = format!("{}api/photos?scope=link", other["path"].as_str().unwrap());
+    assert_eq!(
+        guest_get(&app, &cookie, &second).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for route in [
+        "photos?scope=all",
+        "photo-ids?scope=mine",
+        "photos?scope=highlights",
+        "cover",
+        "uploads",
+    ] {
+        assert_eq!(get(route).await.status(), StatusCode::NOT_FOUND, "{route}");
+    }
+    for kind in ["thumb", "preview", "download"] {
+        assert_eq!(
+            get(&format!("photos/{a}/{kind}")).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            get(&format!("photos/{c}/{kind}")).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    app.state
+        .store
+        .update_event(
+            ev.id,
+            pf_store::EventUpdate {
+                allow_all_photos: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        body_json(get("photo-ids?scope=link").await).await["ids"],
+        json!([a, b])
+    );
+    let batch = body_bytes(get(&format!("thumbs?ids={a},{c}")).await).await;
+    assert_eq!(&batch[..4], b"KST1");
+    let first_len = u32::from_be_bytes(batch[14..18].try_into().unwrap()) as usize;
+    assert!(first_len > 0);
+    assert_eq!(&batch[18 + first_len + 8..], &[0, 0, 0, 0]);
+    let zip = Request::post(format!("{base}/zip"))
+        .header(header::COOKIE, &cookie)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("ids={a},{c}")))
+        .unwrap();
+    let bytes = body_bytes(call(&app.public, zip).await).await;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.len(), 1);
+    assert_eq!(archive.by_index(0).unwrap().name().unwrap(), "a.png");
+    assert_eq!(
+        change(json!({"action":"remove","id":id,"ids":[a]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&format!("photos/{a}/download")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        change(json!({"action":"add","id":id,"ids":[b,c]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        body_json(get("photo-ids?scope=link").await).await["ids"],
+        json!([b, c])
+    );
+    assert_eq!(
+        set_exclusion(
+            &app,
+            &owner,
+            ev.id,
+            json!({"excluded":true,"photo_ids":[b]})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&format!("photos/{b}/thumb")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        body_json(get("photo-ids?scope=link").await).await["ids"],
+        json!([c])
+    );
+    let rejected = change(json!({"action":"add","id":id,"ids":[a,b]})).await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body_json(get("photo-ids?scope=link").await).await["ids"],
+        json!([c])
+    );
+    assert_eq!(
+        change(json!({"action":"revoke","id":id})).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(open().await.status(), StatusCode::GONE);
+    assert_eq!(
+        get(&format!("photos/{c}/download")).await.status(),
+        StatusCode::GONE
+    );
+}

@@ -97,6 +97,7 @@ describe('the Photos selection bar', () => {
     // Every button is there before anything is selected; the empty count comes after them.
     expect(buttons.map((b) => b.getAttribute('data-testid'))).toEqual([
       'photos-select-page',
+      'add-to-share-folder',
       'photos-exclude-selected',
       'photos-include-selected',
       'photos-hide-all',

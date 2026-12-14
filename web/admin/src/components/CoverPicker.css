@@ -70,3 +70,25 @@
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
+
+.highlight-controls {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.highlight-controls > button { justify-self: start; }
+.highlight-controls .thumb.selected { position: relative; }
+.highlight-controls .thumb.selected::after {
+  content: "\2713";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 24px;
+  line-height: 24px;
+  border-radius: 50%;
+  color: var(--on-accent);
+  background: var(--accent);
+}
