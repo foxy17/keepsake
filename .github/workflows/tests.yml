@@ -1,0 +1,231 @@
+name: Tests
+run-name: Tests for ${{ github.event.issue.html_url }} requested by ${{ github.actor }}
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  request:
+    if: >-
+      github.event.comment.body == '@runtest' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - id: target
+        name: Check write access and pin the requested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+          PR: ${{ github.event.issue.pull_request.url }}
+        run: |
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_ACTOR/permission" --jq .permission)
+          case "$permission" in
+            admin|write|maintain) ;;
+            *) echo 'Write access is required.'; exit 1 ;;
+          esac
+          sha=$GITHUB_SHA
+          if [ -n "$PR" ]; then
+            head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .head)
+            if [ "$(jq -r .repo.full_name <<< "$head")" != "$GITHUB_REPOSITORY" ]; then
+              echo 'Only branches in this repository can use this workflow.'
+              exit 1
+            fi
+            sha=$(jq -er .sha <<< "$head")
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Testing $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$sha" >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    needs: request
+    name: Linux (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: HEIC
+            flags: ""
+          - mode: no HEIC
+            flags: --no-default-features
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.request.outputs.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-build
+        with:
+          mode: ${{ matrix.mode }}
+
+      - name: Web unit and integration tests with coverage
+        if: matrix.mode == 'HEIC'
+        run: |
+          npm --prefix web run coverage
+          jq -r '"Web line coverage: \(.total.lines.pct)%"' web/coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mode == 'HEIC'
+        with:
+          name: web-coverage
+          path: web/coverage
+          retention-days: 7
+
+      - name: cargo test
+        if: matrix.mode == 'no HEIC'
+        run: cargo test --workspace --locked ${{ matrix.flags }}
+
+      - name: Rust tests with HEIC and line coverage
+        if: matrix.mode == 'HEIC'
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --locked --version 0.9.4
+          cargo llvm-cov --workspace --locked --html
+          cargo llvm-cov report --json --summary-only --output-path target/coverage-summary.json
+          jq -r '"Rust line coverage: \(.data[0].totals.lines.percent * 100 | round / 100)%"' target/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mode == 'HEIC'
+        with:
+          name: rust-coverage
+          path: |
+            target/coverage-summary.json
+            target/llvm-cov/html
+          retention-days: 7
+
+      # ts-rs regenerates bindings when the Rust tests run.
+      - name: Generated TS bindings are up to date
+        shell: bash
+        run: |
+          git diff --exit-code -- web/shared/src/generated
+          untracked="$(git status --porcelain --untracked-files=all -- web/shared/src/generated)"
+          if [ -n "$untracked" ]; then
+            echo "Uncommitted generated bindings:"
+            echo "$untracked"
+            exit 1
+          fi
+
+  windows:
+    needs: request
+    name: Windows (release build + package, DirectML)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.request.outputs.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-build
+
+      # On Windows pf-inference enables ort's `directml` feature, so this covers the DirectML
+      # build and link.
+      - name: Build Keepsake and the fixture downloader
+        run: cargo build --release --locked -p photofinder -p xtask
+
+      # Copies Keepsake.exe, heif.dll, libde265.dll, DirectML.dll, the C++ runtime and the
+      # licence files into dist/. Fails if a shipped binary imports a DLL that is neither
+      # shipped nor part of Windows, if anything named like x265/x264/aom would ship, or if
+      # `Keepsake.exe formats` (PATH = System32 only) does not report "HEIC: yes".
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1 -SkipBuild
+
+      - name: Test HEIC, snapshot exports and cache junctions
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD/dist/Keepsake-windows-x64;$env:PATH"
+          cargo test --release --locked -p pf-imaging -p photofinder
+
+      - name: Pass the packaged ZIP and fixture downloader to browser tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-browser-inputs
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            dist/Keepsake-windows-x64.zip
+            target/release/xtask.exe
+
+  windows-browser:
+    name: Windows browser (${{ matrix.suite }})
+    needs: [request, windows]
+    env:
+      PF_ASSETS_DIR: ${{ github.workspace }}/assets
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [smoke, suite-phase1, suite-phase2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.request.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-browser-inputs
+      - name: Extract the tested package
+        run: Expand-Archive dist/Keepsake-windows-x64.zip -DestinationPath dist
+      - name: Install browser dependencies
+        run: npm --prefix web ci --prefer-offline --no-audit
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install chromium --only-shell
+
+      - name: Prepare browser test fixtures
+        run: ./target/release/xtask.exe fetch-assets
+      - name: Test the packaged app
+        shell: pwsh
+        run: |
+          $env:PF_E2E_EXE = (Resolve-Path dist/Keepsake-windows-x64/Keepsake.exe).Path
+          npm --prefix web run test -w e2e -- "${{ matrix.suite }}.spec.ts"
+
+  docker:
+    needs: request
+    name: Linux image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.request.outputs.sha }}
+          persist-credentials: false
+
+      # The Dockerfile builds the web bundles and the binary itself and runs
+      # `photofinder --version` and `photofinder formats` (must say "HEIC: yes") in the final
+      # stage.
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          tags: keepsake:ci
+          cache-from: type=gha,scope=keepsake-${{ matrix.arch }}
+          load: true
+
+      - name: Check offline gallery on one CPU
+        run: bash scripts/test-headless.sh keepsake:ci ${{ matrix.arch }}

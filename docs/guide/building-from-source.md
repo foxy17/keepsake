@@ -33,7 +33,11 @@ To build without HEIC support, add `--no-default-features` to the Cargo command.
 
 ## Tests and coverage
 
-Run these checks on Windows x64.
+Builds, formatting, linting and packaging run automatically. To run the test suites, post `@runtest` as the entire text of a new issue or pull request comment. You need write access.
+
+On an issue, the [Tests workflow](https://github.com/foxy17/keepsake/actions/workflows/tests.yml) tests the default branch. On a pull request, it tests the latest commit on the source branch when the request is processed. The run summary shows the commit. Fork branches cannot run through this command. Check the run summary before relying on results after another push.
+
+The following coverage figures are from an earlier Windows x64 run.
 
 | Suite | Passed | Lines covered |
 |---|---:|---:|
@@ -61,7 +65,7 @@ cd ..
 ```
 
 Set `PF_E2E_EXE` to an absolute executable path to test a specific build. The Windows
-CI job uses the executable inside the extracted package. The separate `test:tunnel`
+browser job uses the executable inside the extracted package. The separate `test:tunnel`
 suite opens a public Cloudflare tunnel and is excluded from local and CI runs by default.
 
 For Rust line coverage, install the LLVM tools for the project's Rust toolchain.
@@ -76,7 +80,7 @@ Open `target/llvm-cov/html/index.html` and `web/coverage/index.html` for file-le
 reports. The README's CI badge tracks the main branch. Coverage badges are measured
 snapshots. Rust uses the default workspace tests and includes inline test modules in its line counts. Web coverage uses V8 and excludes
 generated types, mocks, test files and setup code. Browser runs are counted separately.
-Run CI manually on GitHub to collect both coverage artifacts.
+Download coverage reports from the Tests workflow run.
 
 ## Publish the guides on GitHub Pages
 
