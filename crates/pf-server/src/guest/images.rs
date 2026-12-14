@@ -113,12 +113,7 @@ pub(super) async fn download(
     page_or_json(folder.is_some(), result, &headers, &path.slug)
 }
 
-async fn send_download(
-    state: &AppState,
-    session: &GuestSession,
-    client: &ClientInfo,
-    id: &str,
-) -> ApiResult<Response> {
+fn download_mode(session: &GuestSession) -> ApiResult<DownloadMode> {
     let mode = session.event.download_mode;
     if mode == DownloadMode::None {
         return Err(downloads_disabled());
@@ -126,6 +121,58 @@ async fn send_download(
     if crate::expiry::downloads_closed(&session.event, crate::error::now()) {
         return Err(crate::expiry::downloads_closed_error());
     }
+    Ok(mode)
+}
+
+pub(super) async fn download_size(
+    State(state): State<AppState>,
+    session: GuestSession,
+    axum::Json(mut selection): axum::Json<pf_core::api::PhotoIds>,
+) -> ApiResult<axum::Json<Option<u64>>> {
+    let mode = download_mode(&session)?;
+    let ids = &mut selection.ids;
+    if ids.is_empty() || ids.len() > pf_core::config::PAGE_MAX as usize {
+        return Ok(axum::Json(None));
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let photos = super::accessible_photos(&state, &session, ids).await?;
+    if photos.len() != ids.len() {
+        return Err(ApiError::not_found());
+    }
+    let cache = state.cache_dir();
+    let mut total = 0u64;
+    for photo in photos {
+        let bytes = if mode == DownloadMode::Previews {
+            let (_, path) = pf_indexer::cache_paths(&cache, photo.event_id, photo.id);
+            tokio::fs::symlink_metadata(path)
+                .await
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+        } else if photo.converted {
+            open_converted(&cache, photo.event_id, photo.id)
+                .await
+                .ok()
+                .map(|f| f.len)
+        } else {
+            Some(photo.file_size)
+        };
+        let Some(next) = bytes.and_then(|size| total.checked_add(size)) else {
+            return Ok(axum::Json(None));
+        };
+        total = next;
+    }
+    Ok(axum::Json(Some(total)))
+}
+
+async fn send_download(
+    state: &AppState,
+    session: &GuestSession,
+    client: &ClientInfo,
+    id: &str,
+) -> ApiResult<Response> {
+    let mode = download_mode(session)?;
     let photo = accessible_photo(state, session, parse_id(id)?).await?;
     let name = basename(&photo.rel_path);
     // The filename the guest receives, also recorded in the log.
@@ -215,6 +262,77 @@ mod tests {
             Body::empty()
         };
         call(router, req.body(body).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn size_matches_the_permitted_download_and_refuses_unshared_ids() {
+        let app = test_app().await;
+        let ev = app
+            .seed_event(
+                "Alpha",
+                "alpha",
+                &[SeedPhoto {
+                    rel_path: "sample.png",
+                    left: [255, 0, 0],
+                    right: [0, 0, 255],
+                }],
+            )
+            .await;
+        let id = app.state.store.list_shared_photo_ids(ev.id).unwrap()[0];
+        let cookie = app.guest_cookie("alpha", "Ann").await;
+        let estimate = |ids: Vec<i64>| {
+            call(
+                &app.public,
+                Request::post("/e/alpha/api/download-size")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::json!({"ids":ids}).to_string()))
+                    .unwrap(),
+            )
+        };
+        for mode in [
+            super::DownloadMode::Originals,
+            super::DownloadMode::Previews,
+        ] {
+            app.state
+                .store
+                .update_event(
+                    ev.id,
+                    pf_store::EventUpdate {
+                        download_mode: Some(mode),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let file = send(
+                &app.public,
+                "GET",
+                &format!("/e/alpha/api/photos/{id}/download"),
+                &cookie,
+                false,
+            )
+            .await;
+            assert_eq!(file.status(), StatusCode::OK);
+            assert_eq!(
+                body_json(estimate(vec![id, id]).await).await,
+                body_bytes(file).await.len()
+            );
+        }
+        assert_eq!(
+            estimate(vec![id, 999999]).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        app.state
+            .store
+            .update_event(
+                ev.id,
+                pf_store::EventUpdate {
+                    download_mode: Some(super::DownloadMode::None),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(estimate(vec![id]).await.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

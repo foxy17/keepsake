@@ -1,0 +1,25 @@
+.download-help {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+.download-guide { color: var(--ink); font-size: 1rem; font-weight: 400; text-align: left; }
+.download-guide h3 { margin: 16px 0 4px; font-size: 1rem; }
+.download-guide p { margin: 0 0 10px; }
+.download-guide .btn { margin-top: 8px; }
+.selectbar .selectbar-row { gap: 4px; }
+.selectbar .download-help { color: var(--accent); }
+@media (max-width: 375px) {
+  .gallery .selectbar { padding-inline: 8px; gap: 4px; }
+  .gallery .selectbar-count { font-size: .875rem; }
+  .viewer .viewer-bar { gap: 0; }
+  .viewer .viewer-actions { gap: 0; }
+  .viewer .viewer-not-me { padding-inline: 8px; }
+}

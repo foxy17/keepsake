@@ -69,6 +69,7 @@ export interface GuestApi {
   thumbUrl(id: number): string;
   previewUrl(id: number): string;
   downloadUrl(id: number): string;
+  downloadSize?(ids: number[]): Promise<number | null>;
   zipUrl(): string;
   /** One request for many thumbnails. Absent on the mock: tiles then load `thumbUrl` one by one. */
   thumbs?: ThumbBatchFetch;
@@ -286,6 +287,7 @@ export function httpGuestApi(slug: string, folder = false): GuestApi {
     thumbUrl: (id) => `${base}/photos/${id}/thumb${imageQuery()}`,
     previewUrl: (id) => `${base}/photos/${id}/preview${imageQuery()}`,
     downloadUrl: (id) => `${base}/photos/${id}/download`,
+    downloadSize: (ids) => json<number | null>(base + '/download-size', post({ ids })),
     zipUrl: () => `${base}/zip`,
     thumbs: httpThumbBatch(base, () => rev),
     coverUrl: (size) => `${base}/cover${size === 'phone' ? '?size=phone' : ''}`,

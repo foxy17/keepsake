@@ -1,3 +1,5 @@
+import { DownloadHelp } from './DownloadHelp';
+import type { GuestApi } from '../api';
 import type { PhotoItem } from '@photofinder/shared';
 import type { ComponentChildren, Ref } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -18,6 +20,7 @@ interface Props {
   store?: ThumbStore | null;
   previewUrl(id: number): string;
   /** Null when downloads are disabled. */
+  downloadSize?: GuestApi['downloadSize'];
   downloadUrl: ((id: number) => string) | null;
   onIndex(index: number): void;
   onClose(): void;
@@ -125,6 +128,7 @@ export function Viewer(props: Props) {
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('dialog')) return;
       if (e.key === 'Tab') {
         if (!trapTab(dialog.current, e.shiftKey)) return;
       } else if (e.key === 'ArrowRight') go(1);
@@ -208,6 +212,7 @@ export function Viewer(props: Props) {
           )}
           {/* Plain navigation on purpose: in-app browsers (WhatsApp, Instagram) handle it where
               fetch+blob downloads fail, and the server answers a refused one with an HTML page. */}
+          {downloadUrl && <DownloadHelp ids={[photo.id]} estimate={props.downloadSize} />}
           {downloadUrl ? (
             <a class="icon-btn viewer-dl" data-testid="viewer-download" href={downloadUrl(photo.id)} download aria-label="Download">
               <Icon d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />

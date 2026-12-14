@@ -827,7 +827,7 @@ export function Gallery(props: Props) {
   function download() {
     if (selection.count === 0) return;
     postZip(api.zipUrl(), selection.ids);
-    say(`Preparing ${selection.count === 1 ? '1 photo' : `${selection.count} photos`}. Your download will start shortly.`);
+    say(`Preparing ${selection.count === 1 ? '1 photo' : `${selection.count} photos`}. Look for the ZIP in Downloads.`);
     stopSelecting();
   }
 
@@ -1086,7 +1086,7 @@ export function Gallery(props: Props) {
 
       {dock && !selecting && viewer === null && <nav class="dock" aria-label="Gallery">{tabList}{select}</nav>}
       {selecting && (
-        <SelectBar count={selection.count} busy={selectingAll} onSelectAll={selectAll} onDownload={download} compact={phone} />
+        <SelectBar ids={selection.ids} downloadSize={api.downloadSize} busy={selectingAll} onSelectAll={selectAll} onDownload={download} compact={phone} />
       )}
 
       {/* While the viewer is open the toast sits inside it, where its Undo can be reached. */}
@@ -1101,6 +1101,7 @@ export function Gallery(props: Props) {
           thumbUrl={api.thumbUrl}
           store={store}
           previewUrl={api.previewUrl}
+          downloadSize={api.downloadSize}
           downloadUrl={canDownload ? api.downloadUrl : null}
           onIndex={setViewer}
           onClose={() => setViewer(null)}

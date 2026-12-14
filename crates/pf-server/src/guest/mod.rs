@@ -82,6 +82,7 @@ pub fn router() -> Router<AppState> {
         .route("/photos/{id}/thumb", get(images::thumb))
         .route("/photos/{id}/preview", get(images::preview))
         .route("/photos/{id}/download", get(images::download))
+        .route("/download-size", post(images::download_size))
         .route("/zip", post(zip::zip))
         .route("/heartbeat", post(heartbeat::heartbeat))
         .route("/family", get(family::info))
