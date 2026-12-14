@@ -25,14 +25,14 @@ size, downloads and concurrent guests all affect memory. Allow space for origina
 ## Running on a VPS with Docker
 
 Install [Docker Engine with Compose](https://docs.docker.com/engine/install/) and Python 3.
-Use a new private directory on the server. For the v0.4.0 review build, copy the server archive and the Linux image for your CPU into this directory. For published versions, check the [release files](https://github.com/foxy17/keepsake/releases) first. Earlier versions may have no server archive.
+Download the server archive from [Releases](https://github.com/foxy17/keepsake/releases). Use a new private directory on the server.
 
 ```sh
 umask 077
 mkdir ~/keepsake && cd ~/keepsake
 ```
 
-After copying the files, run the following in `~/keepsake`.
+After copying the archive into this directory, run the following in `~/keepsake`.
 
 ```sh
 tar -xzf keepsake-v0.4.0-server.tar.gz
@@ -86,15 +86,10 @@ sudo chmod -R u+rX,go-rwx photos
 docker compose config -q
 ```
 
-Choose **one** image source:
-
-- Review on AMD or Intel: `docker load -i keepsake-v0.4.0-linux-amd64.tar.gz`
-- Review on ARM64: `docker load -i keepsake-v0.4.0-linux-arm64.tar.gz`
-- Published image: set `KEEPSAKE_VERSION` in `.env` to the published version and run `docker compose pull`.
-
-Then start Keepsake and check both ports:
+Pull the image for your CPU, start Keepsake and check both ports.
 
 ```sh
+docker compose pull
 docker compose up -d --no-build --pull never --wait
 python3 scripts/vps-doctor.py
 ```
@@ -109,7 +104,7 @@ Guest uploads and exports go under `/data`.
 ## One domain for guests and the dashboard
 
 Point one hostname you control, such as `photos.example.org`, at the server.
-Guests use `/e/<event>/`. The dashboard uses `/admin/` on that same hostname.
+Route both `/e/<event>/` and `/s/<token>/` to the guest listener. Folder URLs grant access directly, so keep them out of public logs. The dashboard uses `/admin/` on that same hostname.
 Allow inbound TCP 80 and 443 through the cloud and host firewalls.
 Keep SSH limited to your own addresses. Leave **Allow opening this dashboard through the public link** off.
 Caddy handles certificates and redirects. The dashboard requires a separate outer password.

@@ -33,7 +33,7 @@ To build without HEIC support, add `--no-default-features` to the Cargo command.
 
 ## Tests and coverage
 
-The v0.4.0 review build passed these checks on Windows x64.
+Run these checks on Windows x64.
 
 | Suite | Passed | Lines covered |
 |---|---:|---:|

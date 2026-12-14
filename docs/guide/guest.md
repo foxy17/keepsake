@@ -12,6 +12,8 @@ You need the invitation from your host and a browser. You do not need to install
 
 A personal link can take you straight to the photos your host chose to share. Some galleries offer browsing without selfie search. If the page asks for a personal link, request one from the host.
 
+If you see **Highlights**, open it for the host’s picks. **Select all** in that tab selects only those photos.
+
 ## Find a missing photo
 
 - **Show more** includes less certain matches. **Show fewer** narrows the list.
@@ -24,7 +26,7 @@ A personal link can take you straight to the photos your host chose to share. So
 
 **One photo:** Open it and tap **Download**. If it does not appear in your photo library, check your browser's downloads or the Downloads folder in the Files app.
 
-**Several photos:** Choose **Select**, tap the photos you want, then choose **Download**. Open the ZIP in your file manager and extract it. If you only want a few pictures, select those instead of the entire album.
+**Several photos:** Choose **Select**, tap the photos you want, then choose **Download**. On a phone, **Done** leaves selection mode without downloading. Open the ZIP in your file manager and extract it. If you only want a few pictures, select those instead of the entire album.
 
 If you cannot find Download, the host may have disabled downloads or set a deadline. If you are unsure which version you received, ask whether the host offers full-size photos or smaller copies.
 

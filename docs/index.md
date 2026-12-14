@@ -2,7 +2,7 @@
 
 **Received an invitation?** [Find and save your photos](guide/guest.md). You only need a browser and the link from your host.
 
-**Hosting an event?** These guides cover the v0.4.0 review build. Check **App settings** for your version. The [latest public download](https://github.com/foxy17/keepsake/releases/latest) may be an earlier version.
+**Hosting an event?** These guides cover v0.4.0. Check **App settings** for your version or [get the latest release](https://github.com/foxy17/keepsake/releases/latest).
 
 ## Set up your first event
 
@@ -31,4 +31,4 @@
 
 [Product roadmap](roadmap.md) · [Community research](research.md) · [Plain-text index for agents](llms.txt)
 
-Roadmap items are proposals. The guides describe what you can do today in this build.
+The roadmap lists completed work and the remaining field tests.

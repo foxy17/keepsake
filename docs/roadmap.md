@@ -1,33 +1,28 @@
 # Keepsake product roadmap
 
-**Draft for review · 13 December 2026 · Based on v0.4.0**
+[Project board](https://github.com/users/foxy17/projects/1/views/2) · [Vote on a checkpoint](https://github.com/foxy17/keepsake/issues/25) · [Research](research.md) · [All guides](index.md)
 
-[Research and source notes](research.md) · [All guides](index.md)
+## v0.4.0
 
-**Make the guest journey work from invitation to camera roll.** A host should be able to test exactly what a guest can do before printing a QR code. A guest should be able to contribute privately, return after the event and find the photos they saved. A second delivery from the photographer should preserve the first invitation.
-
-The release labels below describe an order of work. They are proposals, without delivery dates. The evidence comes from other communities. Keepsake had no public issues to rank at review time.
-
-## What changed after the second research pass
-
-| Move | Reason |
+| Completed | How to use it |
 | --- | --- |
-| Move phone downloads and a next-day reminder into the first milestone | [Hosts still needed to prompt guests](https://news.ycombinator.com/item?id=38434948). [Photographers report](https://www.reddit.com/r/WeddingPhotography/comments/1v5d0nl/losing_my_mind_over_cant_download_on_my_phone/) that a delivered ZIP can be hard to use on a phone. |
-| Separate private collection from the slideshow | [Hosts explicitly want upload-only access](https://github.com/Cirx08/WeddingShare/issues/181). [Others prefer to delay viewing](https://www.reddit.com/r/AskPhotography/comments/1lo5tyq/saw_ai_photo_sorting_at_wedding_is_this_the/). A private drop should never require publishing the album. |
-| Prove a second transfer before building remote processing | [A desktop GPU and low-power NAS](https://news.ycombinator.com/item?id=46835128) work well together. [Existing archives](https://news.ycombinator.com/item?id=39784831) need stable paths. Keepsake already exports to a fresh installation, but operators need to update one safely. |
-| Start translation work with invitations | [A host asked for different QR languages by table](https://github.com/Cirx08/WeddingShare/issues/98). [Volunteers asked how to help](https://github.com/Cirx08/WeddingShare/issues/34). A small guest flow gives contributors something concrete to test. |
+| [Share folders](https://github.com/foxy17/keepsake/issues/28) | [Send just the photos you pick](guide/sharing-links.md#share-a-folder). Anyone with the link can open the folder without the event password. |
+| [Highlights](https://github.com/foxy17/keepsake/issues/27) | [Choose highlights](guide/hosting-an-event.md#choose-highlights) in Event settings. Best shots still ranks photos automatically. |
+| Compact mobile selection | [Select several photos](guide/guest.md#save-a-copy) without the album header taking up space. The count and download button share one row. |
+| [VPS hosting](https://github.com/foxy17/keepsake/pull/3) | [Index on a PC](guide/docker-and-vps.md) and serve the gallery on Linux AMD64 or ARM64. [Check connectivity](guide/vps-diagnostics.md) before inviting guests. |
+| [Live settings](https://github.com/foxy17/keepsake/pull/26) | Change processing settings and ports without restarting. A directly connected dashboard follows the new port. |
 
 ## v0.4.x · Rehearse an event on a real phone
 
-**Recommended first change:** Put **Try as a guest** beside the QR code. Show the invitation type, what a new visitor can see, when it expires and whether the URL survives restart. Provide a test link with no administrative privileges. Warn before printing a temporary address. A phone on a separate network must confirm public access.
+Start with [guest preview before printing](https://github.com/foxy17/keepsake/issues/5). Show what a new visitor can see, when access expires and whether the address survives a restart. Scan the QR code on a signed-out phone using mobile data.
 
 | Work | Acceptance check |
 | --- | --- |
-| **Collect photos** | An empty album with uploads enabled has a visible **Add photos** action. Show formats and allowance before selection. On Safari and Chrome, interrupt a 50-photo batch. Retry only failures, including a lost confirmation, without storing duplicates. Clearly distinguish received, pending review and visible. |
-| **Deliver photos** | A first-time guest can save three picks, close the browser and find them again. Explain where a ZIP goes, its estimated size when known and how to extract it. Honor preview-only and view-only policies. Never claim an image reached the camera roll without confirmation. |
-| **Follow up** | The host can copy an editable next-day reminder for WhatsApp or email with the current link and upload deadline. Warn if the invitation is expired or temporary. No contact import or automatic sending. |
-| **Diagnose hosting** | Show the active mode, dashboard address, mounted photo path and data write status. Reuse the [VPS checks](guide/vps-diagnostics.md). Reproduce a wrong mount, a full disk and an unreachable guest endpoint. Each result should point to a different remedy. |
-| **Welcome contributors** | Publish a short contribution guide and private reporting instructions. Provide a synthetic event with no face weights or family photos. A newcomer can reproduce one guest problem and submit a report with secrets removed. |
+| [Upload](https://github.com/foxy17/keepsake/issues/6) · [Retry](https://github.com/foxy17/keepsake/issues/7) | An empty album with uploads enabled has a visible **Add photos** action. Show formats and allowance before selection. On Safari and Chrome, interrupt a 50-photo batch. Retry only failures, including a lost confirmation, without storing duplicates. Clearly distinguish received, pending review and visible. |
+| [Deliver photos](https://github.com/foxy17/keepsake/issues/8) | A first-time guest can save three picks, close the browser and find them again. Explain where a ZIP goes, its estimated size when known and how to extract it. Honor preview-only and view-only policies. Never claim an image reached the camera roll without confirmation. |
+| [Follow up](https://github.com/foxy17/keepsake/issues/9) | The host can copy an editable next-day reminder for WhatsApp or email with the current link and upload deadline. Warn if the invitation is expired or temporary. No contact import or automatic sending. |
+| [Diagnose hosting](https://github.com/foxy17/keepsake/issues/10) | Show the active mode, dashboard address, mounted photo path and data write status. Reuse the [VPS checks](guide/vps-diagnostics.md). Reproduce a wrong mount, a full disk and an unreachable guest endpoint. Each result should point to a different remedy. |
+| [Welcome contributors](https://github.com/foxy17/keepsake/issues/11) | Publish a short contribution guide and private reporting instructions. Provide a synthetic event with no face weights or family photos. A newcomer can reproduce one guest problem and submit a report with secrets removed. |
 
 ## v0.5 · Collect privately and recover safely
 
@@ -42,7 +37,7 @@ The release labels below describe an order of work. They are proposals, without 
 | --- | --- |
 | Incremental PC-to-VPS updates | A second batch is common in pilot events, and a dry run can explain every change. Preserve guest uploads, visibility changes, album URLs and revocations. Never overwrite a live database blindly. |
 | Private favorites and a host shortlist | A guest can return to their picks. A photographer can match an exported CSV to originals despite duplicated filenames across folders. Validate shared team voting separately. |
-| Curated highlights and event chapters | Hosts can distinguish their editorial picks from **Best shots**, which ranks image quality. Try a multi-day event with late uploads and conflicting timestamps before adding automatic chapters. |
+| [Multi-day highlights trial](https://github.com/foxy17/keepsake/issues/21) | Try Highlights at a multi-day event with late uploads and conflicting timestamps. Check whether hosts need separate sections for each day or ceremony. |
 | Approved slideshow | A host actually needs a venue display. Test on an unattended browser with reconnect, expiry and withdrawal. Pending, private and hidden images must never enter the display feed. |
 | Platform-specific installs | Start with a real Unraid walkthrough and an Ampere trial. Record image count, concurrency, memory, restore time and operator intervention before maintaining more installers. |
 

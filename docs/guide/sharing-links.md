@@ -8,10 +8,23 @@
 | --- | --- |
 | Try the gallery today from your own PC | [Temporary public link](#sharing-with-the-public-link) |
 | Print a QR code or send invitations in advance | [Permanent HTTPS address](#permanent-addresses) |
+| Send a handpicked set without the event password | [Share folder](#share-a-folder) |
 | Share photos of one person or family | [Personal or family link](people-and-families.md#sharing-a-person-or-a-family) on either address |
 | Host the guest album and dashboard on one server | [One domain with Caddy](docker-and-vps.md#one-domain-for-guests-and-the-dashboard) |
 
 An invitation has two parts. In `https://photos.example.org/e/weekend/`, the first part is your public address and `/e/weekend/` identifies the event. Renaming the event keeps that ending. Changing the public address changes the whole invitation.
+
+## Share a folder
+
+1. Open **Photos** and select the pictures. You can also open **People**, choose a person and select pictures from their page.
+2. Choose **Add to share folder**. Name a new folder or pick an existing one. You can add more photos from either page later.
+3. Choose **Preview** to check the guest view. Use **Copy folder link** to send the address. **Copy local link** uses the dashboard’s address. Set up a public address in **Sharing** before sending the link to guests outside your network.
+
+Anyone with this link can open the folder without the event password or a selfie. They can forward the link. It grants access only to the photos you chose. Event expiry and download settings apply. New face matches do not join automatically.
+
+In **Sharing → Share folders**, choose **Manage** to rename a folder or remove pictures. The link stays the same. **Revoke link** deletes the share folder and stops future access. It leaves the original files alone. Copies guests already saved stay on their devices.
+
+**Hide from All photos** still allows a photo to be shared through a folder. Use **Hide** to block it everywhere. Restoring a hidden photo makes it visible again in any folder that still includes it.
 
 ## Sharing with the public link
 

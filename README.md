@@ -17,9 +17,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**Version note.** This branch describes the v0.4.0 review build. The
-[latest published release](https://github.com/foxy17/keepsake/releases/latest)
-may have different controls. Check the version at the bottom of **App settings**.
+**New in v0.4.0** · [Share selected photos](docs/guide/sharing-links.md#share-a-folder), [choose highlights](docs/guide/hosting-an-event.md#choose-highlights) or [serve a gallery from a small VPS](docs/guide/docker-and-vps.md).
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models
