@@ -1,4 +1,5 @@
-import type { ShareFolder, ShareFolderChange } from '@photofinder/shared';
+import { GuestPreview } from './GuestPreview';
+import type { EventAdmin, TunnelStatus, ShareFolder, ShareFolderChange } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
 import { useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
@@ -122,7 +123,9 @@ function FolderPicker({ eventId, ids, close, onDone }: AddProps & { close(): voi
   );
 }
 
-export function ShareFolders({ eventId, origin }: { eventId: number; origin: string | null }) {
+export function ShareFolders({ event, tunnel }: { event: EventAdmin; tunnel: TunnelStatus }) {
+  const eventId = event.id;
+  const origin = guestOrigin(tunnel);
   const api = useApi();
   const folders = usePoll(() => api.shareFolders(eventId), () => null, [api, eventId]);
   const [editing, setEditing] = useState<number | null>(null);
@@ -146,6 +149,7 @@ export function ShareFolders({ eventId, origin }: { eventId: number; origin: str
               {editing === folder.id ? 'Close' : 'Manage'}
             </button>
           </div>
+          <GuestPreview kind="folder" event={event} tunnel={tunnel} href={origin ? origin.replace(/\/+$/, '') + folder.path : folder.path} />
           {editing === folder.id && <FolderEditor folder={folder} eventId={eventId} update={folders.set} />}
         </div>
       ))}
