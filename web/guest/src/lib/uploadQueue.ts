@@ -1,4 +1,5 @@
 // The guest's photos on their way to the album: one request at a time, in the order chosen.
+import type { GuestUpload } from '@photofinder/shared';
 import { ApiError, errorMessage, type GuestApi } from '../api';
 
 export type UploadItem = {
@@ -24,6 +25,7 @@ export interface UploadQueue {
   add(files: File[]): void;
   retryFailed(): void;
   readonly items: UploadItem[];
+  readonly used: number;
   /**
    * The refusal that stopped the queue: the album stopped taking photos, this guest reached the
    * limit, or the session ended. Null until then; cleared when a later file is accepted.
@@ -38,7 +40,7 @@ export interface UploadQueue {
    * `upload_limit` is lifted (the host may have rejected some photos). A stop because the album
    * closed or the session ended stays. Returns whether it was taken.
    */
-  setLimits(limits: UploadLimits): boolean;
+  setLimits(limits: UploadLimits, receipts?: GuestUpload[]): boolean;
 }
 
 export interface UploadLimits {
@@ -128,6 +130,7 @@ export function createUploadQueue(
   const listeners = new Set<() => void>();
   let nextId = 1;
   // Places left in this guest's allowance; a waiting, sending or added file holds one.
+  let used = initial.limit - initial.remaining;
   let free = Math.max(0, limits.remaining);
   let running = false;
   let stopped: unknown = null;
@@ -151,6 +154,7 @@ export function createUploadQueue(
       try {
         const receipt = await api.uploadPhoto(file, file.name, { requestId: batchId + '-' + item.id, onProgress: (sent, total) => update(item.id, { sent, total }) });
         const total = items.find((i) => i.id === item.id)?.total ?? file.size;
+        used = receipt.used;
         update(item.id, { state: 'done', receiptId: receipt.id, sent: total, total });
         return;
       } catch (e) {
@@ -198,6 +202,7 @@ export function createUploadQueue(
   }
 
   return {
+    get used() { return used; },
     get items() {
       return items;
     },
@@ -248,8 +253,17 @@ export function createUploadQueue(
       notify();
       void run();
     },
-    setLimits(next) {
+    setLimits(next, receipts = []) {
       if (running || looking > 0 || items.some((i) => i.state === 'waiting' || i.state === 'sending')) return false;
+      used = next.limit - next.remaining;
+      const confirmed = new Map(receipts.map((r) => [r.request_id, r.id]));
+      items = items.map((item) => {
+        if (!item.retryable) return item;
+        const receiptId = confirmed.get(batchId + '-' + item.id);
+        if (!receiptId) return item;
+        files.delete(item.id);
+        return { ...item, state: 'done', retryable: false, error: undefined, receiptId, sent: item.total };
+      });
       limits = { ...next };
       free = Math.max(0, next.remaining);
       if (stopped instanceof ApiError && stopped.code === 'upload_limit') stopped = null;

@@ -134,9 +134,19 @@ pub(super) async fn info(
     session: GuestSession,
 ) -> ApiResult<Json<GuestUploads>> {
     let guest = session.guest.id;
-    let used = db(&state, move |s| s.count_guest_uploads(guest)).await?;
     let event = &session.event;
+    let id = event.id;
+    let browsing = event.allow_all_photos;
+    let hide_weak = event.features.cleanup == pf_core::api::CleanupMode::CollapseHide;
+    let (used, receipts) = db(&state, move |s| {
+        Ok((
+            s.count_guest_uploads(guest)?,
+            s.guest_receipts(id, guest, browsing, hide_weak)?,
+        ))
+    })
+    .await?;
     Ok(Json(GuestUploads {
+        receipts: (!receipts.is_empty()).then_some(receipts),
         open: uploads_open(event, now()),
         used,
         limit: event.features.upload_max_count,
@@ -1233,6 +1243,11 @@ mod tests {
         let info = body_json(call(&app.public, get(&cookie)).await).await;
         assert_eq!(info["used"], 1);
         assert_eq!(info["limit"], 7);
+        assert_eq!(info["receipts"][0]["name"], "a.jpg");
+        assert_eq!(info["receipts"][0]["status"], "pending");
+        assert_eq!(info["receipts"][0]["visible"], false);
+        let (other, _) = guest(&app, "Second guest").await;
+        assert!(body_json(call(&app.public, get(&other)).await).await["receipts"].is_null());
         assert_eq!(info["max_bytes"], 3u64 * 1024 * 1024);
 
         set_features(

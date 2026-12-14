@@ -964,7 +964,7 @@ export function Gallery(props: Props) {
           </div>
         </Dialog>
       )}
-      {adding && <UploadSheet api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
+      {adding && <UploadSheet closed={!uploadsOpen} api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
         {(single || phone) && (
@@ -1060,6 +1060,11 @@ export function Gallery(props: Props) {
             </svg>
           </div>
           <p>{emptyText(scope)}</p>
+          {uploadsOpen && (
+            <button type="button" class="btn btn-primary" data-testid="empty-upload" onClick={openUploads}>
+              Add photos
+            </button>
+          )}
         </div>
       ) : (
         <div class={refreshing ? 'is-refreshing' : undefined}>

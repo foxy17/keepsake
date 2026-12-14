@@ -308,7 +308,9 @@ export function App({ api }: { api: GuestApi | null }) {
     let stopped = false;
     const beat = () => {
       api
-        .heartbeat(page.current, view.kind === 'gallery' && hasSelfie)
+        .heartbeat(page.current, view.kind === 'gallery' && hasSelfie, (open) => {
+          if (!stopped) setEvent((ev) => ev && !!ev.uploads_open !== open ? { ...ev, uploads_open: open } : ev);
+        })
         .then((rev) => {
           if (stopped) return;
           if (rev === 'selfie_expired') {

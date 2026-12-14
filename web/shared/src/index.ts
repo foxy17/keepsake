@@ -37,6 +37,7 @@ export type * from './generated/GlobalSettingsPatch';
 export type * from './generated/GuestAdmin';
 export type * from './generated/GuestPage';
 export type * from './generated/GuestSessionInfo';
+export type * from './generated/GuestUpload';
 export type * from './generated/GuestUploads';
 export type * from './generated/Heartbeat';
 export type * from './generated/IndexAction';

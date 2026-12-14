@@ -26,9 +26,9 @@ afterEach(cleanup);
 describe('UploadSheet', () => {
   it('shows the allowance', async () => {
     show({});
-    expect((await screen.findByTestId('upload-allowance')).textContent).toBe(
-      '3 of 50 added. The host looks at each photo before it joins the album.',
-    );
+    const allowance = await screen.findByTestId('upload-allowance');
+    expect(allowance.textContent).toContain('47 remaining');
+    expect(allowance.textContent).toContain('JPEG or PNG · Up to 40 MB each');
     const input = screen.getByTestId('upload-file') as HTMLInputElement;
     expect(input.type).toBe('file');
     expect(input.accept).toBe('image/jpeg,image/png');
@@ -147,4 +147,19 @@ describe('UploadSheet', () => {
     expect(onClose).toHaveBeenCalled();
     expect(uploadPhoto).toHaveBeenCalledTimes(1);
   });
+});
+
+it('shows approval separately from visibility and refreshes without re-uploading', async () => {
+  let visible = false;
+  show({ uploads: async () => ({ ...INFO, receipts: [
+    { id: 1, name: 'one.jpg', request_id: null, status: 'pending', visible: false },
+    { id: 2, name: 'two.jpg', request_id: null, status: 'approved', visible },
+  ] }) });
+  await screen.findByText('Approved');
+  expect(screen.getByText('Received \u00b7 Pending approval')).toBeTruthy();
+  expect(screen.queryByText('In All photos')).toBeNull();
+  visible = true;
+  fireEvent.click(screen.getByText('Refresh status'));
+  await screen.findByText('In All photos');
+  expect(screen.queryByText('Approved')).toBeNull();
 });

@@ -220,3 +220,15 @@ describe('Gallery: the upload queue outlives the sheet', () => {
     await waitFor(() => expect(screen.getByTestId('upload-allowance').textContent).toMatch(/^3 of 50 added\./));
   });
 });
+
+it('offers uploads in an empty phone album and hides the action when the server closes uploads', async () => {
+  phoneLayout(true);
+  show({ ...event, uploads_open: true }, {
+    photos: async () => page([]),
+    uploads: async () => ({ open: false, used: 0, limit: 50, max_bytes: 1048576 }),
+  });
+  fireEvent.click(await screen.findByTestId('empty-upload'));
+  await screen.findByTestId('upload-closed');
+  expect(screen.queryByTestId('empty-upload')).toBeNull();
+  expect(screen.queryByTestId('upload-file')).toBeNull();
+});

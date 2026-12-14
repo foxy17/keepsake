@@ -1100,7 +1100,18 @@ pub struct UploadExport {
     pub dest: String,
 }
 
-/// `GET /e/{slug}/api/uploads`: whether this guest may add photos, and how many are left.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct GuestUpload {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+    pub status: UploadStatus,
+    pub visible: bool,
+    pub request_id: Option<String>,
+}
+
+/// This guest's upload allowance and recent receipts.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct GuestUploads {
@@ -1110,6 +1121,9 @@ pub struct GuestUploads {
     pub limit: u32,
     #[ts(type = "number")]
     pub max_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub receipts: Option<Vec<GuestUpload>>,
 }
 
 /// `POST /e/{slug}/api/uploads`: the upload was received.
