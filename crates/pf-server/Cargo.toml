@@ -48,4 +48,5 @@ pf-tunnel = { workspace = true, features = ["testing"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-item = "0.10"
+windows-registry = "0.6.1"
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }

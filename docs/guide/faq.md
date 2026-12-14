@@ -10,7 +10,7 @@ Open the invitation in a browser and choose **View photos** after filling in the
 
 ### Can I see my photos without taking a selfie?
 
-Ask the host for a [personal or family link](people-and-families.md#sharing-a-person-or-a-family). It opens the matching collection directly. A gallery-only server has no selfie search. If the host also turned off **All photos**, you need a personal or family link.
+Ask the host for a [personal or family link](people-and-families.md#sharing-a-person-or-a-family). It opens the matching collection directly. A gallery-only server has no selfie search. If **All photos** is off, you can still open the host’s published Highlights. If both are off, ask the host for a link.
 
 ### Where does my selfie go?
 
@@ -24,11 +24,11 @@ Similar faces can produce a wrong match. Open the picture and choose **Not me**.
 
 ### Where did my download go?
 
-Check your browser's downloads or the Downloads folder in your file manager. A group of photos arrives as a ZIP. Extract it to see the individual files. See [Save a copy](guest.md#save-a-copy).
+Check your browser's downloads or the Downloads folder in your file manager. Up to five photos download separately. If a file is missing, tap it in **Separate downloads**. For six or more photos, extract the ZIP. See [Save a copy](guest.md#save-a-copy).
 
 ### Why is a photo I added missing?
 
-**Added** means the upload reached the host. It still needs approval and processing. Check for failed items before uploading again. The guest uploader accepts JPEG and PNG. For an iPhone HEIC file, export a JPEG copy first.
+**Received** means the upload reached the host. It still needs approval and processing. Use **Refresh status** to check or **Retry** for unconfirmed transfers. The guest uploader accepts JPEG and PNG. For an iPhone HEIC file, export a JPEG copy first.
 
 ## Host questions
 

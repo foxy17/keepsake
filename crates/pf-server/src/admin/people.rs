@@ -852,6 +852,34 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn highlight_picker_matches_named_people_without_duplicate_photos() {
+        let f = fixture().await;
+        let person = format!("{}/people/{}", f.base(), f.red);
+        let picker = format!("{}/highlights/photos", f.base());
+        ok(
+            &f.app,
+            "PATCH",
+            &person,
+            &f.cookie,
+            Some(json!({"name":"Asha"})),
+        )
+        .await;
+        let query = json!({"search":"ASH","limit":24,"offset":0});
+        let page = ok(&f.app, "POST", &picker, &f.cookie, Some(query.clone())).await;
+        assert_eq!(paths(&page), ["a.png", "b.png"]);
+        ok(
+            &f.app,
+            "PATCH",
+            &person,
+            &f.cookie,
+            Some(json!({"hidden":true})),
+        )
+        .await;
+        let page = ok(&f.app, "POST", &picker, &f.cookie, Some(query)).await;
+        assert_eq!(page["total"], 0);
+    }
+
+    #[tokio::test]
     async fn person_photos_apply_the_filters() {
         let f = fixture().await;
         let photos = |pid: i64, q: &str| format!("{}/people/{pid}/photos{q}", f.base());

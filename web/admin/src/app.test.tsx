@@ -94,14 +94,41 @@ describe('auth', () => {
 });
 
 describe('events', () => {
+  it('directs phone users with no events to the desktop dashboard', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    show(mockAdminApi({ events: async () => [] }));
+    await screen.findByText('Open the dashboard on a computer to create your first event.');
+    expect(screen.queryByRole('button', { name: 'Create event' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Browse folders…' })).toBeNull();
+  });
+
   it('opens precomputed photos directly in gallery-only mode and keeps settings accessible', async () => {
     const api = mockAdminApi({ models: async () => ({ state: 'gallery_only', files: [], error: null, provider: null }) });
     show(api, '#/events/1');
     expect((await screen.findByTestId('models-banner')).textContent).toContain('Gallery-only mode');
     await screen.findByTestId('photos-summary');
     expect(screen.queryByTestId('tab-indexing')).toBeNull();
+    expect(screen.queryByTestId('event-counts')).toBeNull();
+    expect(screen.queryByTestId('event-folder')).toBeNull();
     await openTab('settings');
     expect(await screen.findByTestId('setting-name')).toBeTruthy();
+  });
+
+  it('shows the event summary only on Indexing and keeps the event name on every tab', async () => {
+    const api = mockAdminApi();
+    const event = await api.event(1);
+    show(api, '#/events/1');
+    await screen.findByTestId('event-counts');
+    for (const tab of ['photos', 'uploads', 'people', 'sharing', 'settings', 'guests']) {
+      fireEvent.click(screen.getByTestId('tab-' + tab));
+      expect(screen.queryByTestId('event-counts')).toBeNull();
+      expect(screen.queryByTestId('event-folder')).toBeNull();
+      expect(screen.queryByText('Rename event')).toBeNull();
+      expect(screen.getByRole('heading', { name: event.name, level: 1 })).toBeTruthy();
+    }
+    await openTab('indexing');
+    expect(screen.getByTestId('event-folder').textContent).toContain(event.photo_dir);
+    expect(screen.getByTestId('event-counts').textContent).toContain('photos');
   });
 
   it('opens the event name editor and saves without changing the link', async () => {
@@ -639,6 +666,29 @@ describe('photos', () => {
     expect(await api.highlights(1)).toEqual({ enabled: false, ids: [id] });
   });
 
+  it('filters a camera minute and the corresponding local file minute, then cancels without publishing', async () => {
+    const api = mockAdminApi();
+    const search = vi.spyOn(api, 'highlightPhotos');
+    const save = vi.spyOn(api, 'saveHighlights');
+    show(api, '#/events/1');
+    await openTab('settings');
+    fireEvent.click(await screen.findByText('Choose photos'));
+    const picker = within(await screen.findByRole('dialog', { name: 'Choose highlights' }));
+    fireEvent.click((await picker.findAllByTestId('highlight-option'))[0]);
+    fireEvent.click(picker.getByText('Time range'));
+    const minute = '2026-06-19T18:30';
+    fireEvent.input(picker.getByLabelText('From'), { target: { value: minute } });
+    fireEvent.input(picker.getByLabelText('Through'), { target: { value: minute } });
+    const camera = Date.UTC(2026, 5, 19, 18, 30) / 1000;
+    const file = new Date(2026, 5, 19, 18, 30).getTime() / 1000;
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(1, expect.objectContaining({
+      offset: 0, camera_from: camera, camera_until: camera + 60, file_from: file, file_until: file + 60,
+    })));
+    fireEvent.click(picker.getByText('Cancel'));
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('keeps an unsaved highlights edit available for retry without replacing the published picks', async () => {
     const api = mockAdminApi();
     const [oldPhoto, newPhoto] = (await api.eventPhotos(1, { filter: 'shared' })).items;
@@ -870,11 +920,30 @@ describe('guests, live, log, settings', () => {
     expect(text.some((t) => t.includes('Wrong password (typed name: Smoke Tester)'))).toBe(true);
   });
 
+  it('saves the Windows startup preference separately and restores it after a failed save', async () => {
+    const api = mockAdminApi();
+    const initial = await api.settings();
+    vi.spyOn(api, 'settings').mockResolvedValue({ ...initial, start_with_windows: true });
+    const save = vi.spyOn(api, 'patchSettings');
+    show(api, '#/settings');
+    const toggle = await screen.findByTestId('settings-startup') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    await screen.findByText('Automatic startup is off.');
+    expect(save).toHaveBeenCalledWith({ start_with_windows: false });
+    expect(toggle.checked).toBe(false);
+    save.mockRejectedValueOnce(new ApiError(422, 'invalid', 'Windows blocked the change.'));
+    fireEvent.click(toggle);
+    await screen.findByText('Not saved. Windows blocked the change.');
+    expect(toggle.checked).toBe(false);
+  });
+
   it('shows both new ports after a live change', async () => {
     const api = mockAdminApi();
     const patch = vi.spyOn(api, 'patchSettings');
     show(api, '#/settings');
     const port = await screen.findByTestId('settings-port');
+    expect(screen.queryByTestId('settings-startup')).toBeNull();
     expect(screen.queryByTestId('setting-saved')).toBeNull();
     fireEvent.change(port, { target: { value: '8500' } });
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ port: 8500 }));

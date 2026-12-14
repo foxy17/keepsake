@@ -583,10 +583,10 @@ async fn rejected_highlight_edits_leave_both_events_unchanged() {
 }
 
 #[tokio::test]
-async fn highlights_follow_browsing_and_exclusions_on_both_guest_lists() {
+async fn highlights_grant_only_selected_shared_frames_when_browsing_is_off() {
     let app = test_app().await;
     let owner = app.admin_cookie().await;
-    let (ev, [a, b, c, _]) = seed_alpha(&app).await;
+    let (ev, [a, b, c, d]) = seed_alpha(&app).await;
     let guest = app.guest_cookie("alpha", "Guest").await;
     let path = format!("/events/{}/highlights", ev.id);
     let save = |body| api(&app, "POST", &path, Some(&owner), Some(body));
@@ -655,7 +655,44 @@ async fn highlights_follow_browsing_and_exclusions_on_both_guest_lists() {
             },
         )
         .unwrap();
-    assert_eq!(ids().await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        expect_json(ids().await, StatusCode::OK).await["ids"],
+        json!([c])
+    );
+    assert_eq!(
+        expect_json(info().await, StatusCode::OK).await["highlights"],
+        true
+    );
+    assert_eq!(
+        guest_get(&app, &guest, "/e/alpha/api/photos?scope=all")
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    for kind in ["thumb", "preview", "download"] {
+        for photo in [a, b, c, d] {
+            let response =
+                guest_get(&app, &guest, &format!("/e/alpha/api/photos/{photo}/{kind}")).await;
+            assert_eq!(
+                response.status(),
+                if photo == c {
+                    StatusCode::OK
+                } else {
+                    StatusCode::NOT_FOUND
+                }
+            );
+        }
+    }
+    assert_eq!(
+        save(json!({"enabled":false,"ids":[]})).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        guest_get(&app, &guest, &format!("/e/alpha/api/photos/{c}/download"))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     assert!(expect_json(info().await, StatusCode::OK).await["highlights"].is_null());
 }
 

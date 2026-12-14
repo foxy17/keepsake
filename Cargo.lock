@@ -2091,7 +2091,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pf-analysis"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "image",
  "pf-core",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "pf-core"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "hex",
  "httpmock",
@@ -2116,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "pf-eval"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "clap",
  "pf-analysis",
@@ -2135,7 +2135,7 @@ dependencies = [
 
 [[package]]
 name = "pf-imaging"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "pf-indexer"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "parking_lot 0.13.0",
  "pf-analysis",
@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "pf-inference"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "image",
  "ndarray",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "pf-people"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "pf-analysis",
  "pf-core",
@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "pf-search"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "parking_lot 0.13.0",
  "pf-core",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "pf-server"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "argon2",
  "axum",
@@ -2229,13 +2229,14 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tray-item",
+ "windows-registry",
  "windows-sys 0.61.2",
  "zip",
 ]
 
 [[package]]
 name = "pf-services"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "parking_lot 0.13.0",
  "pf-core",
@@ -2245,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "pf-store"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "parking_lot 0.13.0",
  "pf-core",
@@ -2256,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "pf-tunnel"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "hex",
  "httpmock",
@@ -2282,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "photofinder"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3970,14 +3971,18 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "clap",
  "flate2",
+ "image",
  "pf-core",
+ "pf-store",
+ "rand 0.10.4",
  "serde_json",
  "tar",
+ "tempfile",
 ]
 
 [[package]]

@@ -108,6 +108,7 @@ async fn app_without_password() -> TestApp {
         port: 8470,
         public_port: 8471,
         open_browser: false,
+        start_in_tray: false,
         gallery_only: false,
         fake_analyzer: true,
         trust_private_proxy: false,
@@ -225,6 +226,27 @@ async fn gallery_only_serves_existing_photos_without_starting_processing() {
     assert_eq!(resp.status(), StatusCode::OK);
     let denied = guest_enter(&app, &ev.slug, "Guest", "pw").await;
     assert_eq!(body_json(denied).await["error"], "link_required");
+    let picked = items_id(&app, ev.id, "a.png");
+    assert!(
+        app.state
+            .store
+            .save_highlights(
+                ev.id,
+                &pf_core::api::Highlights {
+                    enabled: true,
+                    ids: vec![picked]
+                }
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        guest_enter(&app, &ev.slug, "Guest", "pw").await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        guest_enter(&app, &ev.slug, "Guest", "wrong").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 fn live_guest(guest_id: i64, event_id: i64, name: &str) -> LiveGuest {
@@ -485,6 +507,88 @@ async fn setup_once_then_409() {
     )
     .await;
     expect_error(resp, StatusCode::CONFLICT, "setup_done").await;
+}
+
+#[tokio::test]
+async fn reset_password_requires_local_proof_and_revokes_sessions() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    let app = test_app().await;
+    app.state
+        .store
+        .set_setting(keys::EXPOSE_ADMIN, "true")
+        .unwrap();
+    let old = app.admin_cookie().await;
+    let file = app.state.cfg.data_dir.join("admin-reset.code");
+    let code = "0123456789abcdef0123456789abcdef";
+    let reset = |ip: &str, password: &str| {
+        let mut r = request(
+            "POST",
+            "/reset-password",
+            None,
+            Some(json!({"password": password})),
+        );
+        r.extensions_mut()
+            .insert(ConnectInfo(ip.parse::<SocketAddr>().unwrap()));
+        r.headers_mut()
+            .insert("x-keepsake-reset", code.parse().unwrap());
+        r
+    };
+    let local = || reset("127.0.0.1:1234", "new-password");
+    assert_eq!(
+        call(&app.local, local()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    std::fs::write(&file, code).unwrap();
+    assert_eq!(
+        call(&app.public, local()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&app.local, reset("192.0.2.1:1234", "new-password"))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    for (key, value) in [
+        ("origin", "https://example.org"),
+        ("x-forwarded-for", "127.0.0.1"),
+        ("x-keepsake-reset", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    ] {
+        let mut r = local();
+        r.headers_mut().insert(key, value.parse().unwrap());
+        assert_eq!(call(&app.local, r).await.status(), StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        call(&app.local, reset("127.0.0.1:1234", "short"))
+            .await
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(&app.local, local()).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&app.local, local()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api(&app, "GET", "/events", Some(&old), None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for (pw, status) in [
+        (ADMIN_PASSWORD, StatusCode::UNAUTHORIZED),
+        ("new-password", StatusCode::NO_CONTENT),
+    ] {
+        assert_eq!(
+            api(&app, "POST", "/login", None, Some(json!({"password":pw})))
+                .await
+                .status(),
+            status
+        );
+    }
 }
 
 #[tokio::test]

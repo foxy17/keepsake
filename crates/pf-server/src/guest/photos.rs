@@ -93,12 +93,7 @@ async fn listing(
     let own = !matches!(q.scope, Scope::All | Scope::Highlights | Scope::Link);
     let mut scores = HashMap::new();
     let rows = match q.scope {
-        Scope::Highlights => {
-            if !session.event.allow_all_photos {
-                return Err(all_photos_disabled());
-            }
-            db(state, move |s| s.highlighted_photos(event)).await?
-        }
+        Scope::Highlights => db(state, move |s| s.highlighted_photos(event)).await?,
         Scope::All => {
             if !session.event.allow_all_photos {
                 return Err(all_photos_disabled());

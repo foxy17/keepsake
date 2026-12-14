@@ -55,3 +55,10 @@
 }
 .upload-item.failed progress { display: none; }
 .upload-sheet .dialog-actions { margin: 0; }
+
+.upload-item.done progress { display: none; }
+.upload-state { max-width: 24ch; }
+.empty [data-testid="empty-upload"] { margin-top: 16px; }
+@media (max-width: 480px) {
+  .upload-item.done .upload-state { grid-column: 1 / -1; text-align: left; }
+}

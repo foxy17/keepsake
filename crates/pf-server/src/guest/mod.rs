@@ -82,6 +82,7 @@ pub fn router() -> Router<AppState> {
         .route("/photos/{id}/thumb", get(images::thumb))
         .route("/photos/{id}/preview", get(images::preview))
         .route("/photos/{id}/download", get(images::download))
+        .route("/download-size", post(images::download_size))
         .route("/zip", post(zip::zip))
         .route("/heartbeat", post(heartbeat::heartbeat))
         .route("/family", get(family::info))
@@ -326,6 +327,13 @@ async fn accessible_photos(
             let via_link = snapshot
                 .as_ref()
                 .is_none_or(|(ids, _)| ids.contains(&photo.id));
+            if !session.event.allow_all_photos
+                && !photo.all_hidden
+                && s.is_shared_highlight(session.event.id, photo.id)?
+            {
+                allowed.push(photo);
+                continue;
+            }
             match grant(&app, &session, &photo, via_link) {
                 Grant::Open => allowed.push(photo),
                 Grant::Link(link) => {

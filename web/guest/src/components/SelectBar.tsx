@@ -1,20 +1,25 @@
+import { DownloadHelp } from './DownloadHelp';
+import type { GuestApi } from '../api';
 import { Icon } from '@photofinder/shared/navigation';
 
 interface Props {
-  count: number;
+  ids: number[];
+  downloadSize: GuestApi['downloadSize'];
   busy: boolean;
   onSelectAll(): void;
   onDownload(): void;
   compact: boolean;
 }
 
-export function SelectBar({ count, busy, onSelectAll, onDownload, compact }: Props) {
+export function SelectBar({ ids, downloadSize, busy, onSelectAll, onDownload, compact }: Props) {
+  const count = ids.length;
   return (
     <div class="selectbar" role="toolbar" aria-label="Selection">
       <div class="selectbar-row">
         <span class="selectbar-count" data-testid="selected-count" aria-live="polite">
           {count === 0 ? 'Tap photos to select' : `${count} selected`}
         </span>
+        {count > 0 && <DownloadHelp ids={ids} estimate={downloadSize} />}
         {!compact && <button type="button" class="link-btn" data-testid="select-all" onClick={onSelectAll} disabled={busy}>
           Select all
         </button>}

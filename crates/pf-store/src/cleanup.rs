@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use pf_core::Result;
-use pf_core::api::Highlights;
+use pf_core::api::{HighlightPage, HighlightPhoto, HighlightSearch, Highlights};
 use pf_core::types::{EventId, PhotoId};
 use rusqlite::{Row, params};
 
@@ -53,6 +53,69 @@ fn list_row(r: &Row<'_>) -> rusqlite::Result<ListRow> {
 }
 
 impl Store {
+    pub fn search_highlights(
+        &self,
+        event: EventId,
+        q: &HighlightSearch,
+        people: bool,
+    ) -> Result<HighlightPage> {
+        let conn = self.conn();
+        let selected = q
+            .selected
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| pf_core::Error::Invalid(e.to_string()))?;
+        // Camera timestamps store wall time. File timestamps are absolute instants.
+        let where_sql = format!(
+            "FROM photos WHERE event_id = ?1 AND {SHARED} AND NOT {}
+             AND (?2 = '' OR instr(lower(rel_path),lower(?2)) > 0 OR (?3 AND id IN (
+                 SELECT f.photo_id FROM faces f JOIN persons p ON p.id=f.person_id
+                 WHERE p.event_id=?1 AND f.event_id=?1 AND p.hidden=0 AND instr(lower(p.name),lower(?2))>0
+             )))
+             AND (?4 IS NULL OR id IN (SELECT value FROM json_each(?4)))
+             AND CASE WHEN taken_exif THEN
+                 (?5 IS NULL OR taken_at >= ?5) AND (?6 IS NULL OR taken_at < ?6)
+             ELSE
+                 (?7 IS NULL OR COALESCE(taken_at,NULLIF(mtime_ms,0)/1000) >= ?7)
+                 AND (?8 IS NULL OR COALESCE(taken_at,NULLIF(mtime_ms,0)/1000) < ?8)
+             END", crate::photos::ALL_HIDDEN);
+        let args = params![
+            event,
+            q.search.trim(),
+            people,
+            selected,
+            q.camera_from,
+            q.camera_until,
+            q.file_from,
+            q.file_until
+        ];
+        let total = conn
+            .query_row(&format!("SELECT COUNT(*) {where_sql}"), args, |r| r.get(0))
+            .db()?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id,rel_path,COALESCE(taken_at,NULLIF(mtime_ms,0)/1000),taken_exif
+             {where_sql} ORDER BY rel_path LIMIT ?9 OFFSET ?10"
+            ))
+            .db()?;
+        let mut page = args.to_vec();
+        page.extend(params![q.limit, q.offset]);
+        let items = stmt
+            .query_map(page.as_slice(), |r| {
+                Ok(HighlightPhoto {
+                    id: r.get(0)?,
+                    rel_path: r.get(1)?,
+                    taken_at: r.get(2)?,
+                    taken_exif: r.get(3)?,
+                })
+            })
+            .db()?
+            .collect::<rusqlite::Result<_>>()
+            .db()?;
+        Ok(HighlightPage { items, total })
+    }
+
     pub fn highlights(&self, event: EventId) -> Result<Highlights> {
         let conn = self.conn();
         let enabled = conn
@@ -78,7 +141,7 @@ impl Store {
         self.conn()
             .query_row(
                 &format!(
-                    "SELECT highlights_enabled AND allow_all_photos AND EXISTS (
+                    "SELECT highlights_enabled AND EXISTS (
                 SELECT 1 FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
             ) FROM events WHERE id=?1",
                     crate::photos::ALL_HIDDEN
@@ -87,6 +150,14 @@ impl Store {
                 |r| r.get(0),
             )
             .db()
+    }
+
+    pub fn is_shared_highlight(&self, event: EventId, photo: PhotoId) -> Result<bool> {
+        self.conn().query_row(&format!(
+            "SELECT EXISTS (SELECT 1 FROM photos WHERE event_id=?1 AND id=?2 AND highlighted=1
+             AND {SHARED} AND NOT {} AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled))",
+            crate::photos::ALL_HIDDEN
+        ), params![event, photo], |r| r.get(0)).db()
     }
 
     pub fn save_highlights(&self, event: EventId, picks: &Highlights) -> Result<bool> {
@@ -138,11 +209,15 @@ impl Store {
 
     pub fn highlighted_photos(&self, event: EventId) -> Result<Vec<ListRow>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {} FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
-              AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled AND allow_all_photos)
-              ORDER BY rel_path", list_cols(), crate::photos::ALL_HIDDEN
-        )).db()?;
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {} FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
+              AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled)
+              ORDER BY rel_path",
+                list_cols(),
+                crate::photos::ALL_HIDDEN
+            ))
+            .db()?;
         stmt.query_map([event], list_row)
             .db()?
             .collect::<rusqlite::Result<_>>()

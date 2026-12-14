@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 const assets = process.env.PF_ASSETS_DIR ? resolve(process.env.PF_ASSETS_DIR) : join(root, 'assets');
 const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(root, 'target');
-const exe = process.env.PF_E2E_EXE ?? join(targetDir, 'release', process.platform === 'win32' ? 'Keepsake.exe' : 'Keepsake');
+const suffix = process.platform === 'win32' ? '.exe' : '';
 const stateUrl = `http://127.0.0.1:${PORT}/admin/api/state`;
 
 async function answers(url: string): Promise<boolean> {
@@ -43,17 +43,26 @@ async function stop(child: ChildProcess): Promise<void> {
  * Starts the release binary with a fresh data folder and the shared face models, waits until
  * the dashboard API answers, and returns the teardown that stops it and removes the folder.
  */
-export default async function globalSetup(_config: FullConfig): Promise<() => Promise<void>> {
+export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
+  const sample = config.metadata.synthetic === true;
+  const bin = join(targetDir, sample && !process.env.PF_E2E_EXE ? 'debug' : 'release');
+  const exe = process.env.PF_E2E_EXE ?? join(bin, 'Keepsake' + suffix);
   if (!existsSync(exe)) throw new Error(`${exe} not found. Build it first: pwsh scripts/build.ps1`);
-  if (!existsSync(join(assets, 'models'))) throw new Error(`No face models in ${join(assets, 'models')} (set PF_ASSETS_DIR).`);
+  if (!sample && !existsSync(join(assets, 'models'))) throw new Error(`No face models in ${join(assets, 'models')} (set PF_ASSETS_DIR).`);
   if (await answers(stateUrl)) {
     throw new Error(`Something is already listening on port ${PORT}. Stop it (an earlier run?) and try again.`);
   }
 
-  const dataDir = mkdtempSync(join(tmpdir(), 'pf-e2e-'));
+  const temp = mkdtempSync(join(tmpdir(), 'pf-e2e-'));
+  const dataDir = sample ? join(temp, 'demo') : temp;
+  if (sample) {
+    execFileSync(join(bin, 'xtask' + suffix), ['sample-event', dataDir], { windowsHide: true });
+    process.env.PF_SAMPLE_DIR = join(dataDir, 'sample');
+  }
   const logFile = join(tmpdir(), 'photofinder-e2e-server.log');
   const log = createWriteStream(logFile);
   const args = ['--no-open', '--port', String(PORT), '--data-dir', dataDir, '--models-dir', join(assets, 'models')];
+  if (sample) args.push('--gallery-only');
   const child = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   child.stdout?.pipe(log);
   child.stderr?.pipe(log);
@@ -84,6 +93,6 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
     await stop(child);
     log.end();
     // SQLite can hold its files for a moment after the process ends on Windows.
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
 }

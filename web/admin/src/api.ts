@@ -14,6 +14,8 @@ import type {
   GlobalSettingsPatch,
   GuestAdmin,
   Highlights,
+  HighlightPage,
+  HighlightSearch,
   ShareFolder,
   ShareFolderChange,
   IndexAction,
@@ -113,6 +115,7 @@ export interface AdminApi {
   rebuildCommand(id: number, action: RebuildAction): Promise<RebuildStatus>;
   shareFolders(id: number): Promise<ShareFolder[]>;
   editShareFolder(id: number, change: ShareFolderChange): Promise<ShareFolder[]>;
+  highlightPhotos(id: number, query: HighlightSearch): Promise<HighlightPage>;
   highlights(id: number): Promise<Highlights>;
   saveHighlights(id: number, picks: Highlights): Promise<Highlights>;
   eventPhotos(id: number, q?: PhotoQuery): Promise<AdminPhotoPage>;
@@ -235,6 +238,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     rebuildCommand: (id, action) => post(`/events/${id}/rebuild`, { action }),
     shareFolders: (id) => call('GET', '/events/' + id + '/share-folders'),
     editShareFolder: (id, change) => post('/events/' + id + '/share-folders', change),
+    highlightPhotos: (id, q) => post('/events/' + id + '/highlights/photos', q),
     highlights: (id) => call('GET', '/events/' + id + '/highlights'),
     saveHighlights: (id, picks) => call('POST', '/events/' + id + '/highlights', picks),
     eventPhotos: (id, q = {}) =>

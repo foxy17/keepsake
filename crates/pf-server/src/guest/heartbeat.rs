@@ -24,9 +24,10 @@ pub(super) async fn heartbeat(
     session: GuestSession,
     client: ClientInfo,
     body: Result<Json<Heartbeat>, JsonRejection>,
-) -> ApiResult<(StatusCode, [(HeaderName, HeaderValue); 2])> {
+) -> ApiResult<(StatusCode, [(HeaderName, HeaderValue); 3])> {
     let Json(beat) = body.map_err(|_| super::invalid("Send the current page."))?;
     let t = now();
+    let uploads = session.folder_id.is_none() && crate::expiry::uploads_open(&session.event, t);
     let (guest_id, event_id) = (session.guest.id, session.event.id);
     state.presence.beat(
         LiveGuest {
@@ -50,6 +51,10 @@ pub(super) async fn heartbeat(
         StatusCode::NO_CONTENT,
         [
             (EXCLUSION_REV, HeaderValue::from(rev)),
+            (
+                HeaderName::from_static("x-uploads-open"),
+                HeaderValue::from_static(if uploads { "true" } else { "false" }),
+            ),
             (
                 HeaderName::from_static("x-has-selfie"),
                 HeaderValue::from_static(if state.guest_mem.selfie(guest_id).is_some() {

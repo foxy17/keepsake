@@ -26,6 +26,14 @@ In **Sharing → Share folders**, choose **Manage** to rename a folder or remove
 
 **Hide from All photos** still allows a photo to be shared through a folder. Use **Hide** to block it everywhere. Restoring a hidden photo makes it visible again in any folder that still includes it.
 
+## Check an invitation before printing
+
+Open **Sharing** and look beside the QR code. **Check access** shows entry requirements, the collections guests can browse, upload and download permissions and the expiry date. Personal links, family links and share folders have their own access summaries.
+
+Choose **Try as a guest** to open the guest page. Your browser may remember a previous visit. For a fresh check, use a private tab on a phone with Wi-Fi off. Check that the link opens the right album and that guests can only see what you intended.
+
+A temporary tunnel gets a new address after a restart. Before printing, use a permanent address and scan the same QR code again after restarting. Anyone with a QR code that includes a password also has that password.
+
 ## Sharing with the public link
 
 1. Open the event and choose **Sharing → Start public link**. Keepsake downloads the Cloudflare connector on first use. Wait for an HTTPS address ending in your event name.

@@ -12,17 +12,62 @@
 | [VPS hosting](https://github.com/foxy17/keepsake/pull/3) | [Index on a PC](guide/docker-and-vps.md) and serve the gallery on Linux AMD64 or ARM64. [Check connectivity](guide/vps-diagnostics.md) before inviting guests. |
 | [Live settings](https://github.com/foxy17/keepsake/pull/26) | Change processing settings and ports without restarting. A directly connected dashboard follows the new port. |
 
-## v0.4.x · Rehearse an event on a real phone
+## v0.4.x · Event essentials
 
-Start with [guest preview before printing](https://github.com/foxy17/keepsake/issues/5). Show what a new visitor can see, when access expires and whether the address survives a restart. Scan the QR code on a signed-out phone using mobile data.
+[PR #30](https://github.com/foxy17/keepsake/pull/30) covers checkpoints 1–5. The phone and contributor trials below are still open. The reminder and dashboard diagnostics remain planned in the [milestone](https://github.com/foxy17/keepsake/milestone/1).
 
-| Work | Acceptance check |
+### 1. Reproduce an event safely [#11](https://github.com/foxy17/keepsake/issues/11)
+
+Start with a local gallery that needs no personal photos, face models or tunnel. Generate numbered JPEGs and PNGs in a temporary directory. Include an empty album, a 50-file batch, two different photos with the same filename, and a restricted folder. Use the real guest and admin routes for the tests.
+
+Provide one setup command, one focused test command and cleanup instructions. Ask a first-time contributor to follow them. Give them a redacted bug report example. Verify a private reporting channel before linking to it. Never ask for live invitation URLs, photos or database files in a public issue.
+
+### 2. Check the invitation before printing [#5](https://github.com/foxy17/keepsake/issues/5)
+
+Put **Try as a guest** beside the QR code. Show the invitation type, password requirement, visible collections, upload and download permissions, expiry and whether the address survives a restart. Warn before printing a temporary address or a QR containing a password.
+
+Use the actual guest URL. A browser may already have a guest session, so explain how to test signed out. Check ordinary, personal, family and share-folder links against the permissions the server grants. Check locked, expired and revoked links too. A local preview cannot confirm public access.
+
+### 3. Make retries safe [#7](https://github.com/foxy17/keepsake/issues/7)
+
+The queue already retries a busy server. Give each queued file a stable upload ID that survives retries in the open tab. Scope it to the event and guest. If the server saved the file but the reply was lost, return the original receipt before checking the remaining allowance. Reject reuse of an ID for different content.
+
+Interrupt a batch of 50. Drop the reply for the final allowed upload and send two retries together. Check stored files, receipts and allowance. Each successful upload must count once. Two different files named the same must both survive. Retry only missing files and explain permanent failures.
+
+### 4. Show guests what happened to their uploads [#6](https://github.com/foxy17/keepsake/issues/6)
+
+Show **Add photos** in an empty album while uploads are open. Show JPEG and PNG support, the file size limit and remaining allowance before guests pick files. Hide the action when uploads close.
+
+Use the receipts from #7 to show what arrived, what awaits approval and what the guest can see. Approval alone does not guarantee visibility. Verify that another guest cannot read the sender’s receipts and a share-folder link cannot upload. Keep the separate upload password as a design proposal until its access rules are agreed.
+
+### 5. Help guests find their downloads [#8](https://github.com/foxy17/keepsake/issues/8)
+
+Up to five picks download as individual images. Six or more use one ZIP. **Where did my photos go?** covers both cases on iPhone and Android. Show an estimate only when the size of the permitted files is known. Avoid claiming the browser saved anything to Photos.
+
+Check originals, preview-only and view-only albums. A preview estimate must use preview sizes. Verify file names and contents for one, five and six photos. Check that a guest can retry any individual file the browser skipped.
+
+### 6. Prepare a next-day reminder [#9](https://github.com/foxy17/keepsake/issues/9)
+
+Under **Sharing**, offer editable text and a copy button. Reuse the invitation checks from #5. Include the current link and, when uploads are open, the deadline with its time zone. Omit passwords by default. Warn about temporary or expired links. If the link changes while someone edits, flag the stale draft before copying.
+
+Check what reaches the clipboard after a domain change, a closed upload window and an expired invitation. The host sends the message. Keepsake does not import contacts or send reminders.
+
+### 7. Diagnose hosting failures [#10](https://github.com/foxy17/keepsake/issues/10)
+
+Show the processing mode, dashboard address, photo directory and data write status to admins. Use the [VPS diagnostic guide](guide/vps-diagnostics.md) for host-side checks. A container can report its internal path. Show how to check the host mount when the mapping is unknown.
+
+Give separate remedies for a wrong mount, missing originals, read-only data, a full disk, failed DNS and an unreachable service. Test each fault in isolation. Keep paths and credentials out of guest responses and copied reports. Show public reachability as unverified until checked from another network.
+
+### Field checks before closing issues
+
+| Who | What to verify |
 | --- | --- |
-| [Upload](https://github.com/foxy17/keepsake/issues/6) · [Retry](https://github.com/foxy17/keepsake/issues/7) | An empty album with uploads enabled has a visible **Add photos** action. Show formats and allowance before selection. On Safari and Chrome, interrupt a 50-photo batch. Retry only failures, including a lost confirmation, without storing duplicates. Clearly distinguish received, pending review and visible. |
-| [Deliver photos](https://github.com/foxy17/keepsake/issues/8) | A first-time guest can save three picks, close the browser and find them again. Explain where a ZIP goes, its estimated size when known and how to extract it. Honor preview-only and view-only policies. Never claim an image reached the camera roll without confirmation. |
-| [Follow up](https://github.com/foxy17/keepsake/issues/9) | The host can copy an editable next-day reminder for WhatsApp or email with the current link and upload deadline. Warn if the invitation is expired or temporary. No contact import or automatic sending. |
-| [Diagnose hosting](https://github.com/foxy17/keepsake/issues/10) | Show the active mode, dashboard address, mounted photo path and data write status. Reuse the [VPS checks](guide/vps-diagnostics.md). Reproduce a wrong mount, a full disk and an unreachable guest endpoint. Each result should point to a different remedy. |
-| [Welcome contributors](https://github.com/foxy17/keepsake/issues/11) | Publish a short contribution guide and private reporting instructions. Provide a synthetic event with no face weights or family photos. A newcomer can reproduce one guest problem and submit a report with secrets removed. |
+| Host on mobile data | Scan the printed QR while signed out, restart the host and scan again. Check the warning for a temporary address. |
+| Guests using Safari on iPhone and Chrome on Android | Interrupt 50 uploads, retry the missing files, and check the receipts. Download three picks, close the browser and find all three files without help. |
+| Hosts at two events | Try the next-day reminder, including once where reception is poor. Record whether recipients can still open the intended invitation. |
+| New contributor | Start the sample event, reproduce one failure and find the private reporting instructions. |
+
+Record the build, device, expected result and observed result on the relevant issue. Keep an issue open if its field check is outstanding.
 
 ## v0.5 · Collect privately and recover safely
 

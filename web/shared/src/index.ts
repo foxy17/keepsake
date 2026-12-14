@@ -2,6 +2,9 @@
 export * from './brand';
 export * from './wire';
 export * from './features';
+export type * from './generated/HighlightPage';
+export type * from './generated/HighlightPhoto';
+export type * from './generated/HighlightSearch';
 export type * from './generated/Highlights';
 export type * from './generated/ShareFolder';
 export type * from './generated/ShareFolderChange';
@@ -37,6 +40,7 @@ export type * from './generated/GlobalSettingsPatch';
 export type * from './generated/GuestAdmin';
 export type * from './generated/GuestPage';
 export type * from './generated/GuestSessionInfo';
+export type * from './generated/GuestUpload';
 export type * from './generated/GuestUploads';
 export type * from './generated/Heartbeat';
 export type * from './generated/IndexAction';

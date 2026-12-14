@@ -37,7 +37,7 @@ Keepsake looks for people who often appear together. It leaves the couple out of
 
 ### Stop sharing a link
 
-Choose **Revoke** beside the link. That link stops granting access. A guest may still have access through **All photos** or their own matches. If nobody should see a specific image, hide the photo itself.
+Choose **Revoke** beside the link. That link stops granting access. A guest may still have access through **All photos**, **Highlights** or their own matches. If nobody should see a specific image, hide the photo itself.
 
 Turning off **Person links allowed** or **People grouping** disables the event's person and family links. A closed or expired event also blocks access. Merging a person changes which photos an existing link can show. Check the link again after corrections.
 

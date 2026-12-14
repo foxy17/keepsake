@@ -26,6 +26,7 @@ export interface ThumbBatchOptions {
 export type ThumbBatchFetch = (ids: number[], onThumb: ThumbSink, opts?: ThumbBatchOptions) => Promise<void>;
 
 export interface UploadOptions {
+  requestId?: string;
   signal?: AbortSignal;
   /** Bytes of the request body sent so far, and its total. */
   onProgress?: (sent: number, total: number) => void;
@@ -64,10 +65,11 @@ export interface GuestApi {
   /** Takes a photo out of the guest's own matches (`notMe: false` puts it back). */
   notMe(photoId: number, notMe: boolean): Promise<void>;
   /** Resolves to the event's exclusion revision (`X-Exclusion-Rev`), or null when the server sent none. */
-  heartbeat(page: GuestPage, expectSelfie?: boolean): Promise<number | null | 'selfie_expired'>;
+  heartbeat(page: GuestPage, expectSelfie?: boolean, onUploads?: (open: boolean) => void): Promise<number | null | 'selfie_expired'>;
   thumbUrl(id: number): string;
   previewUrl(id: number): string;
   downloadUrl(id: number): string;
+  downloadSize?(ids: number[]): Promise<number | null>;
   zipUrl(): string;
   /** One request for many thumbnails. Absent on the mock: tiles then load `thumbUrl` one by one. */
   thumbs?: ThumbBatchFetch;
@@ -189,6 +191,7 @@ export function postFormWithProgress<T>(url: string, form: FormData, opts: Uploa
     }
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
+    if (opts.requestId) xhr.setRequestHeader('Idempotency-Key', opts.requestId);
     xhr.withCredentials = true;
     xhr.responseType = 'text';
     const onAbort = () => xhr.abort();
@@ -272,9 +275,11 @@ export function httpGuestApi(slug: string, folder = false): GuestApi {
     notMe: async (photoId, notMe) => {
       await withRetry(() => call(`${base}/not-me`, post({ photo_id: photoId, not_me: notMe })));
     },
-    heartbeat: async (page, expectSelfie) => {
+    heartbeat: async (page, expectSelfie, onUploads) => {
       const res = await call(`${base}/heartbeat`, post({ page }));
       if (expectSelfie && res.headers.get('X-Has-Selfie') === 'false') return 'selfie_expired';
+      const uploads = res.headers.get('X-Uploads-Open');
+      if (uploads !== null) onUploads?.(uploads === 'true');
       const header = res.headers.get('X-Exclusion-Rev');
       const n = header === null || header.trim() === '' ? NaN : Number(header);
       return Number.isFinite(n) ? n : null;
@@ -282,6 +287,7 @@ export function httpGuestApi(slug: string, folder = false): GuestApi {
     thumbUrl: (id) => `${base}/photos/${id}/thumb${imageQuery()}`,
     previewUrl: (id) => `${base}/photos/${id}/preview${imageQuery()}`,
     downloadUrl: (id) => `${base}/photos/${id}/download`,
+    downloadSize: (ids) => json<number | null>(base + '/download-size', post({ ids })),
     zipUrl: () => `${base}/zip`,
     thumbs: httpThumbBatch(base, () => rev),
     coverUrl: (size) => `${base}/cover${size === 'phone' ? '?size=phone' : ''}`,

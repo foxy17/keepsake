@@ -1,3 +1,4 @@
+import { GuestPreview } from './GuestPreview';
 import type { EventAdmin, LinkKind, ShareLink, TunnelStatus } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -200,6 +201,7 @@ export function LinkList({ event, kind, targetId, share }: LinkListProps) {
                     </>
                   )}
                 </span>
+                {!l.revoked && <GuestPreview event={event} kind={kind} href={address ?? l.path} tunnel={t} />}
                 {copied?.id === l.id && !copied.ok && (
                   <span class="error small">Couldn't copy automatically. Select the text and copy it by hand.</span>
                 )}

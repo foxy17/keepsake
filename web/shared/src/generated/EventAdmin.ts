@@ -16,4 +16,4 @@ pending_uploads?: number,
 /**
  * Photos the analysis stage has not been through (indexed before it existed).
  */
-unanalysed_count?: number, passwordless?: boolean, };
+unanalysed_count?: number, passwordless?: boolean, highlights?: boolean, };

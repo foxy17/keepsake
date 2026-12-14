@@ -64,9 +64,12 @@ afterEach(() => {
 });
 
 describe('Gallery highlights', () => {
-  it('only offers highlights with browsing enabled', () => {
-    show({ ...event, highlights: true, allow_all_photos: false });
-    expect(screen.queryByTestId('tab-highlights')).toBeNull();
+  it('keeps the host picks accessible without the All photos tab', async () => {
+    const photos = vi.fn(async () => page([7]));
+    show({ ...event, highlights: true, allow_all_photos: false }, { photos });
+    expect(screen.queryByTestId('tab-all')).toBeNull();
+    fireEvent.click(screen.getByTestId('tab-highlights'));
+    await waitFor(() => expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'highlights' })));
   });
 
   it('ignores a late Select all response after Done and a new selection in the same tab', async () => {
@@ -119,15 +122,24 @@ describe('Gallery: Add your photos', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add your photos' })).toBeNull());
   });
 
-  it('is in the album menu on a phone', async () => {
+  it('opens directly from the phone bar without the album menu', async () => {
     phoneLayout(true);
     show({ ...event, uploads_open: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'Album menu' }));
     const entry = await screen.findByTestId('add-photos');
-    expect(entry.textContent).toBe('Add your photos');
+    expect(entry.textContent).toBe('Upload');
+    expect(entry.closest('nav')).toBe(screen.getByRole('navigation', { name: 'Gallery' }));
     fireEvent.click(entry);
     expect(await screen.findByRole('dialog', { name: 'Add your photos' })).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Album menu' })).toBeNull();
+  });
+
+  it('keeps uploads in reach on phones with a single browsable collection', async () => {
+    phoneLayout(true);
+    show({ ...event, gallery_only: true, uploads_open: true, allow_all_photos: false, highlights: true });
+    const entry = await screen.findByTestId('add-photos');
+    expect(entry.closest('nav')).toBeTruthy();
+    expect(screen.queryByTestId('tab-all')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Album menu' })).toBeNull();
   });
 
   it('is absent when the album does not take photos', async () => {
@@ -219,4 +231,16 @@ describe('Gallery: the upload queue outlives the sheet', () => {
     answer(2);
     await waitFor(() => expect(screen.getByTestId('upload-allowance').textContent).toMatch(/^3 of 50 added\./));
   });
+});
+
+it('offers uploads in an empty phone album and hides the action when the server closes uploads', async () => {
+  phoneLayout(true);
+  show({ ...event, uploads_open: true }, {
+    photos: async () => page([]),
+    uploads: async () => ({ open: false, used: 0, limit: 50, max_bytes: 1048576 }),
+  });
+  fireEvent.click(await screen.findByTestId('empty-upload'));
+  await screen.findByTestId('upload-closed');
+  expect(screen.queryByTestId('empty-upload')).toBeNull();
+  expect(screen.queryByTestId('upload-file')).toBeNull();
 });

@@ -294,6 +294,42 @@ pub enum ShareFolderChange {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
+pub struct HighlightPhoto {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub rel_path: String,
+    #[ts(type = "number | null")]
+    pub taken_at: Option<i64>,
+    pub taken_exif: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct HighlightPage {
+    pub items: Vec<HighlightPhoto>,
+    pub total: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, TS)]
+#[ts(export)]
+pub struct HighlightSearch {
+    pub search: String,
+    pub offset: u32,
+    pub limit: u32,
+    #[ts(type = "number[] | null")]
+    pub selected: Option<Vec<i64>>,
+    #[ts(type = "number | null")]
+    pub camera_from: Option<i64>,
+    #[ts(type = "number | null")]
+    pub camera_until: Option<i64>,
+    #[ts(type = "number | null")]
+    pub file_from: Option<i64>,
+    #[ts(type = "number | null")]
+    pub file_until: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
 pub struct Highlights {
     pub enabled: bool,
     #[ts(type = "Array<number>")]
@@ -401,6 +437,9 @@ pub struct EventAdmin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub passwordless: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highlights: Option<bool>,
 }
 
 /// How strictly a feature groups or hides: `Strict` groups and hides least, `Loose` most.
@@ -1100,7 +1139,18 @@ pub struct UploadExport {
     pub dest: String,
 }
 
-/// `GET /e/{slug}/api/uploads`: whether this guest may add photos, and how many are left.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct GuestUpload {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+    pub status: UploadStatus,
+    pub visible: bool,
+    pub request_id: Option<String>,
+}
+
+/// This guest's upload allowance and recent receipts.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct GuestUploads {
@@ -1110,6 +1160,9 @@ pub struct GuestUploads {
     pub limit: u32,
     #[ts(type = "number")]
     pub max_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub receipts: Option<Vec<GuestUpload>>,
 }
 
 /// `POST /e/{slug}/api/uploads`: the upload was received.
@@ -1317,12 +1370,17 @@ pub struct GlobalSettings {
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port_locked: Option<bool>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_with_windows: Option<bool>,
 }
 
 /// Every field is optional; only present fields change.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, TS)]
 #[ts(export)]
 pub struct GlobalSettingsPatch {
+    #[ts(optional)]
+    pub start_with_windows: Option<bool>,
     #[ts(optional)]
     pub port: Option<u16>,
     #[ts(optional)]

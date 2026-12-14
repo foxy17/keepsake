@@ -113,7 +113,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 13);
+    assert_eq!(version, 15);
 }
 
 #[test]
@@ -660,11 +660,13 @@ fn admin_session_expiry() {
     assert!(!s.admin_session_valid(&k3, 150).unwrap());
 
     s.create_admin_session(&k3, 100, 1000).unwrap();
-    s.delete_admin_sessions_except(Some(&k2)).unwrap();
+    s.replace_admin_password("admin_password_hash", "changed", Some(&k2))
+        .unwrap();
     assert!(s.admin_session_valid(&k2, 150).unwrap());
     assert!(!s.admin_session_valid(&k3, 150).unwrap());
 
-    s.delete_admin_sessions_except(None).unwrap();
+    s.replace_admin_password("admin_password_hash", "reset", None)
+        .unwrap();
     assert!(!s.admin_session_valid(&k2, 150).unwrap());
 }
 
@@ -1065,7 +1067,7 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 13);
+    assert_eq!(version, 15);
     assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
     assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
     assert!(s.list_index_errors(1).unwrap().is_empty());
@@ -1179,6 +1181,59 @@ fn old_rows_read_back_with_null_signals() {
     let counts = s.event_counts(ev.id).unwrap();
     assert_eq!(counts.unanalysed, 1);
     assert_eq!(counts.pending_uploads, 0);
+}
+
+#[test]
+fn highlight_search_handles_camera_and_file_times_before_paging() {
+    use pf_core::api::HighlightSearch;
+    let s = store();
+    let ev = s.create_event(new_event("gallery", 1)).unwrap();
+    let other = s.create_event(new_event("other", 1)).unwrap();
+    s.insert_photo(new_photo(other.id, "day/c.jpg"), &[])
+        .unwrap();
+    let add = |name: &str, mtime_ms, analysis| {
+        s.insert_photo(
+            NewPhoto {
+                mtime_ms,
+                analysis,
+                ..new_photo(ev.id, name)
+            },
+            &[],
+        )
+        .unwrap()
+        .0
+    };
+    let a = add("day/a.jpg", 1, Some(photo_signals(1)));
+    let b = add("day/b.jpg", 1_700_003_600_000, None);
+    add("day/c.jpg", 1_700_003_660_000, None);
+    add("day/no-date.jpg", 0, None);
+    let hidden = add("day/hidden.jpg", 1_700_003_600_000, None);
+    s.set_all_hidden(ev.id, &[hidden], true).unwrap();
+    let excluded = add("day/excluded.jpg", 1_700_003_600_000, None);
+    s.set_photos_excluded(ev.id, &[excluded], true, 2).unwrap();
+    let mut q = HighlightSearch {
+        limit: 1,
+        search: "DAY/".into(),
+        camera_from: Some(1_700_000_000),
+        camera_until: Some(1_700_000_060),
+        file_from: Some(1_700_003_600),
+        file_until: Some(1_700_003_660),
+        ..Default::default()
+    };
+    let first = s.search_highlights(ev.id, &q, true).unwrap();
+    assert_eq!(first.total, 2);
+    assert_eq!(first.items[0].id, a);
+    assert!(first.items[0].taken_exif);
+    q.offset = 1;
+    let second = s.search_highlights(ev.id, &q, true).unwrap();
+    assert_eq!(second.items[0].id, b);
+    assert_eq!(second.items[0].taken_at, Some(1_700_003_600));
+    assert!(!second.items[0].taken_exif);
+    q.offset = 0;
+    q.selected = Some(vec![b, hidden, excluded]);
+    assert_eq!(s.search_highlights(ev.id, &q, true).unwrap().total, 1);
+    q.search = "a.jpg".into();
+    assert_eq!(s.search_highlights(ev.id, &q, true).unwrap().total, 0);
 }
 
 fn photo_signals(dhash: u64) -> pf_core::types::PhotoSignals {
@@ -1358,7 +1413,7 @@ fn migration_010_keeps_existing_rows() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 13);
+    assert_eq!(version, 15);
     for (table, n) in [("events", 1), ("photos", 1), ("faces", 1), ("guests", 1)] {
         assert_eq!(count(&conn, table), n, "{table}");
     }

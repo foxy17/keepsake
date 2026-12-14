@@ -47,7 +47,7 @@ pub fn build_router(state: AppState, surface: Surface) -> Router {
         .nest("/s/{slug}/api", guest::folder_router())
         .route("/s/{slug}", get(assets::guest_index))
         .route("/s/{slug}/", get(assets::guest_index))
-        .nest("/admin/api", admin::router())
+        .nest("/admin/api", admin::router(surface))
         .route("/e/{slug}", get(add_slash))
         .route("/e/{slug}/", get(assets::guest_index))
         .route("/_g/{*path}", get(assets::guest_asset))
@@ -319,7 +319,7 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     #[cfg(windows)]
     let tray_stop = std::sync::Arc::new(tokio::sync::Notify::new());
     #[cfg(windows)]
-    let _tray = if cfg.open_browser {
+    let _tray = if cfg.open_browser || cfg.start_in_tray {
         Some(tray::start(ports.clone(), tray_stop.clone()).map_err(|e| {
             std::io::Error::other(format!(
                 "Cannot start the Windows tray: {e}. Run with --no-open for console mode."
@@ -328,6 +328,12 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     } else {
         None
     };
+    #[cfg(windows)]
+    if crate::startup::available(&state)
+        && let Err(e) = crate::startup::initialize(&cfg)
+    {
+        tracing::warn!("Could not configure startup at sign-in: {e}");
+    }
     #[cfg(windows)]
     let quit = tray_stop.notified();
     #[cfg(not(windows))]
@@ -731,6 +737,7 @@ mod tests {
             port,
             public_port: 0,
             open_browser: false,
+            start_in_tray: false,
             gallery_only: false,
             fake_analyzer: true,
             trust_private_proxy: false,

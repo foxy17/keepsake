@@ -81,7 +81,19 @@ export function Settings({ version, refreshModels }: { version: string; refreshM
 
       <section class="card">
         <h2>This computer</h2>
-        {busy && <p role="status">{pending === 'port' ? 'Checking both ports…' : pending === 'expose' ? 'Saving…' : 'Preparing face recognition. This may download model files. Current jobs can continue.'}</p>}
+        {s.start_with_windows !== undefined && (
+          <Toggle
+            testid="settings-startup"
+            label="Start Keepsake when I sign in to Windows"
+            hint="Runs in the system tray without opening a browser. Use the tray icon to open the dashboard or quit."
+            checked={s.start_with_windows}
+            disabled={busy}
+            note={<SaveNote fb={fb} k="startup" />}
+            onChange={(start_with_windows, restore) =>
+              patch({ start_with_windows }, 'startup', start_with_windows ? 'Keepsake will start at sign-in.' : 'Automatic startup is off.', restore)}
+          />
+        )}
+        {busy && <p role="status">{pending === 'startup' ? 'Saving…' : pending === 'port' ? 'Checking both ports…' : pending === 'expose' ? 'Saving…' : 'Preparing face recognition. This may download model files. Current jobs can continue.'}</p>}
         <div class="two-col">
           <NumberField
             label="Port"

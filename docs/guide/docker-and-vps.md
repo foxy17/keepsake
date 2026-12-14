@@ -8,13 +8,13 @@
 |---|---|---|
 | Suitable for | Small Oracle Cloud or EC2 VMs | Hosts with room for inference |
 | Indexing, face grouping and analysis | Prepare on a PC | Run on the server or import |
-| Guest access | All photos or personal and family links | Also supports selfie search |
+| Guest access | All photos, Highlights or direct links | Also supports selfie search |
 | Models on the VPS | No download or inference | Downloads on first start |
 | Changes on the VPS | Access, visibility, banners, links, downloads and uploads | Also processes new photos |
 
 Both modes serve thumbnails, previews and originals. A transferred index contains face data.
 Matching a **new** selfie still requires a model to process that selfie. In gallery-only mode,
-send personal links before turning off All photos. Approved uploads need a separate processing pass.
+publish Highlights or send direct links before turning off All photos. Approved uploads need a separate processing pass.
 
 Use Linux x86-64 (AMD or Intel) or ARM64 (Oracle Ampere A1 or AWS Graviton). Check
 `uname -m` for `x86_64` or `aarch64`. Docker chooses the native image. Avoid emulation.
@@ -35,8 +35,8 @@ mkdir ~/keepsake && cd ~/keepsake
 After copying the archive into this directory, run the following in `~/keepsake`.
 
 ```sh
-tar -xzf keepsake-v0.4.0-server.tar.gz
-printf 'KEEPSAKE_VERSION=0.4.0\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
+tar -xzf keepsake-v0.4.2-server.tar.gz
+printf 'KEEPSAKE_VERSION=0.4.2\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
 ```
 
 For a precomputed library, transfer the snapshot below **before** starting Docker.
@@ -129,6 +129,20 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
 4. If you cannot open inbound web ports, use the [named tunnel instructions](sharing-links.md#named-cloudflare-tunnel)
    with the guest listener and keep dashboard access over SSH.
 
+## Upgrade from v0.4.0
+
+1. Stop Keepsake and back up the data and photo directories, your Compose files, Caddy configuration and private environment file. Keep the Caddy volumes.
+2. Extract the new server archive into a separate directory and compare it with your existing configuration. If you use the bundled Caddy setup, update the guest matcher to include share folders.
+
+    ```caddyfile
+    @gallery path /e/* /s/* /_g/*
+    ```
+
+3. Set `KEEPSAKE_VERSION=0.4.2` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
+4. Check an existing invitation and a folder link. Albums with All photos turned off keep their saved highlights hidden until you explicitly enable them. To roll back, restore the database backup along with the previous image.
+
+The Windows tray and sign-in setting are desktop features. The Windows password recovery script requires a direct loopback connection and cannot run through the VPS proxy.
+
 ## Operations
 
 - For custom mounts set `KEEPSAKE_DATA_DIR` and `KEEPSAKE_PHOTOS_DIR` in `.env`.
@@ -137,7 +151,6 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
   with `docker compose up -d --wait`.
 - For backups, stop with `docker compose stop`, copy the full data and photos directories,
   Caddy configuration and protected `.env`, then `docker compose start`.
-  Preserve Caddy volumes. Before an upgrade, back up. Change the pinned version, pull, then
-  run `docker compose up -d --wait`. Roll back with the previous image **and** database backup.
+  Preserve Caddy volumes. Follow the [upgrade steps](#upgrade-from-v040) before changing versions.
 - To build from a source checkout, use `docker compose build` on the target architecture.
   Build on a larger machine if the VM runs out of RAM.

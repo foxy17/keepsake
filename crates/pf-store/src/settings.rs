@@ -84,17 +84,22 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes every admin session except `keep` (all of them when `keep` is `None`).
-    pub fn delete_admin_sessions_except(&self, keep: Option<&[u8; 32]>) -> Result<()> {
-        let conn = self.conn();
-        match keep {
-            Some(k) => conn.execute(
-                "DELETE FROM admin_sessions WHERE token_hash <> ?1",
-                [&k[..]],
-            ),
-            None => conn.execute("DELETE FROM admin_sessions", []),
-        }
+    /// Commit the password and session revocation together. Recovery keeps no sessions.
+    pub fn replace_admin_password(
+        &self,
+        key: &str,
+        hash: &str,
+        keep: Option<&[u8; 32]>,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        tx.execute(UPSERT, params![key, hash]).db()?;
+        tx.execute(
+            "DELETE FROM admin_sessions WHERE token_hash IS NOT ?1",
+            [keep.map(|k| &k[..])],
+        )
         .db()?;
+        tx.commit().db()?;
         Ok(())
     }
 }

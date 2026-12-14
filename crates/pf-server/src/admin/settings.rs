@@ -1,6 +1,6 @@
 //! Global settings and the admin password.
 
-use axum::extract::{Json, State};
+use axum::extract::{Extension, Json, State};
 use axum::http::StatusCode;
 use pf_core::api::{ChangePassword, GlobalSettings, GlobalSettingsPatch, ModelsState};
 use pf_inference::EngineConfig;
@@ -11,7 +11,7 @@ use super::auth::{
 use super::{ApiJson, invalid};
 use crate::auth::{AdminSession, hash_password, verify_limited};
 use crate::client::ClientInfo;
-use crate::config::{StoredSettings, detector_setting, keys};
+use crate::config::{StoredSettings, Surface, detector_setting, keys};
 use crate::error::{ApiError, ApiResult, db};
 use crate::models_task::{ExtrasJob, load_extras, prepare_analyzer, prepare_grader, unload_extras};
 use crate::state::AppState;
@@ -19,9 +19,20 @@ use crate::state::AppState;
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
 const THREADS_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
 
-async fn current(state: &AppState) -> ApiResult<GlobalSettings> {
+fn startup_setting(state: &AppState, surface: Surface) -> Option<bool> {
+    #[cfg(windows)]
+    if surface == Surface::Local && crate::startup::available(state) {
+        return Some(crate::startup::enabled(&state.cfg));
+    }
+    #[cfg(not(windows))]
+    let _ = (state, surface);
+    None
+}
+
+async fn current(state: &AppState, surface: Surface) -> ApiResult<GlobalSettings> {
     let stored = db(state, StoredSettings::load).await?;
     Ok(GlobalSettings {
+        start_with_windows: startup_setting(state, surface),
         port_locked: state
             .ports
             .as_ref()
@@ -43,17 +54,35 @@ async fn current(state: &AppState) -> ApiResult<GlobalSettings> {
 /// `GET /settings`.
 pub(crate) async fn get(
     _: AdminSession,
+    Extension(surface): Extension<Surface>,
     State(state): State<AppState>,
 ) -> ApiResult<Json<GlobalSettings>> {
-    Ok(Json(current(&state).await?))
+    Ok(Json(current(&state, surface).await?))
 }
 
 /// `PATCH /settings`: all fields are validated before any is written.
 pub(crate) async fn patch(
     session: AdminSession,
     State(state): State<AppState>,
+    Extension(surface): Extension<Surface>,
     ApiJson(p): ApiJson<GlobalSettingsPatch>,
 ) -> ApiResult<Json<GlobalSettings>> {
+    if let Some(enable) = p.start_with_windows {
+        if startup_setting(&state, surface).is_none() {
+            return Err(invalid(
+                "Change startup from the Windows desktop dashboard.",
+            ));
+        }
+        if p != (GlobalSettingsPatch {
+            start_with_windows: Some(enable),
+            ..Default::default()
+        }) {
+            return Err(invalid("Save Windows startup separately."));
+        }
+        #[cfg(windows)]
+        crate::startup::set(&state.cfg, enable).map_err(invalid)?;
+        return Ok(Json(current(&state, surface).await?));
+    }
     if p.port.is_some_and(|v| !PORT_RANGE.contains(&v)) {
         return Err(invalid("The port must be between 1024 and 65534."));
     }
@@ -78,7 +107,7 @@ pub(crate) async fn patch(
     tokio::spawn(apply(state.clone(), session, p))
         .await
         .map_err(ApiError::internal)??;
-    Ok(Json(current(&state).await?))
+    Ok(Json(current(&state, surface).await?))
 }
 
 async fn apply(state: AppState, session: AdminSession, p: GlobalSettingsPatch) -> ApiResult<()> {
@@ -259,6 +288,7 @@ pub(crate) async fn change_password(
     ApiJson(body): ApiJson<ChangePassword>,
 ) -> ApiResult<StatusCode> {
     let _attempt = attempt_lock(&client).await;
+    let _guard = super::auth::PASSWORD_LOCK.write().await;
     check_not_blocked(&state, &client)?;
     let hash = db(&state, |s| s.get_setting(keys::ADMIN_PASSWORD_HASH)).await?;
     let ok = match hash {
@@ -273,8 +303,7 @@ pub(crate) async fn change_password(
     let new_hash = hash_password(body.new).await?;
     let keep = session.token_hash;
     db(&state, move |s| {
-        s.set_setting(keys::ADMIN_PASSWORD_HASH, &new_hash)?;
-        s.delete_admin_sessions_except(Some(&keep))
+        s.replace_admin_password(keys::ADMIN_PASSWORD_HASH, &new_hash, Some(&keep))
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)

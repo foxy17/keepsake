@@ -333,7 +333,7 @@ test('guest: viewer and single download', async () => {
   await expect(viewer).toHaveCount(0);
 });
 
-test('guest: select three and download zip', async () => {
+test('guest: select six and download zip', async () => {
   const menu = guest.getByRole('button', { name: 'Album menu' });
   await menu.click();
   const sheet = guest.getByRole('dialog', { name: 'Album menu' });
@@ -350,8 +350,8 @@ test('guest: select three and download zip', async () => {
   await expect(guest.locator('.gallery .topbar')).toBeHidden();
   await expect(guest.locator('.gallery .toolbar')).toBeHidden();
   await expect(guest.getByTestId('download-selected')).toBeVisible();
-  for (let i = 0; i < 3; i++) await tiles(guest).nth(i).click();
-  await expect(guest.getByTestId('selected-count')).toHaveText('3 selected');
+  for (let i = 0; i < 6; i++) await tiles(guest).nth(i).click();
+  await expect(guest.getByTestId('selected-count')).toHaveText('6 selected');
   const count = await guest.getByTestId('selected-count').boundingBox();
   const button = await guest.getByTestId('download-selected').boundingBox();
   if (!count || !button) throw new Error('Missing mobile selection controls');
@@ -366,7 +366,7 @@ test('guest: select three and download zip', async () => {
   expect(zip.suggestedFilename()).toBe(`${SLUG}-photos.zip`);
   const bytes = readFileSync(await zip.path());
   expect(bytes.subarray(0, 2).toString('latin1')).toBe('PK');
-  expect(zipNames(bytes)).toHaveLength(3);
+  expect(zipNames(bytes)).toHaveLength(6);
   await expect(guest.getByRole('navigation', { name: 'Gallery' })).toBeVisible();
 });
 
@@ -406,10 +406,19 @@ test('admin highlights reach the guest gallery and can be hidden without losing 
     return { id, path };
   }
   const first = await pick(2);
-  await admin.getByRole('region', { name: 'Highlights' }).getByRole('button', { name: /Next/ }).click();
+  const picker = admin.getByRole('dialog', { name: 'Choose highlights' });
+  await picker.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(choices.nth(2)).not.toHaveAttribute('data-photo-id', first.id);
   const second = await pick(5);
-  await admin.getByRole('button', { name: 'Save and enable' }).click();
+  await picker.getByRole('searchbox').fill(first.path);
+  await expect(choices).toHaveCount(1);
+  await expect(choices.first()).toHaveAttribute('aria-pressed', 'true');
+  await picker.getByRole('button', { name: 'Enlarge ' + first.path }).click();
+  await expect(picker.getByRole('button', { name: '✓ Selected' })).toBeVisible();
+  await picker.getByRole('button', { name: 'Back to grid' }).click();
+  await picker.getByRole('button', { name: 'Selected (2)' }).click();
+  await expect(choices).toHaveCount(2);
+  await picker.getByRole('button', { name: 'Save and enable' }).click();
   await expect(toggle).toBeChecked();
   await expect(toggle).toBeEnabled();
   await guest.reload();
@@ -421,10 +430,14 @@ test('admin highlights reach the guest gallery and can be hidden without losing 
   await guest.getByTestId('select-toggle').click();
   await guest.getByTestId('select-all').click();
   await expect(guest.getByTestId('selected-count')).toHaveText('2 selected');
-  const downloaded = guest.waitForEvent('download');
+  const downloaded: string[] = [];
+  const collect = (file: import('@playwright/test').Download) => downloaded.push(file.suggestedFilename());
+  guest.on('download', collect);
   await guest.getByTestId('download-selected').click();
-  const zip = readFileSync(await (await downloaded).path());
-  expect(zipNames(zip).sort()).toEqual([first.path, second.path].sort());
+  await expect.poll(() => downloaded.length).toBe(2);
+  guest.off('download', collect);
+  expect(downloaded.sort()).toEqual([first.path, second.path].map((path) => path.split('/').pop()).sort());
+  await guest.getByRole('dialog', { name: 'Separate downloads' }).getByText('Done').click();
   await toggle.uncheck();
   await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
@@ -600,6 +613,16 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
   };
   try {
     await phone.goto('/admin/#/events');
+    await expect(phone.getByTestId('event-card').first()).toBeVisible();
+    await expect(phone.getByTestId('event-create-submit')).toBeHidden();
+    await phone.setViewportSize({ width: 900, height: 844 });
+    await phone.getByTestId('event-create-name').fill('Unfinished event');
+    await phone.setViewportSize({ width: 320, height: 844 });
+    await expect(phone.getByTestId('event-create-name')).toBeHidden();
+    await expect(phone.getByTestId('event-card').first()).toBeVisible();
+    await phone.setViewportSize({ width: 900, height: 844 });
+    await expect(phone.getByTestId('event-create-name')).toHaveValue('Unfinished event');
+    await phone.setViewportSize({ width: 390, height: 844 });
     for (const [id, heading] of [['events', 'Events'], ['live', 'Live now'], ['log', 'Access log'], ['settings', 'App settings']]) {
       const link = phone.getByRole('navigation', { name: 'Dashboard' }).getByTestId(`nav-${id}`);
       await link.click();
@@ -619,6 +642,8 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
     for (const tab of ['indexing', 'photos', 'uploads', 'sharing', 'settings', 'guests']) {
       await phone.getByTestId(`tab-${tab}`).click();
       await expect(phone.getByTestId(`tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
+      await expect(phone.getByTestId('event-counts')).toHaveCount(tab === 'indexing' ? 1 : 0);
+      await expect(phone.getByTestId('event-folder')).toHaveCount(tab === 'indexing' ? 1 : 0);
       if (tab === 'photos') await expect(phone.getByTestId('admin-photo').first()).toBeVisible();
       if (tab === 'guests') await expect(phone.getByTestId('guest-row').first()).toBeVisible();
       await fits(`event ${tab} tab`);

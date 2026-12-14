@@ -72,6 +72,7 @@ function wideLayout() {
 }
 
 function show(api: GuestApi) {
+  api.downloadUrl = (id) => '/download/' + id;
   render(<Gallery api={api} event={event} onSessionError={() => false} onRetake={() => {}} onPage={() => {}} photosRev={null} />);
 }
 
@@ -88,7 +89,14 @@ async function openAll() {
   await waitFor(() => expect(shownIds()).toEqual([1, 4, 5, 8]));
 }
 
-/** Captures what the zip form posts. */
+function individualDownloads() {
+  const ids: number[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    ids.push(Number(this.pathname.split('/').pop()));
+  });
+  return ids;
+}
+
 function zipPosts(): string[] {
   const posted: string[] = [];
   vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
@@ -110,7 +118,7 @@ afterEach(() => {
 
 describe('cleanup in the gallery', () => {
   it('Best shots selects just the ranked picks and restores the full gallery when turned off', async () => {
-    const posted = zipPosts();
+    const files = individualDownloads();
     const picks = [5, 1, 4];
     const api = mockGuestApi({
       photos: async ({ best }) => best ? page(picks.map((id) => tile(id)), { all_count: 3 }) : MINE,
@@ -127,7 +135,8 @@ describe('cleanup in the gallery', () => {
     fireEvent.click(screen.getByTestId('select-all'));
     await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toBe('3 selected'));
     fireEvent.click(screen.getByTestId('download-selected'));
-    expect(posted[0].split(',').map(Number).sort()).toEqual([1, 4, 5]);
+    expect(files.sort()).toEqual([1, 4, 5]);
+    fireEvent.click(screen.getByText('Done'));
     fireEvent.click(screen.getByText('Best shots'));
     await waitFor(() => expect(shownIds()).toEqual([1, 4, 5]));
     expect(screen.getAllByTestId('similar-stack')).toHaveLength(2);
@@ -271,7 +280,7 @@ describe('cleanup in the gallery', () => {
   });
 
   it('select all in All photos covers visible tiles and open bursts', async () => {
-    const posted = zipPosts();
+    const files = individualDownloads();
     const { api, photoIds } = cleanupApi();
     show(api);
     await openAll();
@@ -282,7 +291,7 @@ describe('cleanup in the gallery', () => {
     fireEvent.click(tileOf(1));
     expect(screen.getByTestId('selected-count').textContent).toBe('1 selected');
     fireEvent.click(screen.getByTestId('download-selected'));
-    expect(posted).toEqual(['1']);
+    expect(files).toEqual([1]);
 
     fireEvent.click(screen.getByTestId('select-toggle'));
     fireEvent.click(screen.getByTestId('select-all'));
@@ -294,7 +303,8 @@ describe('cleanup in the gallery', () => {
     ]);
     // The closed burst's other frame (2) is not taken.
     fireEvent.click(screen.getByTestId('download-selected'));
-    expect(posted[1].split(',').map(Number).sort((a, b) => a - b)).toEqual([1, 4, 5, 6, 8]);
+    expect(files.slice(1).sort()).toEqual([1, 4, 5, 6, 8]);
+    fireEvent.click(screen.getByText('Done'));
 
     // With hidden shots shown, the server's answer includes them.
     fireEvent.click(screen.getByRole('button', { name: 'Show hidden (2)' }));
@@ -478,7 +488,7 @@ describe('cleanup in the gallery', () => {
   });
 
   it('with cleanup off nothing changes', async () => {
-    const posted = zipPosts();
+    const files = individualDownloads();
     const off = page([tile(1), tile(2), tile(3), tile(4)]);
     const photos = vi.fn(async (_q: PhotosRequest) => off);
     const photoIds = vi.fn(async (_scope: Scope, _adjust: number, _showHidden?: boolean) => ({ ids: [1, 2, 3, 4] }));
@@ -503,7 +513,7 @@ describe('cleanup in the gallery', () => {
     fireEvent.click(screen.getByTestId('select-all'));
     await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toBe('4 selected'));
     fireEvent.click(screen.getByTestId('download-selected'));
-    expect(posted).toEqual(['1,2,3,4']);
+    expect(files).toEqual([1, 2, 3, 4]);
 
     // Requests are the ones made before cleanup existed.
     for (const [q] of photos.mock.calls) expect(Object.keys(q).sort()).toEqual(['adjust', 'limit', 'offset', 'scope']);

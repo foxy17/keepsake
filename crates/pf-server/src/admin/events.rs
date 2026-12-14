@@ -24,6 +24,24 @@ use crate::auth::{AdminSession, hash_password};
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
 
+pub(crate) async fn highlight_photos(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(id): ApiPath<EventId>,
+    ApiJson(mut q): ApiJson<pf_core::api::HighlightSearch>,
+) -> ApiResult<Json<pf_core::api::HighlightPage>> {
+    let event = load_event(&state, id).await?;
+    q.limit = q.limit.clamp(1, PAGE_MAX);
+    if q.search.chars().count() > 256 {
+        return Err(invalid("Use a shorter search."));
+    }
+    db(&state, move |s| {
+        s.search_highlights(id, &q, event.features.people_enabled)
+    })
+    .await
+    .map(Json)
+}
+
 pub(crate) async fn highlights(
     _: AdminSession,
     State(state): State<AppState>,
@@ -56,8 +74,12 @@ const COVER_EXCLUDED: &str =
 
 async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
     let id = ev.id;
-    let counts = db(state, move |s| s.event_counts(id)).await?;
+    let (counts, highlights) = db(state, move |s| {
+        Ok((s.event_counts(id)?, s.has_highlights(id)?))
+    })
+    .await?;
     Ok(EventAdmin {
+        highlights: highlights.then_some(true),
         id: ev.id,
         slug: ev.slug,
         name: ev.name,

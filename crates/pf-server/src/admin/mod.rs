@@ -1,6 +1,6 @@
 //! Admin API, mounted at `/admin/api` (on the public listener only while `expose_admin` is on).
 //!
-//! Every route except `GET /state`, `POST /setup` and `POST /login` takes an [`AdminSession`]
+//! Except for state, setup, login and local password recovery, routes take an [`AdminSession`]
 //! as its first extractor, so a request without a valid session is refused (401) before its
 //! path, query or body is even looked at. `tests::every_route_requires_admin_session` walks
 //! the whole table.
@@ -46,8 +46,12 @@ use crate::error::{ApiError, ApiResult, db};
 use crate::state::AppState;
 
 /// Every row of the Admin HTTP table.
-pub fn router() -> Router<AppState> {
-    Router::new()
+pub fn router(surface: crate::config::Surface) -> Router<AppState> {
+    let mut routes = Router::new();
+    if surface == crate::config::Surface::Local {
+        routes = routes.route("/reset-password", post(auth::reset_password));
+    }
+    routes
         .route("/state", get(auth::state))
         .route("/setup", post(auth::setup))
         .route("/login", post(auth::login))
@@ -77,6 +81,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/events/{id}/share-folders",
             get(share_folders::list).post(share_folders::edit),
+        )
+        .route(
+            "/events/{id}/highlights/photos",
+            post(events::highlight_photos),
         )
         .route("/events/{id}/photos", get(events::photos))
         .route("/events/{id}/photos/{pid}/thumb", get(events::thumb))

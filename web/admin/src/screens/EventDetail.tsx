@@ -92,33 +92,38 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
 
   return (
     <div>
-      {!phone && <a class="back" href="#/events">
-        ← All events
-      </a>}
-      <div class="page-head event-masthead">
-        <div class="event-head">
-          {phone ? status : <h1>{event.name}{status}</h1>}
-          <p class="muted" data-testid="event-counts">
-            {plural(event.photo_count, 'photo')} · {plural(event.face_count, 'face')} · {plural(event.guest_count, 'guest')}
-            {event.excluded_count > 0 && ` · ${event.excluded_count.toLocaleString('en')} not shared`}
-          </p>
-          <details class="event-folder" data-testid="event-folder">
-            <summary>
-              Folder: <strong>{folderName(event.photo_dir)}</strong>
-              <span class="event-folder-more"> (show full path)</span>
-            </summary>
-            <span class="mono">{event.photo_dir}</span>
-          </details>
+      {!phone && (
+        <div class="event-breadcrumb">
+          <a class="back" href="#/events">← All events</a>
+          {tab !== 'indexing' && <h1>{event.name}{status}</h1>}
         </div>
-        <button class="btn small" type="button" onClick={() => {
-          setTab('settings');
-          requestAnimationFrame(() => {
-            const name = document.querySelector<HTMLInputElement>('#event-name');
-            name?.focus();
-            name?.select();
-          });
-        }}>Rename event</button>
-      </div>
+      )}
+      {tab === 'indexing' ? (
+        <div class="page-head event-masthead">
+          <div class="event-head">
+            {phone ? status : <h1>{event.name}{status}</h1>}
+            <p class="muted" data-testid="event-counts">
+              {plural(event.photo_count, 'photo')} · {plural(event.face_count, 'face')} · {plural(event.guest_count, 'guest')}
+              {event.excluded_count > 0 && ` · ${event.excluded_count.toLocaleString('en')} not shared`}
+            </p>
+            <details class="event-folder" data-testid="event-folder">
+              <summary>
+                Folder: <strong>{folderName(event.photo_dir)}</strong>
+                <span class="event-folder-more"> (show full path)</span>
+              </summary>
+              <span class="mono">{event.photo_dir}</span>
+            </details>
+          </div>
+          <button class="btn small" type="button" onClick={() => {
+            setTab('settings');
+            requestAnimationFrame(() => {
+              const name = document.querySelector<HTMLInputElement>('#event-name');
+              name?.focus();
+              name?.select();
+            });
+          }}>Rename event</button>
+        </div>
+      ) : phone && status}
       <nav aria-label="Event navigation">
         <div class={phone ? 'dock event-dock' : 'tabs'} role="tablist" aria-label="Event sections" ref={tabsRef}>
           {tabs.map((t) => (

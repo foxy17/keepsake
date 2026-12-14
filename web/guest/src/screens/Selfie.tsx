@@ -33,6 +33,7 @@ interface Props {
   onSessionError: SessionErrorHandler;
   onDone(): void;
   onBack?: () => void;
+  onBrowse?: () => void;
   /** The event's name, shown above the heading so the guest knows where they are. */
   eventName?: string;
   /** The photo is of a family member, not the guest: sent with `member`, worded for them. */
@@ -50,7 +51,7 @@ type Camera = 'starting' | 'live' | 'off';
 export const MEMBER_TITLE = 'Take a photo of your family member';
 export const FAMILY_FULL = 'You have added as many family members as this album allows.';
 
-export function Selfie({ api, onSessionError, onDone, onBack, eventName, member = false, notice, onFamily, onFamilyOff }: Props) {
+export function Selfie({ api, onSessionError, onDone, onBack, onBrowse, eventName, member = false, notice, onFamily, onFamilyOff }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const [camera, setCamera] = useState<Camera>('starting');
   const [status, setStatus] = useState<string | null>(null);
@@ -234,6 +235,9 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName, member 
     </p>
   );
 
+  const navigation = onBack ? backButton(onBack, working) : onBrowse && (
+    <button type="button" class="link-btn" onClick={onBrowse} disabled={working}>Browse and add photos</button>
+  );
   const eventLine = eventName && (
     <p class="selfie-event" data-testid="selfie-event">
       {eventName}
@@ -266,7 +270,7 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName, member 
   if (noCamera) {
     return (
       <main class={`selfie is-no-camera${member ? ' is-member' : ''}`}>
-        <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
+        <div class="selfie-top">{navigation}</div>
         <div class="selfie-body">
           {eventLine}
           {noticeLine}
@@ -291,7 +295,7 @@ export function Selfie({ api, onSessionError, onDone, onBack, eventName, member 
 
   return (
     <main class={`selfie${member ? ' is-member' : ''}`}>
-      <div class="selfie-top">{onBack && backButton(onBack, working)}</div>
+      <div class="selfie-top">{navigation}</div>
       {eventLine}
       {noticeLine}
       <h1 class="selfie-title">{member ? MEMBER_TITLE : 'Take a selfie to find your photos'}</h1>

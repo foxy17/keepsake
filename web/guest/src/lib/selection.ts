@@ -55,3 +55,5 @@ export class Selection {
     return new Selection();
   }
 }
+
+export const needsZip = (count: number) => count > 5;

@@ -1,3 +1,4 @@
+import { GuestPreview } from './GuestPreview';
 import { APP_NAME, type EventAdmin, type TunnelAction, type TunnelStatus } from '@photofinder/shared';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
@@ -216,11 +217,13 @@ export function SharePanel({ event }: { event: EventAdmin }) {
         )}
       </div>
 
-      <ShareFolders key={event.id} eventId={event.id} origin={origin} />
+      {!origin && <div class="card"><GuestPreview event={event} kind="event" tunnel={t} href={guestLink('', event.slug)} /></div>}
+      <ShareFolders key={event.id} event={event} tunnel={t} />
       {origin && (
         <div class="share-grid">
           <div class="card">
             <h2>QR code</h2>
+            <GuestPreview event={event} kind="event" tunnel={t} href={qrLink} embedded={!!guestPassword} />
             <p class="muted small">Print it or show it on a screen. Guests scan it with their phone camera.</p>
             <div class="qr-box" data-testid="share-qr" data-value={qrLink}>
               <QrCode value={qrLink} label={`QR code for ${qrLink}`} />

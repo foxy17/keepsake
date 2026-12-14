@@ -87,7 +87,41 @@ afterEach(() => {
   window.location.hash = '';
 });
 
+it('lets a contributor reach an empty browsable album without a selfie', async () => {
+  const photos = vi.fn(async () => page([]));
+  const session = { name: 'Mia', has_selfie: false };
+  render(<App api={mockGuestApi({ ...withEvent({ session, uploads_open: true }), photos })} />);
+  fireEvent.click(await screen.findByText('Browse and add photos'));
+  await screen.findByTestId('empty-upload');
+  expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'all' }));
+});
+
+it('lets a guest cancel selfie search and return to the only published collection', async () => {
+  const api = mockGuestApi({
+    ...withEvent({ allow_all_photos: false, highlights: true, session: { name: 'Mia', has_selfie: false } }),
+    photos: async () => page([9]),
+  });
+  render(<App api={api} />);
+  await screen.findByTestId('highlights-heading');
+  fireEvent.click(screen.getByTestId('find-me'));
+  fireEvent.click(await screen.findByText('Back to photos'));
+  await screen.findByTestId('highlights-heading');
+  expect(await screen.findAllByTestId('photo-tile')).toHaveLength(1);
+});
+
 describe('gallery-only mode', () => {
+  it('opens the selected highlights directly when the full gallery is private', async () => {
+    const photos = vi.fn(async () => page([4, 9]));
+    render(<App api={mockGuestApi({
+      ...withEvent({ gallery_only: true, allow_all_photos: false, highlights: true, session: { name: 'Ann', has_selfie: false } }),
+      photos,
+    })} />);
+    await screen.findByTestId('highlights-heading');
+    expect(await screen.findAllByTestId('photo-tile')).toHaveLength(2);
+    expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'highlights' }));
+    expect(screen.queryByTestId('tab-all')).toBeNull();
+  });
+
   it('opens All photos after sign-in and omits selfie controls', async () => {
     const photos = vi.fn(async () => page([1]));
     const enter = async () => ({ name: 'Mia', has_selfie: false });
@@ -579,7 +613,7 @@ describe('gallery', () => {
   });
 
   it('Select all uses photoIds and Download selected posts ids', async () => {
-    const photoIds = vi.fn(async () => ({ ids: [1, 2, 3] }));
+    const photoIds = vi.fn(async () => ({ ids: [1, 2, 3, 4, 5, 6] }));
     const api = mockGuestApi({ ...withEvent(signedIn), photos: async () => page([1, 2]), photoIds });
     let submitted: HTMLFormElement | null = null;
     vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
@@ -589,16 +623,16 @@ describe('gallery', () => {
     await screen.findAllByTestId('photo-tile');
     fireEvent.click(screen.getByTestId('select-toggle'));
     fireEvent.click(screen.getByTestId('select-all'));
-    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toContain('3'));
+    await waitFor(() => expect(screen.getByTestId('selected-count').textContent).toContain('6'));
     expect(photoIds).toHaveBeenCalledWith('mine', 0);
-    expect(screen.getByTestId('download-selected').textContent).toBe('Download selected (3)');
+    expect(screen.getByTestId('download-selected').textContent).toBe('Download selected (6)');
     fireEvent.click(screen.getByTestId('download-selected'));
 
     expect(submitted).not.toBeNull();
     const form = submitted! as HTMLFormElement;
     expect(form.getAttribute('action')).toBe(api.zipUrl());
     expect(form.method.toLowerCase()).toBe('post');
-    expect((form.querySelector('input[name=ids]') as HTMLInputElement).value).toBe('1,2,3');
+    expect((form.querySelector('input[name=ids]') as HTMLInputElement).value).toBe('1,2,3,4,5,6');
   });
 
   it('toggles tiles in select mode instead of opening the viewer', async () => {
@@ -1027,11 +1061,15 @@ describe('photos withdrawn by the owner', () => {
   it('updates Highlights on a sharing revision and closes its selection when disabled', async () => {
     useFakeClock();
     let rev = 1;
+    let uploads = false;
     const api = mockGuestApi({
       event: async () => ({ ...baseEvent, ...signedIn, highlights: rev === 2 }),
       photos: async () => page([1]),
       photoIds: async () => ({ ids: [1] }),
-      heartbeat: async () => rev,
+      heartbeat: async (_page, _selfie, onUploads) => {
+        onUploads?.(uploads);
+        return rev;
+      },
     });
     render(<App api={api} />);
     await advance(0);
@@ -1040,6 +1078,10 @@ describe('photos withdrawn by the owner', () => {
     await ownerChangesSharing();
     fireEvent.click(screen.getByTestId('tab-highlights'));
     await advance(0);
+    uploads = true;
+    await ownerChangesSharing();
+    expect(screen.getByTestId('add-photos')).toBeTruthy();
+    expect(screen.getByTestId('tab-highlights').getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByTestId('select-toggle'));
     expect(screen.getByTestId('select-all')).toBeTruthy();
     rev++;

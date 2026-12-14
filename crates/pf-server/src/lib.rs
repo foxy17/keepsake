@@ -17,6 +17,8 @@ pub mod guest_mem;
 pub mod inflight;
 pub mod models_task;
 pub mod router;
+#[cfg(windows)]
+mod startup;
 pub mod state;
 #[cfg(test)]
 pub mod testing;

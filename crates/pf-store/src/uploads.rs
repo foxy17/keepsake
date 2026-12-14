@@ -100,12 +100,40 @@ fn get_upload(conn: &Connection, event: EventId, id: i64) -> Result<Option<Uploa
 impl Store {
     /// Adds a pending upload and returns its row.
     pub fn insert_upload(&self, u: NewUpload) -> Result<UploadRow> {
-        let conn = self.conn();
+        self.insert_upload_request(u, None, |_| Ok(()))
+    }
+
+    pub fn upload_request(
+        &self,
+        event: EventId,
+        guest: GuestId,
+        key: &str,
+    ) -> Result<Option<(i64, [u8; 32])>> {
+        self.conn()
+            .query_row(
+                "SELECT id, content_hash FROM uploads
+            WHERE event_id=?1 AND guest_id=?2 AND request_id=?3",
+                params![event, guest, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .db()
+    }
+
+    pub fn insert_upload_request(
+        &self,
+        u: NewUpload,
+        request: Option<(String, [u8; 32])>,
+        publish: impl FnOnce(&UploadRow) -> std::io::Result<()>,
+    ) -> Result<UploadRow> {
+        let (key, digest) = request.unzip();
+        let mut db = self.conn();
+        let conn = db.transaction().db()?;
         let size = i64::try_from(u.file_size).map_err(|_| Error::Invalid("too_large".into()))?;
         conn.execute(
             "INSERT INTO uploads (event_id, guest_id, guest_name, file_name, ext, file_size,
-                                  width, height, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                  width, height, created_at, request_id, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 u.event_id,
                 u.guest_id,
@@ -115,11 +143,18 @@ impl Store {
                 size,
                 u.width,
                 u.height,
-                u.created_at
+                u.created_at,
+                key,
+                digest
             ],
         )
         .db()?;
-        get_upload(&conn, u.event_id, conn.last_insert_rowid())?.ok_or(Error::NotFound)
+        let row =
+            get_upload(&conn, u.event_id, conn.last_insert_rowid())?.ok_or(Error::NotFound)?;
+        // A retry must never see a receipt before both files are in place.
+        publish(&row)?;
+        conn.commit().db()?;
+        Ok(row)
     }
 
     /// Removes the row whatever its status (an upload whose file could not be saved).
@@ -167,6 +202,48 @@ impl Store {
                 |r| r.get(0),
             )
             .db()
+    }
+
+    pub fn guest_receipts(
+        &self,
+        event: EventId,
+        guest: GuestId,
+        browsing: bool,
+        hide_weak: bool,
+    ) -> Result<Vec<pf_core::api::GuestUpload>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT u.id, u.file_name, u.status, u.request_id,
+             ?3 AND u.status='approved' AND photos.id IS NOT NULL AND {} AND NOT {}
+             AND (NOT ?4 OR NOT photos.auto_hidden OR EXISTS (
+                SELECT 1 FROM photo_unhide h WHERE h.event_id=u.event_id AND h.rel_path=u.rel_path
+             ))
+             FROM uploads u LEFT JOIN photos ON photos.event_id=u.event_id AND photos.rel_path=u.rel_path
+             WHERE u.event_id=?1 AND u.guest_id=?2 ORDER BY u.id DESC LIMIT ?5",
+             crate::cleanup::SHARED,crate::photos::ALL_HIDDEN
+        )).db()?;
+        stmt.query_map(
+            params![
+                event,
+                guest,
+                browsing,
+                hide_weak,
+                pf_core::config::UPLOAD_MAX_COUNT_LIMIT
+            ],
+            |r| {
+                let status: String = r.get(2)?;
+                Ok(pf_core::api::GuestUpload {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    status: parse_status(&status).ok_or_else(|| bad_column(2, status))?,
+                    request_id: r.get(3)?,
+                    visible: r.get(4)?,
+                })
+            },
+        )
+        .db()?
+        .collect::<rusqlite::Result<_>>()
+        .db()
     }
 
     /// The guest's pending and approved uploads.

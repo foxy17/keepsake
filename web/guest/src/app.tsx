@@ -65,6 +65,7 @@ export function stripLinkToken() {
 
 function sessionView(event: EventPublic, session: GuestSessionInfo): View {
   if (session.link_label || session.has_selfie) return { kind: 'gallery' };
+  if (!event.allow_all_photos && event.highlights) return { kind: 'gallery' };
   if (!event.gallery_only) return { kind: 'selfie' };
   return event.allow_all_photos ? { kind: 'gallery' } : { kind: 'message', text: LINK_REQUIRED, retry: true };
 }
@@ -265,7 +266,7 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     if (e.code === 'all_photos_disabled' && now.current.event?.gallery_only && !now.current.linkLabel) {
-      setView({ kind: 'message', text: LINK_REQUIRED, retry: true });
+      void load();
       return true;
     }
     if (e.code === 'link_gone') {
@@ -278,7 +279,7 @@ export function App({ api }: { api: GuestApi | null }) {
       setNotice(LINK_GONE);
       setStartScope(undefined);
       const { hasSelfie: selfie, event: ev } = now.current;
-      if (selfie || ev?.allow_all_photos) {
+      if (selfie || ev?.allow_all_photos || ev?.highlights) {
         setBrowsing(!selfie);
         setGalleryKey((k) => k + 1);
         setView({ kind: 'gallery' });
@@ -308,7 +309,9 @@ export function App({ api }: { api: GuestApi | null }) {
     let stopped = false;
     const beat = () => {
       api
-        .heartbeat(page.current, view.kind === 'gallery' && hasSelfie)
+        .heartbeat(page.current, view.kind === 'gallery' && hasSelfie, (open) => {
+          if (!stopped) setEvent((ev) => ev && !!ev.uploads_open !== open ? { ...ev, uploads_open: open } : ev);
+        })
         .then((rev) => {
           if (stopped) return;
           if (rev === 'selfie_expired') {
@@ -426,6 +429,11 @@ export function App({ api }: { api: GuestApi | null }) {
           setFamilyMax(info.max);
         }}
         onFamilyOff={familyOff}
+        onBrowse={!member && ev.allow_all_photos && ev.uploads_open ? () => {
+          setBrowsing(true);
+          setStartScope('all');
+          setView({ kind: 'gallery' });
+        } : undefined}
         onBack={
           hasSelfie || linkLabel || browsing
             ? () => {
@@ -465,7 +473,10 @@ export function App({ api }: { api: GuestApi | null }) {
       api={guestApi}
       event={ev}
       onSessionError={onSessionError}
-      onRetake={() => setView({ kind: 'selfie' })}
+      onRetake={() => {
+        setBrowsing(true);
+        setView({ kind: 'selfie' });
+      }}
       onPage={onPage}
       photosRev={photosRev}
       store={store}

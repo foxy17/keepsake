@@ -1,0 +1,164 @@
+.highlight-controls {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.highlight-controls > button { justify-self: start; }
+
+dialog.modal:has(.highlight-browser) {
+  width: min(1120px, 95vw);
+  max-height: none;
+  height: min(900px, 92dvh);
+  overflow: hidden;
+}
+dialog.modal:has(.highlight-browser) > .dialog {
+  max-width: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  padding: 20px 24px 14px;
+  overflow: hidden;
+}
+.dialog:has(.highlight-browser) > h2 { margin: 0 85px 16px 0; line-height: 44px; }
+.card > h2 + .highlight-browser { margin-top: 0; }
+.highlight-browser { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.highlight-browser [hidden] { display: none; }
+.highlight-browser button { min-height: 44px; }
+.highlight-close { position: absolute; top: 20px; right: 20px; }
+.highlight-search, .highlight-time, .highlight-switch {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.highlight-search input { flex: 1; min-width: 160px; }
+.highlight-time { margin-top: 10px; }
+.highlight-time label { flex: 1; min-width: 0; font-size: .875rem; }
+.highlight-time input { display: block; width: 100%; min-width: 0; }
+.highlight-browser .btn[aria-pressed=true], .highlight-search .btn[aria-expanded=true] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.highlight-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: repeat(auto-fill,minmax(215px,1fr));
+  gap: 20px 14px;
+  align-content: start;
+  padding: 6px;
+  margin: 12px -6px 0;
+  scrollbar-gutter: stable;
+}
+.highlight-results > p { grid-column: 1 / -1; padding-block: 2rem; text-align: center; }
+.highlight-cell { min-width: 0; position: relative; }
+.highlight-pick {
+  width: 100%;
+  display: block;
+  text-align: left;
+  padding: 0;
+  border: none;
+  color: var(--ink);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.highlight-pick img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4/3;
+  object-fit: cover;
+  background: var(--sunken);
+  border-radius: 8px;
+}
+.highlight-pick strong, .highlight-caption strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 6px;
+  font-size: .925rem;
+}
+.highlight-pick small, .highlight-caption small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.highlight-mark, .highlight-enlarge {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: white;
+  background: #131924a8;
+}
+.highlight-mark { left: 10px; top: 10px; width: 28px; height: 28px; border: 2px solid white; font-weight: 800; }
+.highlight-enlarge { top: 5px; right: 5px; width: 44px; border: none; cursor: zoom-in; }
+.highlight-pick[aria-pressed=true] .highlight-mark { background: var(--accent); color: var(--on-accent); }
+.highlight-pick[aria-pressed=true] img { outline: 3px solid var(--accent); outline-offset: 1px; }
+.highlight-view {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+.highlight-view > img {
+  display: block;
+  object-fit: contain;
+  background: #141617;
+  min-height: 0;
+  width: 100%;
+  border-radius: 8px;
+  flex: 1;
+}
+.highlight-switch { justify-content: center; }
+.highlight-switch .btn { min-width: 44px; }
+.highlight-caption { text-align: center; }
+.highlight-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.highlight-pages, .highlight-options { display: flex; gap: 8px; align-items: center; font-size: .875rem; }
+.highlight-pages span { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .highlight-view > img { animation: highlight-in 160ms ease-out; }
+  @keyframes highlight-in { from { opacity: .6; transform: scale(.985); } }
+}
+@media (max-width: 800px) {
+  dialog.modal:has(.highlight-browser) { width: 100%; height: 100dvh; margin: 0; }
+  dialog.modal:has(.highlight-browser) > .dialog {
+    border-radius: 0;
+    border: none;
+    padding: max(10px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+  .dialog:has(.highlight-browser) > h2 { margin-bottom: 10px; font-size: 1.22rem; }
+  .highlight-close { top: max(10px, env(safe-area-inset-top)); right: 12px; }
+  .highlight-browser { min-height: 460px; }
+  .highlight-results { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 10px; scrollbar-gutter: auto; min-height: 100px; }
+  .highlight-search input { flex-basis: 100%; }
+  .highlight-search button { flex: 1; }
+  .highlight-time small { flex-basis: 100%; }
+  .highlight-view > img { min-height: 126px; }
+  .highlight-switch { gap: 6px; }
+  .highlight-footer { flex-wrap: wrap; margin-top: 6px; padding-top: 6px; }
+  .highlight-pages { order: -1; flex-basis: 100%; justify-content: space-between; }
+  .highlight-browser .btn { padding-inline: 10px; font-size: .875rem; }
+  .highlight-options { flex-direction: column; align-items: flex-start; gap: 0; }
+  .highlight-options .btn { padding: 0; }
+  .highlight-pick small { font-size: .75rem; }
+}
+@media (max-width: 570px) {
+  .highlight-time { gap: 4px; }
+  .highlight-time label { display: grid; flex: 1 0 100%; grid-template-columns: 64px minmax(0,1fr); align-items: center; }
+  .highlight-time input { width: 100%; padding: 4px; }
+}

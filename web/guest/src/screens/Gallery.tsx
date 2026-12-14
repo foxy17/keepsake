@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ALL_PHOTOS_OFF, ApiError, errorMessage, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
 import { PhotoGrid } from '../components/PhotoGrid';
+import { Thumb } from '../components/Thumb';
 import { SelectBar } from '../components/SelectBar';
 import { UploadSheet } from '../components/UploadSheet';
 import { Viewer } from '../components/Viewer';
 import { DOWNLOADS_CLOSED } from '../lib/closed';
 import type { UploadQueue } from '../lib/uploadQueue';
-import { flatten, Selection } from '../lib/selection';
+import { flatten, needsZip, Selection } from '../lib/selection';
 import type { ThumbStore } from '../lib/thumbStore';
 import './Gallery.css';
 import './Gallery.cleanup.css';
@@ -261,7 +262,9 @@ export function Gallery(props: Props) {
   useEffect(() => () => uploadQueue.current?.cancel(), []);
   // The event as read again during the visit (downloads closed meanwhile); the app's copy until then.
   const [reread, setReread] = useState<EventPublic | null>(null);
-  useEffect(() => setReread(null), [given]);
+  useEffect(() => {
+    setReread((latest) => latest && { ...latest, uploads_open: given.uploads_open });
+  }, [given.uploads_open]);
   const event = reread ?? given;
   useEffect(() => { if (!phone) setMenu(false); }, [phone]);
   const [tab, setTab] = useState<Tab>(() => firstTab(initialScope, linkLabel));
@@ -274,6 +277,8 @@ export function Gallery(props: Props) {
   const [error, setError] = useState<{ message: string; offset: number } | null>(null);
   // The owner can turn All photos off while a guest is browsing; the server's refusal flips this.
   const [allOff, setAllOff] = useState(!event.allow_all_photos);
+  const [individual, setIndividual] = useState<number[]>([]);
+  useEffect(() => setIndividual((ids) => ids.length ? [] : ids), [photosRev?.rev]);
   const [selecting, setSelecting] = useState(false);
   const [selection, setSelection] = useState(() => new Selection());
   const [selectingAll, setSelectingAll] = useState(false);
@@ -314,7 +319,7 @@ export function Gallery(props: Props) {
   const canDownload = event.download_mode !== 'none' && !downloadsClosed;
   // A link visitor without a selfie has no photos of their own yet.
   const shownTabs: Tab[] = [...(linkLabel ? (['link'] as const) : []), ...(hasSelfie ? (['mine'] as const) : []), ...(allOff ? [] : (['all'] as const))];
-  if (!allOff && event.highlights) shownTabs.push('highlights');
+  if (event.highlights && !api.folder) shownTabs.push('highlights');
   // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
   const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
   const current: Tab = tabs.includes(tab) ? tab : tabs[0];
@@ -345,7 +350,7 @@ export function Gallery(props: Props) {
     if (!(e instanceof ApiError)) return false;
     if (e.code === 'all_photos_disabled') {
       setAllOff(true);
-      setTab(linkLabel ? 'link' : 'mine');
+      setTab(event.highlights ? 'highlights' : linkLabel ? 'link' : 'mine');
       setList(EMPTY_LIST);
       setViewer(null);
       stopSelecting();
@@ -507,14 +512,19 @@ export function Gallery(props: Props) {
       settingsRev.current = rev;
       setReread((previous) => api.folder ? fresh : { ...(previous ?? given), highlights: fresh.highlights });
       setAllOff(!fresh.allow_all_photos);
-      if (latest.current.scope === 'highlights' && !fresh.highlights) {
+      const removed = (latest.current.scope === 'highlights' && !fresh.highlights)
+        || (latest.current.scope === 'all' && !fresh.allow_all_photos);
+      if (removed) {
         setViewer(null);
-        setTab(fresh.allow_all_photos ? 'all' : linkLabel ? 'link' : 'mine');
         resetList();
+        if (!fresh.allow_all_photos && !fresh.highlights && !linkLabel && !hasSelfie) {
+          recoverRef.current(new ApiError(403, 'all_photos_disabled', ALL_PHOTOS_OFF));
+        }
+        setTab(fresh.allow_all_photos ? 'all' : fresh.highlights ? 'highlights' : linkLabel ? 'link' : 'mine');
       }
     }, () => { /* Retry on the next heartbeat. */ });
     return () => { cancelled = true; };
-  }, [api, photosRev, linkLabel, given]);
+  }, [api, photosRev, linkLabel, given, hasSelfie]);
 
   /**
    * The owner stopped (or started) sharing, hiding or grouping some photos: drop the withdrawn ones
@@ -825,9 +835,23 @@ export function Gallery(props: Props) {
   }
 
   function download() {
-    if (selection.count === 0) return;
-    postZip(api.zipUrl(), selection.ids);
-    say(`Preparing ${selection.count === 1 ? '1 photo' : `${selection.count} photos`}. Your download will start shortly.`);
+    const ids = selection.ids;
+    if (!canDownload || !ids.length) return;
+    if (needsZip(ids.length)) {
+      postZip(api.zipUrl(), ids);
+      say('Preparing ' + ids.length + ' photos. Look for the ZIP in Downloads.');
+    } else {
+      for (const id of ids) {
+        const link = document.createElement('a');
+        link.href = api.downloadUrl(id);
+        link.download = '';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      if (ids.length > 1) setIndividual(ids);
+      else say('Look for the photo in Downloads.');
+    }
     stopSelecting();
   }
 
@@ -839,12 +863,14 @@ export function Gallery(props: Props) {
   const countLabel = <span class="photo-count" data-testid="photo-count" ref={countRef} tabIndex={-1}>{countText}</span>;
   const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;
-  const dock = phone && !single;
+  const uploadsOpen = !api.folder && event.uploads_open === true;
+  const dock = phone && (!single || uploadsOpen);
+  const dockSelect = dock && tabs.length + Number(uploadsOpen) < 5;
   const select = canDownload && (
-    <button type="button" class={dock ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
+    <button type="button" class={dockSelect ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
       aria-pressed={selecting} disabled={!list.items.length && !selecting}
       onClick={() => selecting ? stopSelecting() : setSelecting(true)}>
-      {dock && <Icon name="select" />}{selecting ? 'Cancel' : 'Select'}
+      {dockSelect && <Icon name="select" />}{selecting ? 'Cancel' : 'Select'}
     </button>
   );
   const closedNote = downloadsClosed && (
@@ -853,12 +879,19 @@ export function Gallery(props: Props) {
     </p>
   );
   const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? event.session?.link_label : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
-  const tabList = !single && (
+  const crowded = phone && tabs.length + Number(uploadsOpen) + Number(canDownload && dockSelect) >= 5;
+  function dockLabel(id: Tab) {
+    if (phone && id === 'link' && (linkLabel?.length ?? 0) > 10) return 'Shared';
+    if (crowded && id === 'mine') return 'Mine';
+    if (crowded && id === 'all') return 'All';
+    return tabLabel(id);
+  }
+  const tabList = (!single || dock) && (
     <div class={phone ? 'dock-tabs' : 'tabs'} role="tablist" aria-label="Photo collections">
       {tabs.map((id) =>
         <button key={id} type="button" role="tab" class={phone ? 'dock-item' : 'tab'} data-testid={`tab-${id}`}
-          aria-selected={current === id} aria-current={current === id ? 'page' : undefined} onClick={() => switchTab(id)}>
-          {phone && <Icon name={id === 'link' ? 'people' : id === 'mine' ? 'mine' : id === 'highlights' ? 'star' : 'photos'} />}{tabLabel(id)}
+          aria-label={tabLabel(id) ?? undefined} aria-selected={current === id} aria-current={current === id ? 'page' : undefined} onClick={() => switchTab(id)}>
+          {phone && <Icon name={id === 'link' ? 'people' : id === 'mine' ? 'mine' : id === 'highlights' ? 'star' : 'photos'} />}<span>{dockLabel(id)}</span>
         </button>
       )}
     </div>
@@ -875,7 +908,6 @@ export function Gallery(props: Props) {
     </div>
   );
 
-  const uploadsOpen = event.uploads_open === true;
   function openUploads() {
     setMenu(false);
     setAdding(true);
@@ -923,9 +955,9 @@ export function Gallery(props: Props) {
                 Find my photos
               </button>
             )}
-            {(!phone || (single && !selecting)) && select}
+            {(!phone || (!dockSelect && !selecting)) && select}
             {!phone && closedNote}
-            {phone && (!event.gallery_only || uploadsOpen) && (
+            {phone && !event.gallery_only && (
               <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
                 onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
                 <Icon name="more" />
@@ -936,9 +968,6 @@ export function Gallery(props: Props) {
         {!phone && tabList}
       </header>
       {phone && menu && <Dialog sheet title="Album menu" onClose={() => setMenu(false)}>
-        {uploadsOpen && (
-          <button type="button" class="sheet-action" data-testid="add-photos" onClick={openUploads}><Icon name="sharing" />Add your photos</button>
-        )}
         {canAddMember && (
           <button type="button" class="sheet-action" data-testid="add-family" onClick={addMember}><Icon name="guests" />Add a family member</button>
         )}
@@ -964,7 +993,7 @@ export function Gallery(props: Props) {
           </div>
         </Dialog>
       )}
-      {adding && <UploadSheet api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
+      {adding && <UploadSheet closed={!uploadsOpen} api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
         {(single || phone) && (
@@ -1060,6 +1089,11 @@ export function Gallery(props: Props) {
             </svg>
           </div>
           <p>{emptyText(scope)}</p>
+          {uploadsOpen && (
+            <button type="button" class="btn btn-primary" data-testid="empty-upload" onClick={openUploads}>
+              Add photos
+            </button>
+          )}
         </div>
       ) : (
         <div class={refreshing ? 'is-refreshing' : undefined}>
@@ -1079,9 +1113,33 @@ export function Gallery(props: Props) {
         </div>
       )}
 
-      {dock && !selecting && viewer === null && <nav class="dock" aria-label="Gallery">{tabList}{select}</nav>}
+      {dock && !selecting && viewer === null && (
+        <nav class="dock" aria-label="Gallery">
+          {tabList}
+          {uploadsOpen && (
+            <button type="button" class="dock-item upload-action" aria-haspopup="dialog" aria-expanded={adding}
+              data-testid="add-photos" onClick={openUploads}><Icon name="sharing" /><span>Upload</span></button>
+          )}
+          {dockSelect && select}
+        </nav>
+      )}
       {selecting && (
-        <SelectBar count={selection.count} busy={selectingAll} onSelectAll={selectAll} onDownload={download} compact={phone} />
+        <SelectBar ids={selection.ids} downloadSize={api.downloadSize} busy={selectingAll} onSelectAll={selectAll} onDownload={download} compact={phone} />
+      )}
+
+      {canDownload && individual.length > 0 && (
+        <Dialog sheet title="Separate downloads" onClose={() => setIndividual([])}>
+          <p>Check Downloads for {individual.length} photos. If your browser skipped any, tap them below.</p>
+          <div class="separate-files">
+            {individual.map((id, i) => (
+              <a key={id} download href={api.downloadUrl(id)} aria-label={'Download photo ' + (i + 1)}>
+                {store ? <Thumb id={id} store={store} eager alt="" /> : <img alt="" src={api.thumbUrl(id)} />}
+                <Icon name="download" />
+              </a>
+            ))}
+          </div>
+          <button type="button" class="btn btn-primary btn-block" onClick={() => setIndividual([])}>Done</button>
+        </Dialog>
       )}
 
       {/* While the viewer is open the toast sits inside it, where its Undo can be reached. */}
@@ -1096,6 +1154,7 @@ export function Gallery(props: Props) {
           thumbUrl={api.thumbUrl}
           store={store}
           previewUrl={api.previewUrl}
+          downloadSize={api.downloadSize}
           downloadUrl={canDownload ? api.downloadUrl : null}
           onIndex={setViewer}
           onClose={() => setViewer(null)}

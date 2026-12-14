@@ -109,6 +109,10 @@ impl RateLimiter {
         bucket.over(limit, window, now)
     }
 
+    pub fn clear(&self, key: &str) {
+        self.inner.lock().keys.remove(key);
+    }
+
     #[cfg(test)]
     fn key_count(&self) -> usize {
         self.inner.lock().keys.len()

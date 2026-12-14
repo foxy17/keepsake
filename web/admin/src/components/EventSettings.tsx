@@ -4,7 +4,8 @@ import { errorText, useApi } from '../api';
 import { navigate } from '../router';
 import { BrowseFolder, cleanPath } from '../screens/Events';
 import { Appearance } from './Appearance';
-import { CoverPicker, HighlightsPicker } from './CoverPicker';
+import { CoverPicker } from './CoverPicker';
+import { HighlightsPicker } from './HighlightsPicker';
 import { Dialog } from '@photofinder/shared/navigation';
 import { FeatureSettings } from './FeatureSettings';
 import './EventSettings.css';
@@ -155,7 +156,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
             />
             <span>
               Show the "All photos" tab
-              <small class="hint">Guests can browse shared photos except those you hide from All photos on the Photos tab.</small>
+              <small class="hint">Turning this off keeps published Highlights available. Hide individual photos in Photos.</small>
             </span>
           </label>
           <SaveNote fb={fb} k="browse" />
@@ -226,7 +227,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
         <SaveNote fb={fb} k="cover" />
       </section>
 
-      <HighlightsPicker key={event.id} event={event} />
+      <HighlightsPicker key={event.id} event={event} onPublish={(highlights) => onChange({ ...event, highlights })} />
       <FeatureSettings event={event} patch={patch} fb={fb} />
 
       <section class="card" aria-labelledby="removal-heading">

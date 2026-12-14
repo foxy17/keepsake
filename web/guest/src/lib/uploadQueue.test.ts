@@ -320,3 +320,44 @@ describe('uploadErrorMessage', () => {
     }
   });
 });
+
+it('retries only missing receipts in a batch of 50, even after the last slot is used', async () => {
+  const attempts: string[] = [];
+  const saved = new Map<string, number>();
+  const q = createUploadQueue({
+    async uploadPhoto(_file, _name, opts) {
+      const key = opts!.requestId!;
+      attempts.push(key);
+      if (!saved.has(key)) {
+        saved.set(key, saved.size + 1);
+        if ([11, 50].includes(saved.size)) throw new ApiError(0, 'network', '');
+      }
+      return { id: saved.get(key)!, used: saved.size, limit: 50 };
+    },
+  }, { ...LIMITS, remaining: 50 });
+  q.add(Array.from({ length: 50 }, () => jpeg('same.jpg')));
+  await vi.waitFor(() => expect(q.items.filter((i) => i.retryable)).toHaveLength(2));
+  expect(q.setLimits({ ...LIMITS, remaining: 0 })).toBe(true);
+  q.retryFailed();
+  await vi.waitFor(() => expect(q.items.every((i) => i.state === 'done')).toBe(true));
+  expect(attempts.slice(50)).toEqual([attempts[10], attempts[49]]);
+  expect(saved.size).toBe(50);
+  expect(new Set(q.items.map((i) => i.receiptId)).size).toBe(50);
+});
+
+it('retains a timed out file for retry but does not resend a rejected image', async () => {
+  const f = fakeApi();
+  const queue = createUploadQueue(f.api, LIMITS);
+  queue.add([jpeg('slow.jpg'), jpeg('broken.jpg')]);
+  await flush();
+  f.calls[0].reject(new ApiError(408, 'upload_timeout', ''));
+  await flush();
+  f.calls[1].reject(new ApiError(422, 'bad_image', ''));
+  await flush();
+  queue.retryFailed();
+  expect(f.calls.map((call) => call.name)).toEqual(['slow.jpg', 'broken.jpg', 'slow.jpg']);
+  expect(f.calls[2].opts?.requestId).toBe(f.calls[0].opts?.requestId);
+  f.ok(2);
+  await flush();
+  expect(states(queue)).toEqual(['slow.jpg:done', 'broken.jpg:failed']);
+});

@@ -1,0 +1,18 @@
+.guest-check {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  font-size: var(--text-small);
+}
+.guest-check summary { cursor: pointer; padding: 12px 0; font-weight: 650; }
+.guest-check dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0 0 12px;
+}
+.guest-check dt { color: var(--muted); }
+.guest-check dd { margin: 0; overflow-wrap: anywhere; }
+.guest-check .btn { margin: 6px 0; }
+.link-item > .guest-check { grid-column: 1 / -1; }
+.share-folders .guest-check { flex-basis: 100%; }
