@@ -8,12 +8,13 @@ import { ExtraModels } from '../components/ExtraModels';
 import { DASHBOARD_THEME_KEY, dashboardTheme } from '../lib/theme';
 import '../components/EventSettings.css';
 
-/** The port this dashboard was opened on, when it was opened on this computer. */
-function localPort(): number | null {
-  const { hostname, port } = window.location;
-  if (!port || !['localhost', '127.0.0.1', '[::1]'].includes(hostname)) return null;
-  const n = Number(port);
-  return Number.isInteger(n) ? n : null;
+export function movedDashboard(href: string, previous: number, saved: number, theme: string): URL | null {
+  const next = new URL(href);
+  // Keepsake serves plain HTTP. A proxy's public address can stay on its own port.
+  if (next.protocol !== 'http:' || Number(next.port) !== previous || previous === saved) return null;
+  next.port = String(saved);
+  next.searchParams.set('dashboardTheme', theme);
+  return next;
 }
 
 /** `#/settings`: app-wide settings and the admin password. */
@@ -35,12 +36,12 @@ export function Settings({ version, refreshModels }: { version: string; refreshM
     try {
       const saved = await api.patchSettings(p);
       settings.set(saved);
-      if (p.port !== undefined && before && localPort() === before.port && saved.port !== before.port) {
-        const next = new URL(window.location.href);
-        next.port = String(saved.port);
-        next.searchParams.set('dashboardTheme', theme);
-        window.location.replace(next);
-        return;
+      if (p.port !== undefined && before) {
+        const next = movedDashboard(window.location.href, before.port, saved.port, theme);
+        if (next) {
+          window.location.replace(next);
+          return;
+        }
       }
       if (p.detector_model !== undefined || p.use_directml !== undefined || p.index_threads !== undefined) refreshModels();
       show({ key, ok: true, text: ok });
