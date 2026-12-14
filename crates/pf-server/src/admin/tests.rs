@@ -108,6 +108,7 @@ async fn app_without_password() -> TestApp {
         port: 8470,
         public_port: 8471,
         open_browser: false,
+        start_in_tray: false,
         gallery_only: false,
         fake_analyzer: true,
         trust_private_proxy: false,

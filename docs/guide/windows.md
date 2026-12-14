@@ -4,6 +4,14 @@
 
 Use Windows 10 or 11 on an x64 PC. Before using face recognition, read the [model terms](model-licence.md).
 
+## Start with Windows
+
+The desktop app starts in the system tray when you sign in to Windows. This is on by default after you open Keepsake once. It does not open a browser at sign-in. Use the tray icon near the clock to open the dashboard or quit.
+
+To turn it off, open **App settings → This computer** and clear **Start Keepsake when I sign in to Windows**. This applies to your Windows account. If Windows disables the entry in **Settings → Apps → Startup**, enable it there too. After moving the ZIP installation or downloading a new version, open it once to update the startup path.
+
+Console runs, gallery-only servers and launches with a fixed port leave Windows startup alone. A named Cloudflare tunnel still needs its own connector running.
+
 ## Open the dashboard
 
 1. Get the Windows EXE from [Keepsake releases](https://github.com/foxy17/keepsake/releases). Use the ZIP if you want to run commands from a terminal. Extract the entire ZIP and keep the DLLs beside `Keepsake.exe`.

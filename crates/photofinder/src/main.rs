@@ -50,6 +50,10 @@ struct Cli {
     #[arg(long)]
     no_open: bool,
 
+    #[cfg(windows)]
+    #[arg(long, hide = true, conflicts_with_all = ["no_open", "gallery_only"])]
+    start_in_tray: bool,
+
     /// Serve pre-indexed galleries headlessly without loading models, indexing or selfie search.
     #[arg(long, env = "PHOTOFINDER_GALLERY_ONLY",
           value_parser = BoolishValueParser::new(), default_value_t = false,
@@ -134,6 +138,10 @@ impl Cli {
     }
 
     fn server_config(self, exe_dir: &Path) -> ServerConfig {
+        #[cfg(windows)]
+        let start_in_tray = self.start_in_tray;
+        #[cfg(not(windows))]
+        let start_in_tray = false;
         ServerConfig {
             data_dir: self.data_dir(exe_dir),
             models_dir: self.models_dir(exe_dir),
@@ -141,7 +149,8 @@ impl Cli {
             // 0 = not given: the server uses the saved setting or the default.
             port: self.port.unwrap_or(0),
             public_port: 0,
-            open_browser: !self.no_open && !self.gallery_only,
+            open_browser: !self.no_open && !self.gallery_only && !start_in_tray,
+            start_in_tray,
             gallery_only: self.gallery_only,
             fake_analyzer: self.fake_analyzer,
             trust_private_proxy: self.trust_private_proxy,
@@ -239,6 +248,15 @@ mod tests {
         assert!(c.open_browser);
         assert!(!c.fake_analyzer);
         assert!(!c.trust_private_proxy);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sign_in_launch_uses_the_tray_without_opening_a_browser() {
+        let cfg = parse(&["--start-in-tray"]);
+        assert!(cfg.start_in_tray);
+        assert!(!cfg.open_browser);
+        assert!(!parse(&["--no-open"]).start_in_tray);
     }
 
     #[test]

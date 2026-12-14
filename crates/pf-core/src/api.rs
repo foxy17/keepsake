@@ -1331,12 +1331,17 @@ pub struct GlobalSettings {
     #[ts(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port_locked: Option<bool>,
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_with_windows: Option<bool>,
 }
 
 /// Every field is optional; only present fields change.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, TS)]
 #[ts(export)]
 pub struct GlobalSettingsPatch {
+    #[ts(optional)]
+    pub start_with_windows: Option<bool>,
     #[ts(optional)]
     pub port: Option<u16>,
     #[ts(optional)]

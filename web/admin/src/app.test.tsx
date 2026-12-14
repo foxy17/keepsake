@@ -870,11 +870,30 @@ describe('guests, live, log, settings', () => {
     expect(text.some((t) => t.includes('Wrong password (typed name: Smoke Tester)'))).toBe(true);
   });
 
+  it('saves the Windows startup preference separately and restores it after a failed save', async () => {
+    const api = mockAdminApi();
+    const initial = await api.settings();
+    vi.spyOn(api, 'settings').mockResolvedValue({ ...initial, start_with_windows: true });
+    const save = vi.spyOn(api, 'patchSettings');
+    show(api, '#/settings');
+    const toggle = await screen.findByTestId('settings-startup') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    await screen.findByText('Automatic startup is off.');
+    expect(save).toHaveBeenCalledWith({ start_with_windows: false });
+    expect(toggle.checked).toBe(false);
+    save.mockRejectedValueOnce(new ApiError(422, 'invalid', 'Windows blocked the change.'));
+    fireEvent.click(toggle);
+    await screen.findByText('Not saved. Windows blocked the change.');
+    expect(toggle.checked).toBe(false);
+  });
+
   it('shows both new ports after a live change', async () => {
     const api = mockAdminApi();
     const patch = vi.spyOn(api, 'patchSettings');
     show(api, '#/settings');
     const port = await screen.findByTestId('settings-port');
+    expect(screen.queryByTestId('settings-startup')).toBeNull();
     expect(screen.queryByTestId('setting-saved')).toBeNull();
     fireEvent.change(port, { target: { value: '8500' } });
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ port: 8500 }));

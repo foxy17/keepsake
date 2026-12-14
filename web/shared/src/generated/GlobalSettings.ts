@@ -5,4 +5,4 @@ export type GlobalSettings = { port: number, data_dir: string, detector_model: D
 /**
  * The extra models (eyes, quality, smile) are switched on.
  */
-extra_models: boolean, port_locked?: boolean, };
+extra_models: boolean, port_locked?: boolean, start_with_windows?: boolean, };

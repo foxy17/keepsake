@@ -2229,6 +2229,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tray-item",
+ "windows-registry",
  "windows-sys 0.61.2",
  "zip",
 ]
