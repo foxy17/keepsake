@@ -5,6 +5,19 @@ import './GuestPreview.css';
 
 type Invite = 'event' | LinkKind | 'folder';
 
+export function invitationState(event: EventAdmin, kind: Invite, galleryOnly: boolean, now: number) {
+  const f = event.features;
+  const folder = kind === 'folder';
+  const expired = f.expires_at !== null && now >= f.expires_at;
+  const requiresLink = kind === 'event' && galleryOnly && !event.allow_all_photos && !event.highlights;
+  const blocked = expired ? 'This invitation has expired.'
+    : event.status === 'closed' ? 'This event is closed.'
+    : event.status === 'locked' ? 'This event is locked to new guests.'
+    : requiresLink ? 'New guests need a personal, family or folder link.' : null;
+  const uploads = !folder && !blocked && f.uploads_enabled && (!f.uploads_until || now < f.uploads_until);
+  return { blocked, uploads };
+}
+
 export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
   event: EventAdmin;
   tunnel?: TunnelStatus;
@@ -15,13 +28,8 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
   const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   const f = event.features;
   const now = Date.now() / 1000;
-  const expired = f.expires_at !== null && now >= f.expires_at;
   const folder = kind === 'folder';
-  const requiresLink = kind === 'event' && galleryOnly && !event.allow_all_photos && !event.highlights;
-  const blocked = expired ? 'This invitation has expired.'
-    : event.status === 'closed' ? 'This event is closed.'
-    : event.status === 'locked' ? 'This event is locked to new guests.'
-    : requiresLink ? 'New guests need a personal, family or folder link.' : null;
+  const { blocked, uploads } = invitationState(event, kind, galleryOnly, now);
   const access = folder ? 'Anyone with the link' : [
     'Name', event.require_contact && 'contact details', !event.passwordless && 'guest password',
   ].filter(Boolean).join(', ');
@@ -29,7 +37,6 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
     kind === 'person' && 'Personal collection', kind === 'family' && 'Family collection',
     event.allow_all_photos && 'All photos', event.highlights && 'Highlights', !galleryOnly && 'Selfie matches',
   ].filter(Boolean).join(' · ');
-  const uploads = !folder && !blocked && f.uploads_enabled && (!f.uploads_until || now < f.uploads_until);
   const downloads = blocked || event.download_mode === 'none' || (f.downloads_until && now >= f.downloads_until)
     ? 'Off' : event.download_mode === 'previews' ? 'Previews only' : 'Originals';
   const target = new URL(href, location.origin);

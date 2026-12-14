@@ -18,7 +18,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**New in v0.4.2** · [Check guest access](docs/guide/sharing-links.md#check-an-invitation-before-printing), [search for highlights](docs/guide/hosting-an-event.md#choose-highlights) and [retry interrupted uploads](docs/guide/guest.md#send-your-own-photos).
+**New in v0.4.3** · [View larger photos](docs/guide/hosting-an-event.md#view-a-photo-up-close), [copy an event reminder](docs/guide/sharing-links.md#send-a-reminder) and [check gallery and upload problems](docs/guide/vps-diagnostics.md#check-from-the-dashboard).
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models

@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, type Page, type Download } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page, type Download } from '@playwright/test';
 
 async function enter(page: Page, slug: string) {
   await page.goto('/e/' + slug + '/');
@@ -88,11 +88,18 @@ test('one and five picks download separately, six arrive in one ZIP', async ({ p
   }
 });
 
-test('a gallery-only guest sees the chosen highlights and Upload with All photos off', async ({ page, request }) => {
-  const admin = 'http://127.0.0.1:8480/admin/api';
-  expect((await request.post(admin + '/setup', { data: { password: 'sample-test-password' } })).ok()).toBe(true);
+const admin = 'http://127.0.0.1:8480/admin/api';
+
+async function sampleAdmin(request: APIRequestContext) {
+  const state = await (await request.get(admin + '/state')).json();
+  const auth = state.needs_setup ? '/setup' : '/login';
+  expect((await request.post(admin + auth, { data: { password: 'sample-test-password' } })).ok()).toBe(true);
   const events = await (await request.get(admin + '/events')).json();
-  const event = events.find((item: { slug: string }) => item.slug === 'sample');
+  return events.find((item: { slug: string }) => item.slug === 'sample');
+}
+
+test('a gallery-only guest sees the chosen highlights and Upload with All photos off', async ({ page, request }) => {
+  const event = await sampleAdmin(request);
   const path = admin + '/events/' + event.id;
   const picks = [2, 4, 7];
   expect((await request.post(path + '/highlights', { data: { enabled: true, ids: picks } })).ok()).toBe(true);
@@ -107,4 +114,65 @@ test('a gallery-only guest sees the chosen highlights and Upload with All photos
   await expect(dock.getByRole('button', { name: 'Upload' })).toBeInViewport();
   expect((await page.request.get('/e/sample/api/photos/1/download')).status()).toBe(404);
   expect((await page.request.get('/e/sample/api/photos/2/download')).status()).toBe(200);
+});
+
+test('only the dashboard can diagnose originals and a changed domain stops a reminder', async ({ page }) => {
+  const event = await sampleAdmin(page.request);
+  const guest = await page.request.post('/admin/api/events/' + event.id + '/diagnostics');
+  expect(guest.status()).toBe(404);
+  const setOrigin = async (origin: string) => {
+    expect((await page.request.post(admin + '/tunnel/origin', { data: { origin } })).ok()).toBe(true);
+  };
+  await setOrigin('https://gallery.invalid');
+  await page.goto('http://127.0.0.1:8480/admin/#/events/' + event.id);
+  await page.getByTestId('tab-sharing').click();
+  await page.getByText('Gallery and upload diagnostics').click();
+  await page.getByRole('button', { name: 'Run checks' }).click();
+  await expect(page.getByText('Accepting local connections.')).toBeVisible();
+  await expect(page.getByText('First 50 opened.')).toBeVisible();
+  await expect(page.getByText('Write succeeded.')).toBeVisible();
+  await page.getByText('After-event reminder').click();
+  const field = page.getByLabel('Reminder message');
+  const edited = 'Hi! ' + await field.inputValue();
+  expect(edited).toContain('https://gallery.invalid/e/sample/');
+  await field.fill(edited);
+  await setOrigin('https://new.invalid');
+  await expect(page.getByRole('button', { name: 'Copy reminder' })).toBeDisabled({ timeout: 20_000 });
+  await expect(page.getByText(/Reset the draft before copying/)).toBeVisible();
+  await expect(field).toHaveValue(edited);
+});
+
+test('enlarging and browsing preserves photo selection and returns to the enclosing dialog', async ({ page }) => {
+  const event = await sampleAdmin(page.request);
+  await page.goto('http://127.0.0.1:8480/admin/#/events/' + event.id);
+  await page.getByTestId('tab-photos').click();
+  const tiles = page.getByTestId('admin-photo');
+  const first = tiles.first();
+  await first.locator('.photo-select').click();
+  const expand = first.getByRole('button', { name: /^Enlarge / });
+  await expand.click();
+  const viewer = page.getByRole('dialog', { name: 'Photo viewer' });
+  const img = viewer.getByRole('img');
+  await expect(img).toHaveAttribute('src', /\/preview$/);
+  await viewer.getByRole('button', { name: 'Zoom' }).click();
+  await expect.poll(() => img.evaluate(el => el.clientWidth)).toBeGreaterThan(320);
+  await page.keyboard.press('ArrowRight');
+  const nextId = await tiles.nth(1).getAttribute('data-photo-id');
+  await expect(img).toHaveAttribute('src', new RegExp('/photos/' + nextId + '/preview$'));
+  const thirdId = await tiles.nth(2).getAttribute('data-photo-id');
+  await page.route('**/photos/' + thirdId + '/preview', route => route.fulfill({ status: 404 }));
+  await viewer.getByRole('button', { name: 'Next photo' }).click();
+  await expect(viewer.getByText(/Showing thumbnail/)).toBeVisible();
+  await expect(img).toHaveAttribute('src', new RegExp('/photos/' + thirdId + '/thumb$'));
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(expand).toBeFocused();
+  await expect(page.getByTestId('photos-selected')).toHaveText('1 selected');
+
+  await first.getByTestId('photo-analysis').click();
+  const analysis = page.getByRole('dialog', { name: 'Photo analysis' });
+  await analysis.getByRole('button', { name: /^Enlarge / }).click();
+  await viewer.getByRole('button', { name: 'Close' }).click();
+  await expect(analysis).toBeVisible();
+  await expect(analysis.getByRole('button', { name: /^Enlarge / })).toBeFocused();
 });

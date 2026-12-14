@@ -1,3 +1,4 @@
+import { Enlarge } from './Enlarge';
 import type { EventAdmin, MergeSuggestion, PeopleList, PersonSummary } from '@photofinder/shared';
 import { Dialog } from '@photofinder/shared/navigation';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
@@ -134,7 +135,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
   const card = (p: PersonSummary) => {
     const at = chosen.indexOf(p.id);
     return (
-      <li key={p.id}>
+      <li key={p.id} class="view-anchor">
         <button
           type="button"
           class={'person-card' + (at >= 0 ? ' selected' : '')}
@@ -151,6 +152,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
           </span>
           <span class="muted small">{plural(p.photo_count, 'photo')}</span>
         </button>
+        {p.cover_face_id != null && <Enlarge src={api.faceCropUrl(event.id, p.cover_face_id)} name={personName(p)} />}
       </li>
     );
   };
@@ -255,8 +257,8 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
               return (
                 <li key={`${s.a}-${s.b}`} class="suggestion" data-testid="merge-suggestion">
                   <span class="suggestion-faces">
-                    <FaceCrop eventId={event.id} faceId={a.cover_face_id} />
-                    <FaceCrop eventId={event.id} faceId={b.cover_face_id} />
+                    <FaceCrop eventId={event.id} faceId={a.cover_face_id} enlarge={personName(a)} />
+                    <FaceCrop eventId={event.id} faceId={b.cover_face_id} enlarge={personName(b)} />
                   </span>
                   <span class="suggestion-names">
                     {personName(a)} and {personName(b)}

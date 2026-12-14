@@ -5,6 +5,16 @@
 Work from the container outwards. A healthy container proves the dashboard answered
 inside Docker. It says nothing about the public IP, DNS or TLS.
 
+## Check from the dashboard
+
+Open the event and choose **Sharing → Gallery and upload diagnostics → Run checks**. The dashboard shows the paths Keepsake uses. With the supplied Compose file, it also shows the configured host folders. Expand **Check Docker mounts on the host** to verify them.
+
+- If DNS fails but the guest port answers, check the domain and DNS records. If the guest port fails, check the listener and the port your proxy uses.
+- If the photo folder is readable but originals fail, compare filenames and check that the correct folder is mounted. The check opens up to the first 50 indexed files.
+- The photo mount can stay read-only. The data folder needs write access. Uploads pause below 2 GiB of free space.
+
+Use **Copy report without paths** to share the results. It leaves out addresses, paths and credentials. Try the guest link from another network even if all local checks pass.
+
 ## Check the host and container
 
 Run these commands in the Compose directory. Check logs for private details before sharing them.
@@ -19,7 +29,7 @@ docker compose logs --tail 50 photofinder
 | Symptom | Check | Next step |
 |---|---|---|
 | Docker cannot connect | `docker info` | Check daemon status and user permissions. A Docker socket grants host control. |
-| No matching image or exec format error | `uname -m`, `docker buildx imagetools inspect ghcr.io/foxy17/keepsake:0.4.2` | Use a 64-bit Linux host. Remove a forced platform and pull the native image. |
+| No matching image or exec format error | `uname -m`, `docker buildx imagetools inspect ghcr.io/foxy17/keepsake:0.4.3` | Use a 64-bit Linux host. Remove a forced platform and pull the native image. |
 | Restart loop, exit 137 | `docker stats --no-stream`, `free -h`, `docker inspect -f '{{.State.OOMKilled}}' "$(docker compose ps -aq photofinder)"` | If the kernel killed the process, try gallery-only mode and check container limits. Exit 137 alone does not prove an OOM kill. |
 | Cannot open database | `ls -ldn data photos`, `df -h`, `df -i` | Check free space, inodes and UID 1000 access. A read-only SQLite directory cannot store its journal. Check SELinux audit logs on enforcing hosts. |
 | Health check fails | `docker compose logs --tail 50 photofinder` | Check mount paths and port conflicts. Use `ss -lnt` to see occupied ports. |

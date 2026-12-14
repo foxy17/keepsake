@@ -1,3 +1,16 @@
+.share-tool {
+  border-top: 1px solid var(--line);
+  margin-top: var(--space-2);
+}
+.share-tool textarea { resize: vertical; line-height: 1.5; }
+.share-tool dl { margin-top: var(--space-3); }
+.share-tool > summary { font-size: var(--text-body); }
+
+@media (max-width: 480px) {
+  .share-tool dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .share-tool dt:not(:first-child) { margin-top: var(--space-3); }
+}
+
 /* Sharing tab: link status and the collapsed raw connector error. */
 .share-status {
   margin: var(--space-2) 0 0;

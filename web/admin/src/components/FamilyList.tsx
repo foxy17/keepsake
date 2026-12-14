@@ -129,7 +129,7 @@ function FamilyCard({
       <ul class="family-members">
         {members.map((p) => (
           <li key={p.id}>
-            <FaceCrop eventId={event.id} faceId={p.cover_face_id} />
+            <FaceCrop eventId={event.id} faceId={p.cover_face_id} enlarge={personName(p)} />
             <span class="person-name">{personName(p)}</span>
           </li>
         ))}

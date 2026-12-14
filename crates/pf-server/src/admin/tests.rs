@@ -791,6 +791,38 @@ async fn ten_bad_logins_then_rate_limited() {
 }
 
 #[tokio::test]
+async fn diagnostics_separate_missing_originals_from_upload_space() {
+    let app = test_app().await;
+    let event = app
+        .seed_event("Alpha", "pw", &[photo("a.png", RED, RED)])
+        .await;
+    let cookie = app.admin_cookie().await;
+    let path = format!("/events/{}/diagnostics", event.id);
+    let check = || async {
+        expect_json(
+            api(&app, "POST", &path, Some(&cookie), None).await,
+            StatusCode::OK,
+        )
+        .await
+    };
+    app.state.upload_gate.set_free_space(|_| Some(0));
+    let result = check().await;
+    assert_eq!(result["unavailable"], 0);
+    assert_eq!(result["checked"], 1);
+    assert_eq!(result["low_space"], true);
+    assert_eq!(result["writable"], true);
+    assert!(result["resolves"].is_null());
+    std::fs::remove_file(Path::new(&event.photo_dir).join("a.png")).unwrap();
+    app.state
+        .upload_gate
+        .set_free_space(|_| Some(pf_core::config::UPLOAD_FREE_SPACE_MIN));
+    let result = check().await;
+    assert_eq!(result["unavailable"], 1);
+    assert_eq!(result["readable"], true);
+    assert_eq!(result["low_space"], false);
+}
+
+#[tokio::test]
 async fn every_route_requires_admin_session() {
     let app = test_app().await;
     let ev = app
@@ -809,6 +841,7 @@ async fn every_route_requires_admin_session() {
             "/events".into(),
             Some(json!({"name": "X", "photo_dir": ev.photo_dir, "password": "p"})),
         ),
+        ("POST", format!("/events/{id}/diagnostics"), None),
         ("GET", format!("/events/{id}"), None),
         (
             "PATCH",

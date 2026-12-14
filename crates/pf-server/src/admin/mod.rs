@@ -10,6 +10,7 @@
 mod analysis;
 mod auth;
 mod cleanup;
+mod diagnostics;
 mod events;
 mod exclusion;
 mod folder;
@@ -86,6 +87,7 @@ pub fn router(surface: crate::config::Surface) -> Router<AppState> {
             "/events/{id}/highlights/photos",
             post(events::highlight_photos),
         )
+        .route("/events/{id}/diagnostics", post(diagnostics::run))
         .route("/events/{id}/photos", get(events::photos))
         .route("/events/{id}/photos/{pid}/thumb", get(events::thumb))
         .route("/events/{id}/photos/{pid}/analysis", get(analysis::photo))

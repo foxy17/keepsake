@@ -1,3 +1,4 @@
+import { Enlarge } from './Enlarge';
 import type { AdminPhoto, EventAdmin, ExclusionRequest, PhotoFilter } from '@photofinder/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
@@ -419,6 +420,7 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                   <button type="button" class="photo-select" aria-pressed={selected} aria-label={name}>
                     <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt="" loading="lazy" draggable={false} />
                   </button>
+                  <Enlarge eventId={event.id} id={p.id} name={name} page={() => items.map(item => item.id)} />
                   <span class="photo-check" aria-hidden="true" />
                   {p.excluded && <span class="photo-badge">Not shared</span>}
                   {!p.excluded && p.all_hidden && <span class="photo-badge">Hidden from All</span>}

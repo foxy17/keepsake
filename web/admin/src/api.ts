@@ -95,8 +95,26 @@ export interface FolderListing {
   drives: string[];
 }
 
+export interface HostingReport {
+  gallery_only: boolean;
+  photo_dir: string;
+  data_dir: string;
+  host_photos: string | null;
+  host_data: string | null;
+  readable: boolean;
+  checked: number;
+  unavailable: number;
+  writable: boolean;
+  low_space: boolean | null;
+  guest_port: number;
+  listening: boolean;
+  domain: string | null;
+  resolves: boolean | null;
+}
+
 /** One method per row of the Admin HTTP table (base `/admin/api`). */
 export interface AdminApi {
+  diagnostics(id: number): Promise<HostingReport>;
   state(): Promise<AdminState>;
   setup(password: string): Promise<void>;
   login(password: string): Promise<void>;
@@ -246,6 +264,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     eventPhotoThumbUrl: (id, photoId) => `${base}/events/${id}/photos/${photoId}/thumb`,
     photoFolders: (id) => get(`/events/${id}/photo-folders`),
     setExclusion: (id, body) => post(`/events/${id}/photos/exclusion`, body),
+    diagnostics: (id) => post('/events/' + id + '/diagnostics'),
     tunnel: () => get('/tunnel'),
     tunnelCommand: (action) => post('/tunnel', { action }),
     setOrigin: (origin) => post('/tunnel/origin', { origin }),

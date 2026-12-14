@@ -1,3 +1,4 @@
+import { Enlarge } from './Enlarge';
 import type { EventAdmin, PersonGroupFilter, PersonSummary, SplitRequest, SplitTo } from '@photofinder/shared';
 import { AddToFolder, toggleId } from './ShareFolders';
 import { Dialog } from '@photofinder/shared/navigation';
@@ -27,10 +28,12 @@ export function personName(p: PersonSummary | undefined): string {
  * A square face picture. A person can be left with no face (a pinned person whose faces all moved
  * away): then a plain placeholder keeps the grid's shape.
  */
-export function FaceCrop({ eventId, faceId, class: cls = 'face-crop' }: { eventId: number; faceId: number | null; class?: string }) {
+export function FaceCrop({ eventId, faceId, class: cls = 'face-crop', enlarge }: { eventId: number; faceId: number | null; class?: string; enlarge?: string }) {
   const api = useApi();
   if (faceId == null) return <span class={`${cls} face-empty`} data-testid="face-placeholder" aria-hidden="true" />;
-  return <img class={cls} src={api.faceCropUrl(eventId, faceId)} alt="" loading="lazy" draggable={false} />;
+  const src = api.faceCropUrl(eventId, faceId);
+  const image = <img class={cls} src={src} alt="" loading="lazy" draggable={false} />;
+  return enlarge ? <Enlarge src={src} name={enlarge}>{image}</Enlarge> : image;
 }
 
 const PAGE = 60;
@@ -97,7 +100,7 @@ export function PersonPage({ event, person, people, onBack, onChange }: PersonPa
       </button>
 
       <div class="card person-head">
-        <FaceCrop eventId={event.id} faceId={person.cover_face_id} class="face-crop large" />
+        <FaceCrop eventId={event.id} faceId={person.cover_face_id} class="face-crop large" enlarge={personName(person)} />
         <div class="person-head-body">
           <label class="field">
             <span>Name</span>
@@ -242,10 +245,10 @@ function PersonPhotos({ event, person, people }: { event: EventAdmin; person: Pe
           ) : (
             <ul>
               {others.map((p) => (
-                <li key={p.id}>
+                <li class="row" key={p.id}>
+                  <FaceCrop eventId={event.id} faceId={p.cover_face_id} class="face-crop tiny" enlarge={personName(p)} />
                   <label class="check">
                     <input type="checkbox" checked={withIds.includes(p.id)} onChange={() => toggleWith(p.id)} />
-                    <FaceCrop eventId={event.id} faceId={p.cover_face_id} class="face-crop tiny" />
                     {personName(p)}
                   </label>
                 </li>
@@ -292,6 +295,7 @@ function PersonPhotos({ event, person, people }: { event: EventAdmin; person: Pe
                   onClick={() => setPicks(toggleId(picks, ph.id))}>
                   <img src={api.eventPhotoThumbUrl(event.id, ph.id)} alt={ph.rel_path} loading="lazy" draggable={false} />
                 </button>
+                <Enlarge eventId={event.id} id={ph.id} name={ph.rel_path} page={() => items.map(item => item.id)} />
               </li>
             ))}
           </ul>
@@ -438,6 +442,7 @@ function PersonFaces({
                     <FaceCrop eventId={event.id} faceId={f.face_id} />
                     <input type="checkbox" checked={on} aria-label={`Face ${(offset + i + 1).toLocaleString('en')} of ${total.toLocaleString('en')}`} onChange={() => toggle(f.face_id)} />
                   </label>
+                  <Enlarge eventId={event.id} id={f.photo_id} name={'photo for face ' + (offset + i + 1)} />
                 </li>
               );
             })}
