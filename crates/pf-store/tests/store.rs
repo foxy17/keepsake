@@ -660,11 +660,13 @@ fn admin_session_expiry() {
     assert!(!s.admin_session_valid(&k3, 150).unwrap());
 
     s.create_admin_session(&k3, 100, 1000).unwrap();
-    s.delete_admin_sessions_except(Some(&k2)).unwrap();
+    s.replace_admin_password("admin_password_hash", "changed", Some(&k2))
+        .unwrap();
     assert!(s.admin_session_valid(&k2, 150).unwrap());
     assert!(!s.admin_session_valid(&k3, 150).unwrap());
 
-    s.delete_admin_sessions_except(None).unwrap();
+    s.replace_admin_password("admin_password_hash", "reset", None)
+        .unwrap();
     assert!(!s.admin_session_valid(&k2, 150).unwrap());
 }
 

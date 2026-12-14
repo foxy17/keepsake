@@ -1,11 +1,11 @@
-//! `GET /state`, `POST /setup`, `POST /login`, `POST /logout`.
+//! Admin setup, sign-in, local password recovery and sign-out.
 
 use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Json, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, Json, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum_extra::extract::cookie::{Cookie, SignedCookieJar};
 use pf_core::api::{AdminState, PasswordBody};
 use pf_core::config::{ADMIN_FAIL_LIMIT, ADMIN_SESSION_DAYS, FAIL_WINDOW_SECS};
@@ -22,8 +22,8 @@ use crate::state::AppState;
 /// Shortest admin password accepted (setup and password change).
 pub(crate) const MIN_ADMIN_PASSWORD: usize = 8;
 
-/// Serializes first-run setup so two concurrent requests cannot both see "no password yet".
-static SETUP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Don't let a login using the previous password issue a session after recovery.
+pub(super) static PASSWORD_LOCK: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
 pub(crate) fn wrong_password() -> ApiError {
     ApiError::new(
@@ -138,7 +138,7 @@ pub(crate) async fn setup(
         return Err(ApiError::not_found());
     }
     let Json(body) = body.map_err(|e| invalid(e.body_text()))?;
-    let _guard = SETUP_LOCK.lock().await;
+    let _guard = PASSWORD_LOCK.write().await;
     if admin_hash(&state).await?.is_some() {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -156,6 +156,51 @@ pub(crate) async fn setup(
     Ok((jar, StatusCode::NO_CONTENT))
 }
 
+/// Only the local router mounts this. A loopback peer alone could be a reverse proxy.
+pub(crate) async fn reset_password(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    client: ClientInfo,
+    super::ApiJson(body): super::ApiJson<PasswordBody>,
+) -> ApiResult<StatusCode> {
+    if !state.cfg.bind.is_loopback()
+        || !peer.ip().is_loopback()
+        || [
+            "origin",
+            "forwarded",
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "x-forwarded-proto",
+            "cf-connecting-ip",
+        ]
+        .iter()
+        .any(|h| headers.contains_key(*h))
+    {
+        return Err(ApiError::not_found());
+    }
+    let code = headers
+        .get("x-keepsake-reset")
+        .filter(|h| h.as_bytes().len() == 32)
+        .ok_or_else(ApiError::not_found)?;
+    let path = state.cfg.data_dir.join("admin-reset.code");
+    let _guard = PASSWORD_LOCK.write().await;
+    if tokio::fs::read(&path).await.as_deref().ok() != Some(code.as_bytes()) {
+        return Err(ApiError::not_found());
+    }
+    check_new_password(&body.password)?;
+    let hash = hash_password(body.password).await?;
+    tokio::fs::remove_file(path)
+        .await
+        .map_err(|_| ApiError::not_found())?;
+    db(&state, move |s| {
+        s.replace_admin_password(keys::ADMIN_PASSWORD_HASH, &hash, None)
+    })
+    .await?;
+    state.limiter.clear(&limiter_key(&client));
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// `POST /login`: 10 failures per 10 minutes per address, then 429.
 pub(crate) async fn login(
     State(state): State<AppState>,
@@ -164,6 +209,7 @@ pub(crate) async fn login(
     super::ApiJson(body): super::ApiJson<PasswordBody>,
 ) -> ApiResult<(SignedCookieJar, StatusCode)> {
     let _attempt = attempt_lock(&client).await;
+    let _guard = PASSWORD_LOCK.read().await;
     check_not_blocked(&state, &client)?;
     let ok = match admin_hash(&state).await? {
         Some(hash) => verify_limited(body.password, hash).await,

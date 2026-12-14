@@ -67,7 +67,11 @@ Open the HTTPS invitation in your phone's browser. Allow camera access if you wa
 
 If you are still signed in and know the current password, change it under **App settings**. A guest password cannot unlock the dashboard.
 
-There is no built-in password recovery. **Keep the existing database.** [Back up the data and originals](backup.md) before trying a different installation. Restore a backup whose password you know, or use a new empty data folder and recreate the events. Recreating events requires reindexing and new invitations. It does not recover previous settings or guest uploads.
+On Windows, leave Keepsake running. Open PowerShell in the extracted Windows package and run `./reset-admin.ps1`. From a source checkout, run `./scripts/reset-admin.ps1`. Enter a new password of at least eight characters when prompted, then sign in again. This signs out all admins and keeps your events, guests and photos.
+
+If you changed the dashboard port or data folder, pass `-Port 8470` or `-DataDir 'D:\Keepsake'` with your own values. Older versions without the recovery endpoint need an update first. Keep the same data folder.
+
+The script writes a one-time code to the data folder and sends it in the `X-Keepsake-Reset` header with a JSON `password` field to `POST /admin/api/reset-password`. Recovery requires a loopback binding and a direct connection to the local dashboard. The public server has no reset route. Restrict write access to the data folder to trusted administrators.
 
 ## Report a problem
 

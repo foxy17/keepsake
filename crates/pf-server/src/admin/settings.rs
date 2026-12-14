@@ -288,6 +288,7 @@ pub(crate) async fn change_password(
     ApiJson(body): ApiJson<ChangePassword>,
 ) -> ApiResult<StatusCode> {
     let _attempt = attempt_lock(&client).await;
+    let _guard = super::auth::PASSWORD_LOCK.write().await;
     check_not_blocked(&state, &client)?;
     let hash = db(&state, |s| s.get_setting(keys::ADMIN_PASSWORD_HASH)).await?;
     let ok = match hash {
@@ -302,8 +303,7 @@ pub(crate) async fn change_password(
     let new_hash = hash_password(body.new).await?;
     let keep = session.token_hash;
     db(&state, move |s| {
-        s.set_setting(keys::ADMIN_PASSWORD_HASH, &new_hash)?;
-        s.delete_admin_sessions_except(Some(&keep))
+        s.replace_admin_password(keys::ADMIN_PASSWORD_HASH, &new_hash, Some(&keep))
     })
     .await?;
     Ok(StatusCode::NO_CONTENT)

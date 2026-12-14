@@ -47,7 +47,7 @@ pub fn build_router(state: AppState, surface: Surface) -> Router {
         .nest("/s/{slug}/api", guest::folder_router())
         .route("/s/{slug}", get(assets::guest_index))
         .route("/s/{slug}/", get(assets::guest_index))
-        .nest("/admin/api", admin::router())
+        .nest("/admin/api", admin::router(surface))
         .route("/e/{slug}", get(add_slash))
         .route("/e/{slug}/", get(assets::guest_index))
         .route("/_g/{*path}", get(assets::guest_asset))

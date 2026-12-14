@@ -108,6 +108,7 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 New-Item -ItemType Directory -Force $out | Out-Null
 
 Copy-RealFile $exe $out
+Copy-RealFile (Join-Path $PSScriptRoot 'reset-admin.ps1') $out
 if (-not $NoHeic) {
     Copy-HeicDlls -Destination $out
 }
