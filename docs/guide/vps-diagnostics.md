@@ -1,13 +1,13 @@
 # VPS network checks
 
-[Deployment guide](docker-and-vps.md) · [Guest links](sharing-links.md)
+[All guides](../index.md) · [Deployment guide](docker-and-vps.md) · [Guest links](sharing-links.md)
 
 Work from the container outwards. A healthy container proves the dashboard answered
 inside Docker. It says nothing about the public IP, DNS or TLS.
 
-## Identify the failing layer
+## Check the host and container
 
-Run these in the Compose directory. The doctor prints no passwords, cookies or environment file.
+Run these commands in the Compose directory. Check logs for private details before sharing them.
 
 ```sh
 docker compose config -q
@@ -64,11 +64,11 @@ checks assume the supplied Caddy configuration. A different proxy may use a diff
    [automatic HTTPS](https://caddyserver.com/docs/automatic-https), point DNS at the server
    before starting Caddy. Check the system clock, certificate authority connectivity and
    port conflicts. A 502 usually points to the upstream container. An unexpected 401 on the
-   guest host suggests the wrong hostname or proxy route.
+   guest album suggests the proxy is asking guests for the dashboard login.
 6. **Outbound access**. The optional egress check tests host DNS and HTTPS to the registry,
    model host and connector download host. A registry 401 is a reachable authentication challenge.
    Container DNS, redirected downloads and provider quotas can still fail. Check the relevant
-   container logs. A Cloudflare Tunnel also needs its [outbound connections](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-firewall/).
+   container logs. A Cloudflare Tunnel also needs its [outbound connections](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/).
 
 For an offline host, transfer a matching architecture image with `docker save` and `docker load`,
 then run `docker compose up -d --pull never --no-build --wait` in gallery-only mode.

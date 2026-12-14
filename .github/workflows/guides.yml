@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["docs/**", "mkdocs.yml", ".github/workflows/guides.yml"]
+    paths: ["docs/**", "mkdocs.yml", "scripts/build-wiki.py", ".github/workflows/guides.yml"]
   pull_request:
-    paths: ["docs/**", "mkdocs.yml", ".github/workflows/guides.yml"]
+    paths: ["docs/**", "mkdocs.yml", "scripts/build-wiki.py", ".github/workflows/guides.yml"]
 
 permissions:
   contents: read
@@ -21,6 +21,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/guides"
           "$RUNNER_TEMP/guides/bin/pip" install mkdocs==1.6.1
           "$RUNNER_TEMP/guides/bin/mkdocs" build --strict
+          "$RUNNER_TEMP/guides/bin/python" scripts/build-wiki.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keepsake-wiki
+          path: dist/keepsake-wiki.zip
+          if-no-files-found: error
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:

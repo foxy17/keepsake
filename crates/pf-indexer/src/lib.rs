@@ -68,12 +68,20 @@ pub struct IndexerDeps {
     pub registry: Arc<SearchRegistry>,
     pub gate: Arc<InferenceGate>,
     pub cache_dir: PathBuf,
-    pub threads: usize,
+    pub threads: std::sync::atomic::AtomicUsize,
     /// `<data>/uploads`: approved guest uploads are indexed from below it
     /// (`pf_core::sources::resolve`).
     pub uploads_dir: PathBuf,
     /// The extra models, when they are switched on and loaded.
     pub grader: GraderSlot,
+}
+
+impl IndexerDeps {
+    fn threads(&self) -> usize {
+        self.threads
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .max(1)
+    }
 }
 
 /// One image file found on disk, relative to the event's photo folder.

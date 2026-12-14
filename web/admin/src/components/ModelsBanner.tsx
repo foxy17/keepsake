@@ -1,4 +1,4 @@
-import { APP_NAME, type ModelsStatus } from '@photofinder/shared';
+import type { ModelsStatus } from '@photofinder/shared';
 import { useContext } from 'preact/hooks';
 import { ModelsContext } from '../api';
 import { formatMB } from '../lib/format';
@@ -30,7 +30,7 @@ export function modelsHint(m: ModelsStatus): string | null {
     case 'gallery_only':
       return 'Share person or family links, or allow All photos. Index new photos on your processing computer.';
     case 'error':
-      return `Check the internet connection, then close ${APP_NAME} and start it again to try again.`;
+      return 'Check the internet connection, then choose Retry face recognition in App settings.';
     case 'downloading':
     case 'missing':
       return 'This download happens once. You can set up events while you wait.';

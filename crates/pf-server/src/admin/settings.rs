@@ -1,13 +1,9 @@
 //! Global settings and the admin password.
-//!
-//! Port, detector model, indexing threads and DirectML apply after a restart (the dashboard
-//! says so); `expose_admin` applies at once because the public gate reads it per request.
-//! `extra_models` applies at once too: on starts downloading and loading the extra models (see
-//! [`crate::models_task::load_extras`]), off empties their slot and keeps the files.
 
 use axum::extract::{Json, State};
 use axum::http::StatusCode;
-use pf_core::api::{ChangePassword, GlobalSettings, GlobalSettingsPatch};
+use pf_core::api::{ChangePassword, GlobalSettings, GlobalSettingsPatch, ModelsState};
+use pf_inference::EngineConfig;
 
 use super::auth::{
     attempt_lock, check_new_password, check_not_blocked, record_failure, wrong_password,
@@ -17,24 +13,24 @@ use crate::auth::{AdminSession, hash_password, verify_limited};
 use crate::client::ClientInfo;
 use crate::config::{StoredSettings, detector_setting, keys};
 use crate::error::{ApiError, ApiResult, db};
-use crate::models_task::{ExtrasJob, load_extras, unload_extras};
+use crate::models_task::{ExtrasJob, load_extras, prepare_analyzer, prepare_grader, unload_extras};
 use crate::state::AppState;
 
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
 const THREADS_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
 
 async fn current(state: &AppState) -> ApiResult<GlobalSettings> {
-    let (stored, port_set) = db(state, |s| {
-        let port_set = s
-            .get_setting(keys::PORT)?
-            .and_then(|v| v.trim().parse::<u16>().ok())
-            .filter(|p| *p != 0);
-        Ok((StoredSettings::load(s)?, port_set))
-    })
-    .await?;
+    let stored = db(state, StoredSettings::load).await?;
     Ok(GlobalSettings {
-        // The saved port if there is one, else the port this run is using.
-        port: port_set.unwrap_or(state.cfg.port),
+        port_locked: state
+            .ports
+            .as_ref()
+            .filter(|ports| ports.fixed)
+            .map(|_| true),
+        port: state
+            .ports
+            .as_ref()
+            .map_or(stored.port, |ports| ports.dashboard()),
         data_dir: state.cfg.data_dir.to_string_lossy().into_owned(),
         detector_model: stored.detector_model,
         index_threads: stored.index_threads,
@@ -54,16 +50,38 @@ pub(crate) async fn get(
 
 /// `PATCH /settings`: all fields are validated before any is written.
 pub(crate) async fn patch(
-    _: AdminSession,
+    session: AdminSession,
     State(state): State<AppState>,
     ApiJson(p): ApiJson<GlobalSettingsPatch>,
 ) -> ApiResult<Json<GlobalSettings>> {
     if p.port.is_some_and(|v| !PORT_RANGE.contains(&v)) {
         return Err(invalid("The port must be between 1024 and 65534."));
     }
+    // Fetch standard port blocking, for the supported range (https://fetch.spec.whatwg.org/#port-blocking).
+    if let Some(port) = p.port
+        && let Some(blocked) = [port, port + 1].into_iter().find(|n| {
+            matches!(
+                *n,
+                1719 | 1720 | 1723 | 2049 | 3659 | 4045 | 4190 | 5060 | 5061 | 6000 | 6566 | 6665
+                    ..=6669 | 6679 | 6697 | 10080
+            )
+        })
+    {
+        return Err(invalid(format!(
+            "Browsers block port {blocked}. Choose a different pair."
+        )));
+    }
     if p.index_threads.is_some_and(|v| !THREADS_RANGE.contains(&v)) {
         return Err(invalid("Threads must be between 1 and 64."));
     }
+    // Finish a validated switch even if the dashboard disconnects during a download.
+    tokio::spawn(apply(state.clone(), session, p))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(current(&state).await?))
+}
+
+async fn apply(state: AppState, session: AdminSession, p: GlobalSettingsPatch) -> ApiResult<()> {
     let mut writes: Vec<(&'static str, String)> = Vec::new();
     if let Some(v) = p.port {
         writes.push((keys::PORT, v.to_string()));
@@ -84,45 +102,152 @@ pub(crate) async fn patch(
         state.require_processing()?;
         writes.push((keys::EXTRA_MODELS, v.to_string()));
     }
-    // In a task of its own, so a client that goes away mid-request cannot leave the setting
-    // written but the models not started or stopped. With `extra_models` it runs under the
-    // tracker's switch lock: of two racing patches the last one wins for both the setting and
-    // the slot.
-    let task_state = state.clone();
-    tokio::spawn(async move {
-        let state = task_state;
-        let extra = p.extra_models;
-        let _switch = match extra {
-            Some(_) => Some(state.extras.switch_lock().await),
-            None => None,
-        };
-        let threads = db(&state, move |s| {
-            for (k, v) in &writes {
-                s.set_setting(k, v)?;
-            }
-            Ok(StoredSettings::load(s)?.index_threads)
-        })
-        .await?;
-        match extra {
-            // `load_extras` claims the tracker when called and does nothing while the models
-            // are downloading, loading or ready.
-            Some(true) => {
-                tokio::spawn(load_extras(ExtrasJob {
-                    slot: state.grader.clone(),
-                    tracker: state.extras.clone(),
-                    models_dir: state.cfg.models_dir.clone(),
-                    fake: state.cfg.fake_analyzer,
-                    threads: threads as usize,
-                }));
-            }
-            Some(false) => unload_extras(&state.grader, &state.extras),
-            None => {}
+    let ports = state.ports.as_ref().filter(|_| p.port.is_some());
+    let _port_guard = match ports {
+        Some(ports) => Some(
+            ports
+                .switch
+                .try_lock()
+                .map_err(|_| invalid("Wait for the port or public link change to finish."))?,
+        ),
+        None => None,
+    };
+    let listeners = match (ports, p.port) {
+        (Some(ports), Some(_)) if ports.fixed => {
+            return Err(invalid(
+                "The launch command or environment controls these ports.",
+            ));
         }
-        ApiResult::Ok(())
+        (Some(ports), Some(port)) if port != ports.dashboard() => {
+            if !matches!(
+                state.tunnel.state(),
+                pf_tunnel::TunnelState::Stopped | pf_tunnel::TunnelState::Error { .. }
+            ) {
+                return Err(invalid(
+                    "Stop the temporary public link before changing ports. Starting it again creates a new URL.",
+                ));
+            }
+            let local = crate::router::bind(state.cfg.bind, port)
+                .await
+                .map_err(|e| invalid(e.to_string()))?;
+            let public = crate::router::bind(state.cfg.bind, port + 1)
+                .await
+                .map_err(|e| invalid(e.to_string()))?;
+            Some((ports, local, public))
+        }
+        _ => None,
+    };
+    let extra = p.extra_models;
+    let processing =
+        p.detector_model.is_some() || p.use_directml.is_some() || p.index_threads.is_some();
+    let _models = if processing {
+        state.require_processing()?;
+        Some(state.models.switch_lock().await)
+    } else {
+        None
+    };
+    let _extras = if extra.is_some() || p.index_threads.is_some() {
+        Some(state.extras.switch_lock().await)
+    } else {
+        None
+    };
+    let before = db(&state, StoredSettings::load).await?;
+    let threads = p.index_threads.unwrap_or(before.index_threads) as usize;
+    let resize = threads != before.index_threads as usize;
+    let detector = p.detector_model.unwrap_or(before.detector_model);
+    let use_directml = p.use_directml.unwrap_or(before.use_directml);
+    let changed =
+        resize || detector != before.detector_model || use_directml != before.use_directml;
+    let replacement = if changed || (processing && state.analyzer.get().is_none()) {
+        let cfg = EngineConfig {
+            models_dir: state.cfg.models_dir.clone(),
+            detector,
+            use_directml,
+            intra_threads: threads,
+        };
+        Some(
+            prepare_analyzer(cfg, state.cfg.fake_analyzer, None)
+                .await
+                .map_err(|e| {
+                    invalid(format!(
+                        "Could not load face recognition. Previous settings kept. {e}"
+                    ))
+                })?,
+        )
+    } else {
+        None
+    };
+    let grader = if resize && before.extra_models && extra != Some(false) {
+        match state.extras.status().state {
+            ModelsState::Loading | ModelsState::Downloading => {
+                return Err(invalid(
+                    "Wait for extra photo analysis to finish loading, then try again.",
+                ));
+            }
+            ModelsState::Ready => Some(
+                prepare_grader(
+                    state.cfg.models_dir.clone(),
+                    threads,
+                    state.cfg.fake_analyzer,
+                )
+                .await
+                .map_err(|e| {
+                    invalid(format!(
+                        "Could not reload extra analysis. Previous settings kept. {e}"
+                    ))
+                })?,
+            ),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if !db(&state, move |s| {
+        s.save_admin_settings(&session.token_hash, crate::error::now(), &writes)
     })
-    .await
-    .map_err(ApiError::internal)??;
-    Ok(Json(current(&state).await?))
+    .await?
+    {
+        return Err(ApiError::unauthorized());
+    }
+    if let Some((analyzer, provider)) = replacement {
+        state.analyzer.set(analyzer);
+        state.models.ready(provider);
+    }
+    if let Some(grader) = grader {
+        *state.grader.write().unwrap_or_else(|e| e.into_inner()) = Some(grader);
+    }
+    if p.index_threads.is_some() {
+        state.indexer.set_threads(threads);
+    }
+    match extra {
+        // `load_extras` claims the tracker when called and does nothing while the models
+        // are downloading, loading or ready.
+        Some(true) => {
+            tokio::spawn(load_extras(ExtrasJob {
+                slot: state.grader.clone(),
+                tracker: state.extras.clone(),
+                models_dir: state.cfg.models_dir.clone(),
+                fake: state.cfg.fake_analyzer,
+                threads,
+            }));
+        }
+        Some(false) => unload_extras(&state.grader, &state.extras),
+        None => {}
+    }
+    if let Some((ports, local, public)) = listeners {
+        let (applied, done) = tokio::sync::oneshot::channel();
+        ports
+            .changes
+            .send(crate::router::PortChange {
+                local,
+                public,
+                applied,
+            })
+            .await
+            .map_err(ApiError::internal)?;
+        done.await.map_err(ApiError::internal)?;
+    }
+    Ok(())
 }
 
 /// `POST /settings/password`: needs the current password; every other admin session ends.
@@ -187,6 +312,39 @@ mod tests {
         let resp = call(&app.local, req).await;
         assert_eq!(resp.status(), StatusCode::OK);
         body_json(resp).await
+    }
+
+    #[tokio::test]
+    async fn revoked_admin_cannot_finish_a_delayed_settings_change() {
+        let app = test_app().await;
+        let token_hash = [7; 32];
+        let now = crate::error::now();
+        app.state
+            .store
+            .create_admin_session(&token_hash, now, now + 60)
+            .unwrap();
+        let old = app.state.analyzer.get().unwrap();
+        let change = super::apply(
+            app.state.clone(),
+            super::AdminSession { token_hash },
+            super::GlobalSettingsPatch {
+                detector_model: Some(pf_core::api::DetectorModel::Scrfd2_5g),
+                expose_admin: Some(true),
+                ..Default::default()
+            },
+        );
+        let guard = app.state.models.switch_lock().await;
+        tokio::pin!(change);
+        assert!(futures_util::poll!(&mut change).is_pending());
+        app.state.store.delete_admin_session(&token_hash).unwrap();
+        drop(guard);
+        assert!(change.await.is_err());
+        assert!(Arc::ptr_eq(&old, &app.state.analyzer.get().unwrap()));
+        assert!(
+            !super::StoredSettings::load(&app.state.store)
+                .unwrap()
+                .expose_admin
+        );
     }
 
     /// Polls `GET /models` until the extra models reach `state` (5 s).

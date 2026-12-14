@@ -5,7 +5,7 @@
 //! Prints the faces that read closed under today's rule (a big smile is "can't tell") and
 //! under the older rule that ignored the smile.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use pf_analysis::eye_state;
@@ -44,12 +44,8 @@ async fn sample_event_closed_eyes() {
         intra_threads: 4,
     })
     .unwrap();
-    let analyzer: AnalyzerSlot = Arc::new(OnceLock::new());
-    assert!(
-        analyzer
-            .set(Arc::new(engine) as Arc<dyn FaceAnalyzer>)
-            .is_ok()
-    );
+    let analyzer: AnalyzerSlot = Default::default();
+    analyzer.set(Arc::new(engine) as Arc<dyn FaceAnalyzer>);
     let grader = Grader::load(&models_dir, 2).unwrap();
     let grader: GraderSlot = Arc::new(RwLock::new(Some(Arc::new(grader) as Arc<dyn FaceGrader>)));
     let mgr = IndexManager::new(IndexerDeps {
@@ -58,7 +54,7 @@ async fn sample_event_closed_eyes() {
         registry: SearchRegistry::new(),
         gate: InferenceGate::new(),
         cache_dir: tmp.path().join("cache"),
-        threads: 2,
+        threads: 2.into(),
         uploads_dir: tmp.path().join("uploads"),
         grader,
     });

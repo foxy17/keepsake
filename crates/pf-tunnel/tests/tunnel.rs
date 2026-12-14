@@ -178,8 +178,17 @@ async fn wait_for(what: &str, cond: impl Fn() -> bool) {
 
 /// Starts `tunnel` in the background, as the admin handler does.
 fn spawn_start(tunnel: &Arc<TunnelManager>) -> tokio::task::JoinHandle<pf_core::Result<()>> {
-    let tunnel = Arc::clone(tunnel);
-    tokio::spawn(async move { tunnel.start(8471).await })
+    tokio::spawn(tunnel.start(8471))
+}
+
+#[tokio::test]
+async fn stop_before_the_start_task_runs_keeps_the_gallery_private() {
+    let tunnel = fake("ok");
+    let pending = tunnel.start(8471);
+    tunnel.stop().await;
+    assert!(pending.await.is_err());
+    assert_eq!(tunnel.state(), TunnelState::Stopped);
+    assert!(tunnel.child_pid().is_none());
 }
 
 #[tokio::test]

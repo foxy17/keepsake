@@ -36,7 +36,7 @@ async fn tunnel_status(state: &AppState) -> ApiResult<TunnelStatus> {
         url,
         error,
         permanent_url,
-        public_port: Some(state.cfg.public_port),
+        public_port: Some(state.guest_port()),
     })
 }
 
@@ -124,10 +124,16 @@ pub(crate) async fn command(
 ) -> ApiResult<Json<TunnelStatus>> {
     match cmd.action {
         TunnelAction::Start => {
-            let tunnel = state.tunnel.clone();
-            let port = state.cfg.public_port;
+            let guard = match &state.ports {
+                Some(ports) => Some(ports.switch.clone().try_lock_owned().map_err(|_| {
+                    super::invalid("A port or public link change is already in progress.")
+                })?),
+                None => None,
+            };
+            let start = state.tunnel.start(state.guest_port());
             tokio::spawn(async move {
-                if let Err(e) = tunnel.start(port).await {
+                let _guard = guard;
+                if let Err(e) = start.await {
                     tracing::warn!("tunnel did not start: {e}");
                 }
             });

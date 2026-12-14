@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -758,7 +758,7 @@ async fn selfie_too_large_is_rejected() {
 #[tokio::test]
 async fn selfie_before_models_ready_is_503() {
     let mut fx = fixture().await;
-    fx.app.state.analyzer = Arc::new(OnceLock::new());
+    fx.app.state.analyzer = Default::default();
     fx.app.rebuild_routers();
     let cookie = fx.cookie(&fx.a, "Asha").await;
     let resp = upload(&fx.app.local, "alpha", &cookie, &png(RED, RED)).await;
@@ -770,7 +770,7 @@ async fn selfie_before_models_ready_is_503() {
 #[tokio::test]
 async fn selfie_before_models_ready_does_not_use_up_the_limit() {
     let mut fx = fixture().await;
-    fx.app.state.analyzer = Arc::new(OnceLock::new());
+    fx.app.state.analyzer = Default::default();
     fx.app.rebuild_routers();
     let cookie = fx.cookie(&fx.a, "Asha").await;
     for n in 0..8 {
@@ -865,8 +865,8 @@ impl FaceAnalyzer for GatedAnalyzer {
 async fn selfie_queue_reports_position() {
     let mut fx = fixture().await;
     let open = Arc::new((Mutex::new(false), Condvar::new()));
-    let slot: pf_core::AnalyzerSlot = Arc::new(OnceLock::new());
-    let _ = slot.set(Arc::new(GatedAnalyzer { open: open.clone() }));
+    let slot: pf_core::AnalyzerSlot = Default::default();
+    slot.set(Arc::new(GatedAnalyzer { open: open.clone() }));
     fx.app.state.analyzer = slot;
     fx.app.state.selfie_jobs = JobQueue::new(1, 256);
     fx.app.rebuild_routers();

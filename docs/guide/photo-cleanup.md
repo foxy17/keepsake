@@ -1,81 +1,43 @@
 # Photo analysis and cleanup
 
-[All guides](../index.md)
-
-Contents:
-
-- [Photo analysis](#photo-analysis)
-- [Tidying similar and bad shots](#tidying-similar-and-bad-shots)
+[All guides](../index.md) · [Guest visibility](hosting-an-event.md#choosing-what-guests-see)
 
 ## Photo analysis
 
-While indexing, Keepsake also notes when each photo was taken, how sharp each face is, which
-way it is turned, and which photos are near copies of each other taken seconds apart (a
-"burst"). Photos without a capture time from the camera (EXIF), such as downloads and
-messaging-app images, use the file's time instead, and count as a burst only when they are
-near-exact copies. In the **Photos** tab, **Show** has two more choices, **In a burst** and
-**Hidden**, and each thumbnail has an **Analysis** button. It shows the photo with a box on
-every face (solid for the people the photo is of, dashed for faces in the background), a row
-of measurements per face, and the photo's burst, with its best frame marked "Best". What guests
-see of bursts and weak shots is up to you: see [Tidying similar and bad shots](#tidying-similar-and-bad-shots).
+Open **Photos → Analysis** on a picture to see why Keepsake chose it. A solid box marks a main subject. A dashed box marks a background face. If the picture belongs to a group of similar shots, the strongest frame is marked **Best**.
 
-**Extra photo analysis** (under **Settings**, off by default) adds three small models that
-tell whether eyes are open or closed, how usable each face is, and how much each person is
-smiling. Turning it on downloads them once (28 MB) into the `data` folder; the switch then
-reads "On". They run on the CPU, alongside the face models. Without them the eye, quality and
-smile columns read "not measured", and everything else still works.
-A big smile narrows the eyes, so a broadly smiling face with narrow eyes reads "Can't tell"
-rather than "Closed".
+Indexing measures face sharpness, size and pose. It groups similar photos taken close together into a burst. If the camera's capture time is missing, Keepsake uses the file time and only groups very close copies.
 
-- **Photos indexed before** this version of Keepsake are not analysed, and photos indexed
-  before you turned the extra models on lack the eye, quality and smile readings. Open the
-  event's **Indexing** tab and click **Analyse photos**.
-  It checks photos missing analysis or newly enabled readings. Zero analysed can mean
-  everything is current. It works without changing them or the faces already found. Guests
-  can keep using the gallery while it runs.
-- In the event's **Event settings** tab, **Background faces** sets how small a face must be,
-  compared with the largest face in the photo, to count as background. **Cleanup strictness**
-  sets how alike photos must be to form a burst, and how much worse than the best frame a
-  shot must be to be marked hidden.
-- **The thresholds are untuned defaults.** They come from published research, not from
-  wedding photos. Check a few photos with the **Analysis** button before relying on them.
+## Extra photo analysis
+
+1. In **App settings**, turn on **Extra photo analysis**. The first download is about 28 MB. Review the [model terms](model-licence.md) first.
+2. After the switch shows **On**, open the event and choose **Indexing → Analyse photos**.
+3. Open **Analysis** again to see eye, smile and quality readings. Uncertain results may say **Can't tell**.
+
+**Zero photos analysed** can mean that indexing already filled in every available result. The button checks only photos with missing or outdated readings. It leaves the original files and existing face matches alone.
+
+On a **gallery-only** server, run analysis on the processing computer before [exporting the library](docker-and-vps.md#index-on-your-pc-serve-from-the-vps).
 
 ## Tidying similar and bad shots
 
-The **Cleanup** setting, in the **Photo analysis** card of **Event settings**, decides what
-guests see of bursts and weak shots:
+Open **Event settings → Photo analysis → Cleanup**.
 
-- **Off:** every shared photo shows on its own.
-- **Collapse similar shots** (the default): a burst shows as one tile, its best frame, with a
-  "+2 similar" button that opens the other frames in place.
-- **Collapse and hide bad shots:** as above, and in All photos and on person and family links
-  the weak shots are hidden. A frame of a burst is hidden when someone the photo is of has
-  closed eyes or a badly blurred face and it scores well below the best frame. A photo on its
-  own is hidden only when every face it is of is badly blurred. A burst never disappears whole.
+| Mode | What guests see |
+| --- | --- |
+| Off | Each shared photo appears separately. |
+| Collapse similar shots | A burst appears as one tile. Tap **+2 similar** to open the other frames. |
+| Collapse and hide bad shots | Weaker shots start out hidden in All photos and personal links. Guests can reveal them with **Show hidden**. |
 
-Guests can turn **Group similar photos** off and back on when grouping is enabled.
-Their browser remembers the choice. Hidden shots stay hidden.
+**Automatic cleanup is a viewing preference.** A hidden frame is still shared. To stop access, select it in **Photos** and choose **Hide**. [Compare the visibility controls](hosting-an-event.md#choosing-what-guests-see).
 
-**Best shots** shows one visible pick per burst alongside single photos, sorted by
-quality with unscored photos last. **Select all** applies to this view. Turn Best shots
-off to return to the previous grouping. On phones, **Show fewer** and **Show more**
-adjust how closely a selfie must match.
+### Review the results
 
-Things to know:
+- In **Photos**, set **Show** to **In a burst** or **Hidden**. Choose **Show to guests** to restore a weak shot to the normal view. **Hide again** reverses that choice.
+- **Cleanup strictness** controls how readily Keepsake groups and hides photos. **Strict** groups and hides the fewest. **Background faces** controls which faces count as main subjects.
+- With the extra models off, cleanup uses blur for hiding. A burst keeps at least one visible frame. Check the results yourself, especially for group portraits.
 
-- **Nothing is deleted.** Hiding only changes what the gallery lists, and never touches your
-  photo folder. A hidden photo still opens and downloads like any other shared photo.
-- **A guest's own photos are never hidden.** In **Your photos** and the family views a burst may
-  be stacked, but every frame is there; **Select all** and the zip include every frame.
-- **Guests can show hidden shots:** when something is hidden, All photos (and a person or family
-  link) has a **Show hidden** button with the number hidden. It lists them too, marked "Hidden".
-- **You can show a hidden photo to everyone:** in the **Photos** tab set **Show** to **Hidden**
-  and click **Show to guests** on the photo (**Hide again** undoes it). The choice follows the
-  file's path, so it survives re-analysis and rescans.
-- **Cleanup strictness** (Strict, Normal, Loose) sets how alike photos must be to stack and how
-  much worse a shot must be to be hidden. Strict stacks and hides the least.
-- The extra models are optional. With **Extra photo analysis** off, closed eyes are not
-  measured, so shots are hidden for blur alone, and the best frame is picked from sharpness,
-  size and pose.
-- The thresholds are research defaults, not tuned on wedding photos. Check the **Hidden**
-  filter before the event.
+### Guest controls
+
+**Group similar photos** switches stacking on or off when available. The browser remembers the choice. In **Your photos** and family views, cleanup does not hide weaker matches.
+
+**Best shots** ranks photos by quality and shows one visible pick per burst. Photos without scores appear last. **Select all** applies to that view. Turn off Best shots to return to normal grouping. **Show more** and **Show fewer** adjust the range of selfie matches instead.

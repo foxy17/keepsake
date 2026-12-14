@@ -1,27 +1,34 @@
-# Keepsake
+# Keepsake guides
 
-Serve event photos from a Windows PC or a Linux server. Guests open an invitation
-on their phones. A full installation can match selfies. A gallery-only server
-uses the photos and analysis you prepared on your computer.
+**Received an invitation?** [Find and save your photos](guide/guest.md). You only need a browser and the link from your host.
 
-## Get running
+**Hosting an event?** These guides cover the v0.4.0 review build. Check **App settings** for your version. The [latest public download](https://github.com/foxy17/keepsake/releases/latest) may be an earlier version.
 
-- [Windows downloads](https://github.com/foxy17/keepsake/releases/latest) and [first setup](https://github.com/foxy17/keepsake#quick-start-on-windows)
-- [Move an indexed event to a VPS](guide/docker-and-vps.md#index-on-your-pc-serve-from-the-vps)
-- [Configure HTTPS for guests and the dashboard](guide/docker-and-vps.md#one-domain-for-guests-and-the-dashboard)
-- [Find a networking or memory problem](guide/vps-diagnostics.md)
+## Set up your first event
 
-## Before sharing an invitation
+1. [Start Keepsake on Windows](guide/windows.md) or [run it on Linux](guide/docker-and-vps.md).
+2. [Choose who can see each photo](guide/hosting-an-event.md#choosing-what-guests-see).
+3. [Pick a link that will last](guide/sharing-links.md). Test it on a phone before sharing or printing it.
+4. [Accept guest photos](guide/hosting-an-event.md#letting-guests-add-photos) if you want guests to contribute.
+5. [Close the album](guide/hosting-an-event.md#closing-the-link-on-a-date) and [back it up](guide/backup.md).
 
-1. [Check who can browse the album](guide/hosting-an-event.md#choosing-what-guests-see).
-2. [Review similar photos and hidden shots](guide/photo-cleanup.md).
-3. [Create personal or family links](guide/people-and-families.md).
-4. [Choose a temporary link or a permanent address](guide/sharing-links.md).
+## Find the right guide
 
-## Reference
+| I want to… | Open |
+| --- | --- |
+| Understand passwords, storage or missing photos | [Frequently asked questions](guide/faq.md) |
+| Fix a startup, camera or network problem | [Troubleshooting](guide/troubleshooting.md) or [VPS checks](guide/vps-diagnostics.md) |
+| Send one person their photos without asking for a selfie | [People and families](guide/people-and-families.md) |
+| Review similar shots, blur or closed eyes | [Photo analysis](guide/photo-cleanup.md) |
+| Improve selfie matches | [Adjust matching](guide/tuning-matching.md) |
+| Change the dashboard port, CPU or graphics settings | [Settings that apply immediately](guide/windows.md#change-settings-while-keepsake-runs) |
+| Move an indexed event to a small server | [Export for a VPS](guide/docker-and-vps.md#index-on-your-pc-serve-from-the-vps) |
+| Use one domain for the dashboard and gallery | [HTTPS setup](guide/docker-and-vps.md#one-domain-for-guests-and-the-dashboard) |
 
-[Commands](guide/command-line.md) · [Troubleshooting](guide/troubleshooting.md) ·
-[Matching](guide/tuning-matching.md) · [Model licence](guide/model-licence.md) ·
-[Building](guide/building-from-source.md)
+## Project reference
 
-[Plain-text guide index for agents](llms.txt) · [Markdown source](https://github.com/foxy17/keepsake/tree/main/docs/guide)
+[Model terms](guide/model-licence.md) · [Commands](guide/command-line.md) · [Build and test](guide/building-from-source.md) · [Evaluation results](eval-baseline.md)
+
+[Product roadmap](roadmap.md) · [Community research](research.md) · [Plain-text index for agents](llms.txt)
+
+Roadmap items are proposals. The guides describe what you can do today in this build.

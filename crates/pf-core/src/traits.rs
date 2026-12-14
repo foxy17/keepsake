@@ -1,5 +1,7 @@
 //! Face model traits. The real engine and the fake analyzer both implement `FaceAnalyzer`.
 
+use std::sync::{Arc, RwLock};
+
 use crate::Result;
 use crate::types::{AnalyzeOpts, AnalyzedFace, BBox, DetectedFace, FaceExtras};
 
@@ -23,8 +25,24 @@ pub trait FaceAnalyzer: Send + Sync {
     fn analyze(&self, img: &image::RgbImage, opts: &AnalyzeOpts) -> Result<Vec<AnalyzedFace>>;
 }
 
-/// Filled once the face models are loaded (or with the fake analyzer).
-pub type AnalyzerSlot = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<dyn FaceAnalyzer>>>;
+/// Each in-flight job keeps its own snapshot while new work picks up a replacement.
+#[derive(Clone, Default)]
+pub struct AnalyzerSlot(Arc<RwLock<Option<Arc<dyn FaceAnalyzer>>>>);
+
+impl AnalyzerSlot {
+    pub fn get(&self) -> Option<Arc<dyn FaceAnalyzer>> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set(&self, analyzer: Arc<dyn FaceAnalyzer>) {
+        let old = self
+            .0
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(analyzer);
+        drop(old);
+    }
+}
 
 /// The extra models: eye contours, face quality and expression.
 pub trait FaceGrader: Send + Sync {
@@ -38,4 +56,4 @@ pub trait FaceGrader: Send + Sync {
 }
 
 /// Empty until the extra models are loaded; emptied again when they are switched off.
-pub type GraderSlot = std::sync::Arc<std::sync::RwLock<Option<std::sync::Arc<dyn FaceGrader>>>>;
+pub type GraderSlot = Arc<RwLock<Option<Arc<dyn FaceGrader>>>>;

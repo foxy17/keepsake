@@ -22,7 +22,7 @@ use pf_core::api::{IndexState, IndexStatus, RebuildState, RebuildStatus};
 use pf_core::config::UPLOAD_PREFIX;
 use pf_core::sources::{approved_dir, is_upload};
 use pf_core::types::EventId;
-use pf_core::{Error, FaceAnalyzer, FaceGrader, Result};
+use pf_core::{Error, FaceGrader, Result};
 use pf_store::{IndexErrorRow, PhotoFile};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -105,6 +105,10 @@ impl IndexManager {
         })
     }
 
+    pub fn set_threads(&self, threads: usize) {
+        self.deps.threads.store(threads.max(1), Ordering::Relaxed);
+    }
+
     /// Starts a background scan + index of `event`; a no-op if one is already running.
     /// `Err(Invalid("models_not_ready"))` if the analyzer slot is empty, `Err(NotFound)` for an
     /// unknown event, `Err(Invalid("rebuild_running"))` while the event's thumbnails are being
@@ -116,12 +120,9 @@ impl IndexManager {
     /// `start`; with `again`, a running pass is asked for one more pass instead of being left
     /// alone.
     fn launch(self: &Arc<Self>, event: EventId, again: bool) -> Result<()> {
-        let analyzer = self
-            .deps
-            .analyzer
-            .get()
-            .cloned()
-            .ok_or_else(|| Error::Invalid("models_not_ready".into()))?;
+        if self.deps.analyzer.get().is_none() {
+            return Err(Error::Invalid("models_not_ready".into()));
+        }
         if self.deps.store.get_event(event)?.is_none() {
             return Err(Error::NotFound);
         }
@@ -164,7 +165,7 @@ impl IndexManager {
         let mgr = Arc::clone(self);
         let task_cell = Arc::clone(&cell);
         job.handle = Some(tokio::spawn(async move {
-            mgr.drive(event, task_cell, analyzer).await;
+            mgr.drive(event, task_cell).await;
         }));
         Ok(())
     }
@@ -343,7 +344,6 @@ impl IndexManager {
             .deps
             .analyzer
             .get()
-            .cloned()
             .ok_or_else(|| Error::Invalid("models_not_ready".into()))?;
         if self.deps.store.get_event(event)?.is_none() {
             return Err(Error::NotFound);
@@ -456,7 +456,7 @@ impl IndexManager {
             armed: true,
         };
         loop {
-            let (store, threads) = (self.deps.store.clone(), self.deps.threads.max(1));
+            let (store, threads) = (self.deps.store.clone(), self.deps.threads());
             if let Err(err) = blocking(move || people::regroup_once(&store, event, threads)).await {
                 tracing::warn!("could not regroup the people of event {event}: {err}");
             }
@@ -514,16 +514,11 @@ impl IndexManager {
     }
 
     /// The job task: runs passes until one ends without a pending restart.
-    async fn drive(
-        self: Arc<Self>,
-        event: EventId,
-        cell: JobCell,
-        analyzer: Arc<dyn FaceAnalyzer>,
-    ) {
+    async fn drive(self: Arc<Self>, event: EventId, cell: JobCell) {
         let mut guard = StopGuard(Some(Arc::clone(&cell)));
         loop {
             let cancel = Arc::clone(&cell.lock().cancel);
-            let outcome = self.run_once(event, &cell, &analyzer, cancel).await;
+            let outcome = self.run_once(event, &cell, cancel).await;
             let mut job = cell.lock();
             if job.restart {
                 job.restart = false;
@@ -560,9 +555,13 @@ impl IndexManager {
         self: &Arc<Self>,
         event: EventId,
         cell: &JobCell,
-        analyzer: &Arc<dyn FaceAnalyzer>,
         cancel: Arc<Cancel>,
     ) -> Outcome {
+        let Some(analyzer) = self.deps.analyzer.get() else {
+            return Outcome::Failed("Face models are unavailable.".into());
+        };
+        let threads = self.deps.threads();
+        let grader = self.grader();
         let store = self.deps.store.clone();
         let cache_dir = self.deps.cache_dir.clone();
         let uploads_dir = self.deps.uploads_dir.clone();
@@ -643,7 +642,7 @@ impl IndexManager {
         let mut stopped = None;
         let mut transient = Transient::default();
         if !work.is_empty() {
-            let workers = self.deps.threads.clamp(1, work.len());
+            let workers = threads.min(work.len());
             let ctx = Arc::new(RunCtx {
                 event,
                 dir: dir.clone(),
@@ -652,8 +651,8 @@ impl IndexManager {
                 registry: Arc::clone(&self.deps.registry),
                 gate: Arc::clone(&self.deps.gate),
                 cache_dir: self.deps.cache_dir.clone(),
-                analyzer: Arc::clone(analyzer),
-                grader: self.grader(),
+                analyzer,
+                grader,
                 bg_face_ratio,
                 cancel,
                 queue: Mutex::new(work),

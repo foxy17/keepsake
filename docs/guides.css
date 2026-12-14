@@ -1,0 +1,19 @@
+.wy-nav-content .rst-content table.docutils th,
+.wy-nav-content .rst-content table.docutils td {
+  white-space: normal;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.rst-content :not(pre) > code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .wy-nav-content .rst-content table.docutils th,
+  .wy-nav-content .rst-content table.docutils td {
+    padding: 0.45rem;
+  }
+}

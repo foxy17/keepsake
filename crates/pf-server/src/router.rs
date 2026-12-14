@@ -1,7 +1,10 @@
 //! Routes, layers, the two listeners and startup.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -13,6 +16,7 @@ use axum::{Extension, serve};
 use axum_extra::extract::cookie::Key;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use pf_core::config::THUMB_BATCH_CONTENT_TYPE;
 use pf_core::{Error, Result};
 use pf_store::Store;
@@ -155,7 +159,52 @@ fn load_cookie_key(store: &Store) -> Result<Key> {
     Ok(Key::from(&bytes))
 }
 
-async fn bind(ip: std::net::IpAddr, port: u16) -> Result<TcpListener> {
+pub(crate) struct LivePorts {
+    pub fixed: bool,
+    current: AtomicU16,
+    pub switch: Arc<Mutex<()>>,
+    pub changes: mpsc::Sender<PortChange>,
+}
+
+impl LivePorts {
+    pub fn dashboard(&self) -> u16 {
+        self.current.load(Ordering::Relaxed)
+    }
+}
+
+pub(crate) struct PortChange {
+    pub local: TcpListener,
+    pub public: TcpListener,
+    pub applied: oneshot::Sender<()>,
+}
+
+type ListenerTask = tokio::task::JoinHandle<std::io::Result<()>>;
+
+struct Listeners {
+    local: ListenerTask,
+    public: ListenerTask,
+    draining: FuturesUnordered<ListenerTask>,
+}
+
+impl Listeners {
+    fn replace(&mut self, local: ListenerTask, public: ListenerTask) {
+        self.draining
+            .push(std::mem::replace(&mut self.local, local));
+        self.draining
+            .push(std::mem::replace(&mut self.public, public));
+    }
+
+    async fn finish(mut self) {
+        self.draining.push(self.local);
+        self.draining.push(self.public);
+        let _ = tokio::time::timeout(SHUTDOWN_GRACE, async {
+            while self.draining.next().await.is_some() {}
+        })
+        .await;
+    }
+}
+
+pub(crate) async fn bind(ip: std::net::IpAddr, port: u16) -> Result<TcpListener> {
     TcpListener::bind(SocketAddr::new(ip, port))
         .await
         .map_err(|e| match e.kind() {
@@ -202,6 +251,7 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     }
     let cookie_key = load_cookie_key(&store)?;
     let settings = StoredSettings::load(&store)?;
+    let fixed = cfg.port != 0 || cfg.public_port != 0;
     if cfg.port == 0 {
         cfg.port = settings.port;
     }
@@ -219,7 +269,15 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
 
     let threads = settings.index_threads as usize;
     let tunnel = TunnelManager::new(cfg.data_dir.join("bin"));
-    let state = AppState::new(cfg.clone(), store, cookie_key, tunnel, threads);
+    let (changes, mut requests) = mpsc::channel(1);
+    let ports = Arc::new(LivePorts {
+        fixed,
+        current: AtomicU16::new(cfg.port),
+        switch: Arc::default(),
+        changes,
+    });
+    let mut state = AppState::new(cfg.clone(), store, cookie_key, tunnel, threads);
+    state.ports = Some(ports.clone());
     state.start_expiry();
 
     if cfg.gallery_only {
@@ -259,13 +317,11 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     let tray_stop = std::sync::Arc::new(tokio::sync::Notify::new());
     #[cfg(windows)]
     let _tray = if cfg.open_browser {
-        Some(
-            tray::start(admin_url.clone(), tray_stop.clone()).map_err(|e| {
-                std::io::Error::other(format!(
-                    "Cannot start the Windows tray: {e}. Run with --no-open for console mode."
-                ))
-            })?,
-        )
+        Some(tray::start(ports.clone(), tray_stop.clone()).map_err(|e| {
+            std::io::Error::other(format!(
+                "Cannot start the Windows tray: {e}. Run with --no-open for console mode."
+            ))
+        })?)
     } else {
         None
     };
@@ -274,43 +330,63 @@ pub async fn run(mut cfg: ServerConfig) -> Result<()> {
     #[cfg(not(windows))]
     let quit = std::future::pending::<()>();
 
-    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let (stop_tx, _) = tokio::sync::watch::channel(());
     let serve_on = |listener: TcpListener, surface: Surface| {
         let app = build_router(state.clone(), surface);
-        let mut stop = stop_rx.clone();
+        let mut stop = stop_tx.subscribe();
         tokio::spawn(async move {
             serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
             .with_graceful_shutdown(async move {
-                let _ = stop.wait_for(|s| *s).await;
+                let _ = stop.changed().await;
             })
             .await
         })
     };
-    let mut local_task = serve_on(local, Surface::Local);
-    let mut public_task = serve_on(public, Surface::Public);
+    let mut listeners = Listeners {
+        local: serve_on(local, Surface::Local),
+        public: serve_on(public, Surface::Public),
+        draining: FuturesUnordered::new(),
+    };
 
     if cfg.open_browser {
         open_in_browser(&admin_url);
     }
 
-    tokio::select! {
-        () = shutdown_signal() => {}
-        () = quit => {}
-        r = &mut local_task => return listener_stopped(r),
-        r = &mut public_task => return listener_stopped(r),
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown, quit);
+    loop {
+        tokio::select! {
+            () = &mut shutdown => break,
+            () = &mut quit => break,
+            r = &mut listeners.local => return listener_stopped(r),
+            r = &mut listeners.public => return listener_stopped(r),
+            Some(result) = listeners.draining.next(), if !listeners.draining.is_empty() => {
+                if let Err(e) = listener_stopped(result) {
+                    tracing::warn!("Retired listener failed: {e}");
+                }
+            }
+            Some(change) = requests.recv() => {
+                let port = change.local.local_addr()?.port();
+                // Drain existing responses, including the PATCH that requested this switch.
+                stop_tx.send_replace(());
+                listeners.replace(
+                    serve_on(change.local, Surface::Local),
+                    serve_on(change.public, Surface::Public),
+                );
+                ports.current.store(port, Ordering::Relaxed);
+                let _ = change.applied.send(());
+                tracing::info!("Dashboard moved to port {port}, guests to {}", port + 1);
+            }
+        }
     }
+    requests.close();
     println!("Stopping...");
     state.tunnel.stop().await;
-    let _ = stop_tx.send(true);
-    // Long streams (zip downloads) that outlive the grace period are cut off.
-    let _ = tokio::time::timeout(SHUTDOWN_GRACE, async {
-        let _ = local_task.await;
-        let _ = public_task.await;
-    })
-    .await;
+    stop_tx.send_replace(());
+    listeners.finish().await;
     Ok(())
 }
 
@@ -384,6 +460,28 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
     use std::time::Duration;
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_waits_for_retired_listeners_with_one_shared_deadline() {
+        let listener = |seconds| {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                Ok(())
+            })
+        };
+        for (public, local, expected) in [(4, 2, Duration::from_secs(4)), (2, 8, SHUTDOWN_GRACE)] {
+            let mut listeners = Listeners {
+                local: listener(0),
+                public: listener(public),
+                draining: FuturesUnordered::new(),
+            };
+            listeners.replace(listener(local), listener(0));
+            listeners.replace(listener(0), listener(0));
+            let start = tokio::time::Instant::now();
+            listeners.finish().await;
+            assert_eq!(start.elapsed(), expected);
+        }
+    }
 
     async fn get(router: &Router, uri: &str) -> axum::response::Response {
         call(router, Request::get(uri).body(Body::empty()).unwrap()).await

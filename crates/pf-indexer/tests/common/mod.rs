@@ -6,8 +6,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use pf_core::api::{IndexState, IndexStatus, RebuildState, RebuildStatus};
@@ -101,11 +101,11 @@ impl Env {
     pub fn deps(&self) -> IndexerDeps {
         IndexerDeps {
             store: self.store.clone(),
-            analyzer: Arc::clone(&self.analyzer),
+            analyzer: self.analyzer.clone(),
             registry: Arc::clone(&self.registry),
             gate: Arc::clone(&self.gate),
             cache_dir: self.cache.clone(),
-            threads: self.threads,
+            threads: self.threads.into(),
             uploads_dir: self.uploads.clone(),
             grader: Arc::clone(&self.grader),
         }
@@ -171,20 +171,20 @@ pub fn env_probed(
         .unwrap()
         .id;
     let probes = Probes::default();
-    let analyzer: AnalyzerSlot = Arc::new(OnceLock::new());
+    let analyzer: AnalyzerSlot = Default::default();
     if let Some(a) = make(&probes) {
-        assert!(analyzer.set(a).is_ok());
+        analyzer.set(a);
     }
     let grader = GraderSlot::default();
     let registry = SearchRegistry::new();
     let gate = InferenceGate::new();
     let mgr = IndexManager::new(IndexerDeps {
         store: store.clone(),
-        analyzer: Arc::clone(&analyzer),
+        analyzer: analyzer.clone(),
         registry: Arc::clone(&registry),
         gate: Arc::clone(&gate),
         cache_dir: cache.clone(),
-        threads,
+        threads: threads.into(),
         uploads_dir: uploads.clone(),
         grader: Arc::clone(&grader),
     });

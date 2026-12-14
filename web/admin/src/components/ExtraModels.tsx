@@ -4,6 +4,7 @@ import { errorText, useApi, usePoll } from '../api';
 
 export interface ExtraModelsProps {
   settings: GlobalSettings;
+  disabled?: boolean;
   onChange: (settings: GlobalSettings) => void;
 }
 
@@ -37,7 +38,7 @@ export function extrasLine(enabled: boolean, x: ExtrasStatus | undefined): strin
 }
 
 /** Settings: switch the extra models (eyes, quality, smile) on or off, with download progress. */
-export function ExtraModels({ settings, onChange }: ExtraModelsProps) {
+export function ExtraModels({ settings, onChange, disabled }: ExtraModelsProps) {
   const api = useApi();
   const models = usePoll(
     () => api.models(),
@@ -46,7 +47,7 @@ export function ExtraModels({ settings, onChange }: ExtraModelsProps) {
   );
   // The value being saved, shown on the switch until the server answers.
   const [pending, setPending] = useState<boolean | null>(null);
-  const busy = pending !== null;
+  const busy = disabled || pending !== null;
   const [saveError, setSaveError] = useState<string | null>(null);
   const extras = models.data?.extras ?? undefined;
   const enabled = settings.extra_models;

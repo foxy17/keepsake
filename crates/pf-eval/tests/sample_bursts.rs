@@ -5,7 +5,7 @@
 //! should make few bursts. Prints the bursts at Normal under today's rule, and under the
 //! older rule that linked file-time photos like EXIF ones (by hash or by the same people).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pf_analysis::{BurstFace, BurstPhoto, CleanupRow, is_main, plan_cleanup};
@@ -81,19 +81,15 @@ async fn sample_event_bursts() {
         intra_threads: 4,
     })
     .unwrap();
-    let analyzer: AnalyzerSlot = Arc::new(OnceLock::new());
-    assert!(
-        analyzer
-            .set(Arc::new(engine) as Arc<dyn FaceAnalyzer>)
-            .is_ok()
-    );
+    let analyzer: AnalyzerSlot = Default::default();
+    analyzer.set(Arc::new(engine) as Arc<dyn FaceAnalyzer>);
     let mgr = IndexManager::new(IndexerDeps {
         store: store.clone(),
         analyzer,
         registry: SearchRegistry::new(),
         gate: InferenceGate::new(),
         cache_dir: tmp.path().join("cache"),
-        threads: 2,
+        threads: 2.into(),
         uploads_dir: tmp.path().join("uploads"),
         grader: GraderSlot::default(),
     });

@@ -324,7 +324,7 @@ mod tests {
             registry: app.state.registry.clone(),
             gate: app.state.gate.clone(),
             cache_dir: app.state.cache_dir(),
-            threads: 1,
+            threads: 1.into(),
             uploads_dir: app.state.uploads_dir(),
             grader: app.state.grader.clone(),
         });
