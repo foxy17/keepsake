@@ -6,7 +6,7 @@
 
 | Completed | How to use it |
 | --- | --- |
-| [Share folders](https://github.com/foxy17/keepsake/issues/28) | [Share selected photos](guide/sharing-links.md#share-a-folder) without the event password. In v0.4.5 these links also include published highlights and event-wide selfie matches. |
+| [Share folders](https://github.com/foxy17/keepsake/issues/28) | [Share selected photos](guide/sharing-links.md#share-a-folder) without the event password. Since v0.4.5 these links also include published highlights and event-wide selfie matches. |
 | [Highlights](https://github.com/foxy17/keepsake/issues/27) | [Choose highlights](guide/hosting-an-event.md#choose-highlights) in Event settings. Best shots still ranks photos automatically. |
 | Compact mobile selection | [Select several photos](guide/guest.md#save-a-copy) without the album header taking up space. The count and download button share one row. |
 | [VPS hosting](https://github.com/foxy17/keepsake/pull/3) | [Index on a PC](guide/docker-and-vps.md) and serve the gallery on Linux AMD64 or ARM64. [Check connectivity](guide/vps-diagnostics.md) before inviting guests. |
@@ -14,7 +14,7 @@
 
 ## v0.4.x · Event essentials
 
-The features in the [v0.4 milestone](https://github.com/foxy17/keepsake/milestone/1) are available through v0.4.5. The open checks below need real devices, accounts or event feedback.
+The features in the [v0.4 milestone](https://github.com/foxy17/keepsake/milestone/1) are available through v0.4.6. The open checks below need real devices, accounts or event feedback.
 
 | Checkpoint | What you can do |
 | --- | --- |

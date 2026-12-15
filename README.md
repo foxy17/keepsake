@@ -18,7 +18,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**New in v0.4.5** · [Find your photos from the phone bar](docs/guide/guest.md), [share family albums by selfie](docs/guide/people-and-families.md#create-a-family-from-people) and [show the event cover in link previews](docs/guide/sharing-links.md#link-previews).
+**New in v0.4.6** · [Edit highlights](docs/guide/hosting-an-event.md#choose-highlights) from the event header, add picks directly from Photos and [jump to settings by task](docs/guide/hosting-an-event.md#find-event-settings).
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models
