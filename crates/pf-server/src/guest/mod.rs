@@ -37,6 +37,7 @@ use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
 
+mod album;
 mod collapse;
 mod enter;
 mod event;
@@ -311,19 +312,18 @@ async fn accessible_photos(
     ids: &[PhotoId],
 ) -> ApiResult<Vec<PhotoRow>> {
     let ids = ids.to_vec();
-    if let Some(folder) = session.folder_id {
-        let event = session.event.id;
-        let guest = session.guest.id;
-        let memory = state.guest_mem.clone();
-        return db(state, move |s| {
-            s.shared_folder_photos(event, folder, &ids, |id| memory.allowed(guest, id))
-        })
-        .await;
-    }
     let guest = session.guest.id;
     let session = session.clone();
     let app = state.clone();
     let (check, photos) = db(state, move |s| {
+        let album = album::current(&app, &session.event, guest)?;
+        let in_album = |id| album.as_ref().is_some_and(|a| a.allowed.contains(&id));
+        if let Some(folder) = session.folder_id {
+            let photos = s.shared_folder_photos(session.event.id, folder, &ids, |id| {
+                app.guest_mem.allowed(guest, id) || in_album(id)
+            })?;
+            return Ok((None, photos));
+        }
         let photos = s.get_shared_photos_by_ids(session.event.id, &ids)?;
         let snapshot = app.guest_mem.link_snapshot(guest);
         let mut check: Option<link::LinkCheck> = None;
@@ -333,9 +333,10 @@ async fn accessible_photos(
             let via_link = snapshot
                 .as_ref()
                 .is_none_or(|(ids, _)| ids.contains(&photo.id));
-            if !session.event.allow_all_photos
-                && !photo.all_hidden
-                && s.is_shared_highlight(session.event.id, photo.id)?
+            if in_album(photo.id)
+                || !session.event.allow_all_photos
+                    && !photo.all_hidden
+                    && s.is_shared_highlight(session.event.id, photo.id)?
             {
                 allowed.push(photo);
                 continue;

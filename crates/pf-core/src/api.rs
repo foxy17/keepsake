@@ -187,6 +187,7 @@ pub enum Scope {
     /// Every shared photo, when the owner allows it.
     All,
     Highlights,
+    FamilyAlbum,
     /// Photos of any family member the guest added.
     Family,
     /// Photos of the guest together with every family member.
@@ -247,6 +248,9 @@ pub struct PhotoPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub all_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub family_album: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -339,6 +343,9 @@ pub struct Highlights {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct PhotoIds {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub family_album: Option<bool>,
     #[ts(type = "Array<number>")]
     pub ids: Vec<i64>,
 }
@@ -885,6 +892,9 @@ pub enum FamilyStatus {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct FamilySummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub selfie_access: Option<bool>,
     #[ts(type = "number")]
     pub id: i64,
     pub name: Option<String>,

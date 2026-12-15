@@ -113,7 +113,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
 }
 
 #[test]
@@ -1067,7 +1067,7 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
     assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
     assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
     assert!(s.list_index_errors(1).unwrap().is_empty());
@@ -1413,7 +1413,7 @@ fn migration_010_keeps_existing_rows() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
     for (table, n) in [("events", 1), ("photos", 1), ("faces", 1), ("guests", 1)] {
         assert_eq!(count(&conn, table), n, "{table}");
     }

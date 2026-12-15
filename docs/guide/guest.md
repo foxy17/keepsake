@@ -16,6 +16,8 @@ If you see **Highlights**, open it for the host’s picks. **Select all** in tha
 
 On a phone, tap **My photos** in the bottom bar to start selfie search or return to your matches. This option appears when the host supports face search.
 
+If the host has enabled family sharing and your selfie matches a member, choose **Family photos** under **My photos** to see pictures of the whole family. Choose **Me** to return to your own matches.
+
 ## View a photo up close
 
 Tap a photo to open it. While selecting photos, tap the eye to look closer without changing your picks. Use **Zoom** and drag to see details. Tap **Fit** to see the whole photo again, then swipe to move between photos.

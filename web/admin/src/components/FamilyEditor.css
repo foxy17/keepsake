@@ -1,0 +1,40 @@
+dialog.modal:has(.family-editor) { width: min(680px, 96vw); }
+dialog.modal:has(.family-editor) > .dialog { max-width: none; }
+.family-editor .field { margin: 0; }
+.family-search { display: flex; align-items: center; gap: 8px; margin-block: 12px; }
+.family-search button { flex: none; }
+.family-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 8px;
+  max-height: 36dvh;
+  overflow: auto;
+  padding: 4px;
+  margin-bottom: 14px;
+}
+.family-options p { grid-column: 1 / -1; }
+.family-options button {
+  position: relative;
+  min-width: 0;
+  padding: 3px;
+  color: inherit;
+  background: transparent;
+  border-radius: var(--radius-control);
+  border: 2px solid transparent;
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+.family-options button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+.family-options span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.family-options b {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 24px;
+  line-height: 24px;
+  color: var(--on-accent);
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px white;
+}

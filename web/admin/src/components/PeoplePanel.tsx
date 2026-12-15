@@ -4,6 +4,7 @@ import { Dialog } from '@photofinder/shared/navigation';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, errorText, ModelsContext, useApi, usePoll } from '../api';
 import { plural } from '../lib/format';
+import { FamilyEditor } from './FamilyEditor';
 import { FamilyList } from './FamilyList';
 import { FaceCrop, PersonPage, personName } from './PersonPage';
 import './People.css';
@@ -38,6 +39,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
   const api = useApi();
   const list = usePoll(() => api.people(event.id), (l) => (l?.regrouping ? REGROUP_POLL_MS : null), [api, event.id]);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [creatingFamily, setCreatingFamily] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [pending, setPending] = useState<PendingMerge | null>(null);
@@ -165,6 +167,8 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
             People
           </h2>
           <div class="actions">
+            {people.filter(p => !p.hidden).length > 1 && <button type="button" class="btn small" disabled={busy || data.regrouping}
+              onClick={() => setCreatingFamily(true)}>Create family</button>}
             {people.length > 1 && (
               <button
                 type="button"
@@ -278,6 +282,7 @@ export function PeoplePanel({ event }: PeoplePanelProps) {
         </div>
       )}
 
+      {creatingFamily && <FamilyEditor eventId={event.id} people={people} onClose={() => setCreatingFamily(false)} onSaved={list.reload} />}
       <FamilyList event={event} families={data.families} people={people} onChange={() => list.reload()} />
 
       {pending && (

@@ -674,6 +674,57 @@ test('families: accept a suggestion and share it', async ({ browser }) => {
   }
 });
 
+test('families: a matched selfie opens the host family and disabling sharing withdraws it', async ({ browser }) => {
+  await peopleTab();
+  const first = personOf('George_W_Bush');
+  const second = personOf('Colin_Powell');
+  const memberPhotos = await personPhotos(second, true);
+  const ownPhotos = await personPhotos(first, true);
+  const searchImage = ownPhotos.find(p => p.rel_path.startsWith('George_W_Bush_'))!;
+  const relative = memberPhotos.find(p => p.rel_path.startsWith('Colin_Powell_'))!;
+  await admin.setViewportSize({ width: 320, height: 720 });
+  await admin.getByRole('button', { name: 'Create family', exact: true }).click();
+  const dialog = admin.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByLabel('Family name').fill('Sample family');
+  for (const pid of [first, second]) await dialog.locator('[data-person-id="' + pid + '"]').click();
+  const access = dialog.getByLabel('Share family photos by selfie');
+  await expect(access).not.toBeChecked();
+  await access.check();
+  await dialog.getByRole('button', { name: 'Create family' }).click();
+  const card = admin.getByTestId('family-card').filter({ hasText: 'Selfie sharing on' });
+  await expect(card).toHaveCount(1);
+
+  const eventUrl = '/admin/api/events/' + eventId;
+  const previous = (await (await admin.request.get(eventUrl)).json()).allow_all_photos;
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 720 }, baseURL: GUEST });
+  try {
+    expect((await admin.request.patch(eventUrl, { data: { allow_all_photos: false } })).ok()).toBe(true);
+    const page = await ctx.newPage();
+    await page.goto('/e/' + SLUG + '/');
+    await page.getByTestId('enter-name').fill('Family guest');
+    await page.getByTestId('enter-password').fill(EVENT_PASSWORD);
+    await page.getByTestId('enter-submit').click();
+    await page.getByTestId('selfie-file').setInputFiles(join(photoDir, searchImage.rel_path));
+    await expect(page.getByRole('navigation', { name: 'Gallery' }).getByTestId('tab-mine')).toHaveText('My photos');
+    await page.getByRole('button', { name: 'Family photos', exact: true }).click();
+    const ids = await guestIds(page, 'family_album');
+    expect(new Set(ids)).toEqual(new Set([...ownPhotos, ...memberPhotos].map(p => p.id)));
+    const url = API + '/photos/' + relative.id + '/preview';
+    expect((await page.request.get(url)).status()).toBe(200);
+    await card.getByRole('button', { name: 'Edit family' }).click();
+    await access.uncheck();
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(card).toHaveCount(0);
+    expect((await page.request.get(url)).status()).toBe(404);
+  } finally {
+    await ctx.close();
+    await admin.request.patch(eventUrl, { data: { allow_all_photos: previous } });
+    await admin.setViewportSize({ width: 1280, height: 800 });
+  }
+});
+
 test('guest: add a family member and switch views', async () => {
   test.setTimeout(3 * 60_000);
   await guest.goto(`/e/${SLUG}/`);

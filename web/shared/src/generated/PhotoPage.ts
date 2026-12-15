@@ -12,4 +12,4 @@ hidden_count?: number,
 /**
  * Every frame, collapsed ones included.
  */
-all_count?: number, };
+all_count?: number, family_album?: boolean, };

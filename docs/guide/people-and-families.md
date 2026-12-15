@@ -31,6 +31,18 @@ Under **Photo analysis**, **Background faces** controls which smaller faces coun
 
 A personal link shows shared photos where that person is a main subject. A family link shows photos where any accepted member is a main subject. If **All photos** is on, a link holder can also browse the event. Opening a second personal link for the same event replaces the first collection in that browser.
 
+### Create a family from People
+
+1. Open **People → Create family**. Enter a name, then choose at least two people. Use the search box to filter by name. Choose **Selected** to review the members.
+2. To let a selfie unlock the family album, turn on **Share family photos by selfie**. This starts off for every family, including families created before this feature was added.
+3. Choose **Create family**. Under **Families**, use **Edit family** to change members or stop selfie sharing. Membership changes also affect existing family links.
+
+A guest who matches one member can open **My photos → Family photos** on a phone or **Your photos → Family photos** on a computer. This works on folder links too. The album includes shared photos where any member is a main subject. If the same person belongs to multiple enabled families, the guest sees their combined photos.
+
+Only the guest’s own selfie can unlock a family. A second face in a group picture, a guest-added family member or a wider **Show more** setting cannot unlock another family. Weak or ambiguous matches may leave the option hidden.
+
+**A selfie is not proof of identity.** Someone can submit an existing picture of a member, and face matching can make mistakes. Check the people groups before enabling this setting. For sensitive albums, leave it off and send a private family link only to the intended recipients. Anyone who receives a forwarded link can use it subject to the event’s entry rules.
+
 ### Review family suggestions
 
 Keepsake looks for people who often appear together. It leaves the couple out of these suggestions. Mark two cards with **One of the couple** or Keepsake will use the two most frequently photographed people. Choose **Accept** to name and share a family, or **Dismiss** to ignore the suggestion.

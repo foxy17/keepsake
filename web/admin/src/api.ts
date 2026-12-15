@@ -192,6 +192,7 @@ export interface AdminApi {
   mergePeople(id: number, into: number, from: number[]): Promise<PersonSummary>;
   splitFaces(id: number, body: SplitRequest): Promise<SplitResult>;
   markDistinct(id: number, a: number, b: number): Promise<void>;
+  saveFamily(id: number, body: { id?: number; name: string; person_ids: number[]; selfie_access: boolean }): Promise<FamilySummary>;
   patchFamily(id: number, familyId: number, patch: FamilyPatch): Promise<FamilySummary>;
   faceCropUrl(id: number, faceId: number): string;
   links(id: number): Promise<ShareLink[]>;
@@ -332,6 +333,7 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     mergePeople: (id, into, from) => post(`/events/${id}/people/merge`, { into, from }),
     splitFaces: (id, body) => post(`/events/${id}/people/split`, body),
     markDistinct: (id, a, b) => post(`/events/${id}/people/distinct`, { a, b }),
+    saveFamily: (id, body) => post('/events/' + id + '/families', body),
     patchFamily: (id, familyId, patch) => call('PATCH', `/events/${id}/families/${familyId}`, patch),
     faceCropUrl: (id, faceId) => `${base}/events/${id}/faces/${faceId}/crop`,
     links: (id) => get(`/events/${id}/links`),

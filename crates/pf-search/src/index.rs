@@ -117,6 +117,20 @@ impl EventIndex {
         sorted(best)
     }
 
+    /// Direct matches close enough to the best face to matter for identity ambiguity.
+    pub fn closest_candidates(&self, query: &[f32], minimum: f32, margin: f32) -> Vec<FaceId> {
+        let scores = self.scores(query);
+        let best = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        if best < minimum {
+            return Vec::new();
+        }
+        self.face_ids
+            .iter()
+            .zip(scores)
+            .filter_map(|(&id, score)| (best - score <= margin).then_some(id))
+            .collect()
+    }
+
     /// The `k` stored faces nearest to `query` by cosine, best first. Equal cosines go to the
     /// lower face id; a NaN score never makes the list.
     pub fn nearest_faces(&self, query: &[f32], k: usize) -> Vec<(FaceId, PhotoId, f32)> {
