@@ -18,7 +18,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**New in v0.4.4** · [Connect Google Drive](docs/guide/google-drive.md), [zoom in on mobile](docs/guide/guest.md#view-a-photo-up-close) and [find your photos in a shared folder](docs/guide/sharing-links.md#share-a-folder).
+**New in v0.4.5** · [Find your photos from the phone bar](docs/guide/guest.md), [share family albums by selfie](docs/guide/people-and-families.md#create-a-family-from-people) and [show the event cover in link previews](docs/guide/sharing-links.md#link-previews).
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models

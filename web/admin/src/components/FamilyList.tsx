@@ -2,6 +2,7 @@ import type { EventAdmin, FamilyPatch, FamilySummary, PersonSummary } from '@pho
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi } from '../api';
 import { LinkList, type ShareData, useShareData } from './LinkList';
+import { FamilyEditor } from './FamilyEditor';
 import { FaceCrop, personName } from './PersonPage';
 import './People.css';
 
@@ -18,6 +19,7 @@ export interface FamilyListProps {
 export function FamilyList({ event, families, people, onChange }: FamilyListProps) {
   const api = useApi();
   const share = useShareData(event);
+  const [edit, setEdit] = useState<FamilySummary>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const suggested = families.filter((f) => f.status === 'suggested');
@@ -40,14 +42,14 @@ export function FamilyList({ event, families, people, onChange }: FamilyListProp
     }
   }
 
-  const props = { event, people, busy, patch, share };
+  const props = { event, people, busy, patch, share, setEdit };
 
   return (
     <div class="card families">
       <h2>Families</h2>
+      {edit && <FamilyEditor family={edit} eventId={event.id} people={people} onClose={() => setEdit(undefined)} onSaved={onChange} />}
       <p class="muted small">
-        People who often appear in photos together, without the couple. Accept a family to name it and share its photos with
-        one link.
+        Choose Create family above to group people yourself, or accept a suggestion. Edit a family to share photos by selfie.
       </p>
       {error && (
         <p class="error" role="alert">
@@ -100,6 +102,7 @@ function FamilyCard({
   busy,
   patch,
   share,
+  setEdit,
 }: {
   event: EventAdmin;
   family: FamilySummary;
@@ -107,6 +110,7 @@ function FamilyCard({
   busy: boolean;
   patch: (id: number, p: FamilyPatch) => Promise<void>;
   share: ShareData;
+  setEdit: (family: FamilySummary) => void;
 }) {
   // Members merged away or regrouped since the list was read are left out.
   const members = family.person_ids.map((id) => people.find((p) => p.id === id)).filter((p): p is PersonSummary => !!p);
@@ -153,6 +157,10 @@ function FamilyCard({
               }}
             />
           </label>
+          <div class="row space">
+            <span class="small">{family.selfie_access ? 'Selfie sharing on' : 'Selfie sharing off'}</span>
+            <button type="button" class="btn small" disabled={busy} onClick={() => setEdit(family)}>Edit family</button>
+          </div>
           <LinkList event={event} kind="family" targetId={family.id} share={share} />
         </>
       ) : (

@@ -30,7 +30,7 @@ export function CoverPicker({ event, onPick }: { event: EventAdmin; onPick: (pho
       ) : (
         <p class="muted small">No cover yet. Guests see the event name on a plain background.</p>
       )}
-      <small class="hint">Choose a landscape photo at least 1,200 pixels wide for a sharp cover.</small>
+      <small class="hint">Choose a landscape photo at least 1,200 pixels wide. It appears before sign-in and in link previews, including shared folders.</small>
       <div class="row cover-actions">
         <button
           type="button"

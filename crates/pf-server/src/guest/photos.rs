@@ -80,6 +80,21 @@ async fn listing(
         None
     };
     let event = session.event.id;
+    if q.scope == Scope::FamilyAlbum {
+        let rows = match super::album::resolve(state, session).await? {
+            Some(album) => {
+                db(state, move |s| {
+                    s.shared_cleanup_by_ids(event, &album.photos)
+                })
+                .await?
+            }
+            None => Vec::new(),
+        };
+        return Ok((
+            collapse(rows, CleanupMode::Off, false, false, true),
+            HashMap::new(),
+        ));
+    }
     if let Some(folder) = session.folder_id
         && q.scope != Scope::Mine
     {
@@ -165,9 +180,19 @@ pub(super) async fn photos(
         .map(|t| to_item(t, &score_of))
         .collect();
     let end = offset.saturating_add(to_u32(items.len()));
-    let counted =
-        session.folder_id.is_none() && mode != CleanupMode::Off && q.scope != Scope::Highlights;
+    let counted = session.folder_id.is_none()
+        && mode != CleanupMode::Off
+        && !matches!(q.scope, Scope::Highlights | Scope::FamilyAlbum);
+    let family_album = if q.scope == Scope::Mine && offset == 0 {
+        super::album::resolve(&state, &session)
+            .await?
+            .is_some()
+            .then_some(true)
+    } else {
+        None
+    };
     Ok(Json(PhotoPage {
+        family_album,
         items,
         total,
         next_offset: (end < total).then_some(end),
@@ -188,12 +213,17 @@ pub(super) async fn photo_ids(
     {
         let event = session.event.id;
         let ids = db(&state, move |s| s.folder_photo_ids(event, folder)).await?;
-        return Ok(Json(PhotoIds { ids }));
+        return Ok(Json(PhotoIds {
+            ids,
+            family_album: None,
+        }));
     }
     let ids = if session.folder_id.is_none()
         && !q.best.unwrap_or(false)
-        && !matches!(q.scope, Scope::All | Scope::Highlights | Scope::Link)
-    {
+        && !matches!(
+            q.scope,
+            Scope::All | Scope::Highlights | Scope::Link | Scope::FamilyAlbum
+        ) {
         own_matches(&state, &session, q.scope, q.adjust)
             .await?
             .into_iter()
@@ -208,7 +238,15 @@ pub(super) async fn photo_ids(
             .map(|t| t.lead.photo.id)
             .collect()
     };
-    Ok(Json(PhotoIds { ids }))
+    let family_album = if q.scope == Scope::Mine {
+        super::album::resolve(&state, &session)
+            .await?
+            .is_some()
+            .then_some(true)
+    } else {
+        None
+    };
+    Ok(Json(PhotoIds { ids, family_album }))
 }
 
 #[cfg(test)]

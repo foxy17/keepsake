@@ -55,6 +55,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/013_share_folders.sql"),
     include_str!("../migrations/014_upload_retries.sql"),
     include_str!("../migrations/015_preserve_highlight_privacy.sql"),
+    include_str!("../migrations/016_family_selfie_access.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were

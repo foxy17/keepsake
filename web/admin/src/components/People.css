@@ -6,6 +6,7 @@
   gap: var(--space-4);
   min-width: 0;
 }
+.people-panel .actions { max-width: 100%; }
 .person-page > .btn {
   justify-self: start;
 }

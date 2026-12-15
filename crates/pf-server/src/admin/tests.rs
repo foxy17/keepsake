@@ -847,6 +847,7 @@ async fn every_route_requires_admin_session() {
             Some(json!({"name": "X", "photo_dir": ev.photo_dir, "password": "p"})),
         ),
         ("POST", format!("/events/{id}/diagnostics"), None),
+        ("POST", format!("/events/{id}/families"), None),
         ("GET", format!("/events/{id}"), None),
         (
             "PATCH",

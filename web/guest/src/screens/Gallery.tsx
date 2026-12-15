@@ -36,7 +36,7 @@ const UNDO_MS = 6000;
 /** The tabs: a link's photos, the guest's own (one of three views when they added family), and All photos. */
 type Tab = 'link' | 'mine' | 'all' | 'highlights';
 /** The three views of "Your photos" once the guest added a family member. */
-type Who = 'mine' | 'family' | 'together';
+type Who = 'mine' | 'family' | 'together' | 'family_album';
 const WHO: [Who, string][] = [
   ['mine', 'Me'],
   ['family', 'My family'],
@@ -58,6 +58,7 @@ function pageOf(scope: Scope): GuestPage {
     case 'mine':
     case 'family':
     case 'together':
+    case 'family_album':
     case 'link':
       return 'mine';
   }
@@ -67,6 +68,8 @@ function emptyText(scope: Scope): string {
   switch (scope) {
     case 'mine':
       return EMPTY_MINE;
+    case 'family_album':
+      return 'This family album is no longer available.';
     case 'family':
       return EMPTY_FAMILY;
     case 'together':
@@ -150,7 +153,7 @@ interface ListState {
 const EMPTY_LIST: ListState = { items: [], total: 0, next: null, loaded: false };
 
 /** Lists that name only each tile's shown frame in `photoIds`; the guest's own lists name every frame. */
-const leadsOnly = (scope: Scope) => scope === 'all' || scope === 'highlights' || scope === 'link';
+const leadsOnly = (scope: Scope) => scope === 'family_album' || scope === 'all' || scope === 'highlights' || scope === 'link';
 
 /** The ids of every frame a tile stands for. */
 const framesOf = (p: PhotoItem) => [p.id, ...(p.similar ?? []).map((f) => f.id)];
@@ -268,6 +271,7 @@ export function Gallery(props: Props) {
   const event = reread ?? given;
   useEffect(() => { if (!phone) setMenu(false); }, [phone]);
   const [tab, setTab] = useState<Tab>(() => firstTab(initialScope, linkLabel));
+  const [familyAlbum, setFamilyAlbum] = useState(false);
   const [who, setWho] = useState<Who>(initialScope === 'family' || initialScope === 'together' ? initialScope : 'mine');
   const [adjust, setAdjust] = useState(() => readAdjust(event.slug));
   const [list, setList] = useState<ListState>(EMPTY_LIST);
@@ -325,22 +329,26 @@ export function Gallery(props: Props) {
     shownTabs.push('link');
   } else {
     if (linkLabel) shownTabs.push('link');
-    if (hasSelfie) shownTabs.push('mine');
+    if (hasSelfie || (phone && !event.gallery_only)) shownTabs.push('mine');
     if (!allOff) shownTabs.push('all');
     if (event.highlights) shownTabs.push('highlights');
   }
   // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
   const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
-  const current: Tab = tabs.includes(tab) ? tab : tabs[0];
+  const current: Tab = !hasSelfie && tab === 'mine'
+    ? tabs.find(id => id !== 'mine') ?? 'mine'
+    : tabs.includes(tab) ? tab : tabs[0];
   const single = tabs.length === 1;
   // Adding family members needs the owner's setting and the guest's own selfie.
   const familyOn = event.guest_family === true && !familyGone && hasSelfie;
   const hasFamily = familyOn && familyCount > 0;
   const familyFull = familyMax !== null && familyCount >= familyMax;
   const canAddMember = familyOn && !familyFull;
-  const scope: Scope = current === 'mine' ? (hasFamily ? who : 'mine') : current;
+  const options = hasFamily ? [...WHO] : WHO.slice(0, 1);
+  if (familyAlbum) options.push(['family_album', 'Family photos']);
+  const scope: Scope = current === 'mine' ? (options.some(([id]) => id === who) ? who : 'mine') : current;
   // Hidden shots are only ever left out of the lists that are not the guest's own, so only there can they be asked for.
-  const best = !api.folder && scope !== 'highlights' && preferBest;
+  const best = !api.folder && scope !== 'highlights' && scope !== 'family_album' && preferBest;
   const hiddenOn = !best && leadsOnly(scope) && showHidden;
   const view = best ? { best } : { ...(ungrouped ? { ungrouped } : {}), ...(hiddenOn ? { showHidden: true } : {}) };
   function photoIds() {
@@ -404,6 +412,7 @@ export function Gallery(props: Props) {
       try {
         const page = await api.photos({ scope, offset, limit: PAGE_SIZE, adjust, ...view });
         if (id !== request.current) return false;
+        if (scope === 'mine' && offset === 0) setFamilyAlbum(!!page.family_album);
         setList((prev) => ({
           items: offset === 0 ? page.items : [...prev.items, ...page.items],
           total: page.total,
@@ -449,6 +458,7 @@ export function Gallery(props: Props) {
           const limit = Math.min(PAGE_MAX, Math.max(PAGE_SIZE, want - items.length));
           page = await api.photos({ scope, offset, limit, adjust, ...view });
           if (id !== request.current) return null;
+          if (scope === 'mine' && offset === 0) setFamilyAlbum(!!page.family_album);
           items.push(...page.items);
           if (page.next_offset === null || page.items.length === 0) break;
           offset = page.next_offset;
@@ -546,9 +556,9 @@ export function Gallery(props: Props) {
     let applied = false;
     syncing.current = true;
     try {
-      let ids: number[];
+      let result;
       try {
-        ids = (await photoIds()).ids;
+        result = await photoIds();
       } catch (e) {
         // Not applied: the next heartbeat repeats the revision and this runs again.
         recoverRef.current(e);
@@ -556,7 +566,9 @@ export function Gallery(props: Props) {
       }
       const now = latest.current;
       if (token !== request.current || now.scope !== scope || now.adjust !== adjust || now.hiddenOn !== hiddenOn || now.best !== best) return;
-      const shared = new Set(ids);
+      if (scope === 'mine') setFamilyAlbum(!!result.family_album);
+      const shared = new Set(result.ids);
+      const ids = result.ids;
       // A list with bursts or hidden shots: the ids alone can't say how its tiles regroup, so it starts over below.
       const cleaned = now.list.allCount !== undefined || now.list.items.some((p) => p.similar);
       const kept: PhotoItem[] = now.list.items
@@ -877,7 +889,7 @@ export function Gallery(props: Props) {
   const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;
   const uploadsOpen = event.uploads_open === true;
-  const dock = phone && (!single || uploadsOpen);
+  const dock = phone && (!single || uploadsOpen || current === 'mine');
   const dockSelect = dock && !api.folder && tabs.length + Number(uploadsOpen) < 5;
   const select = canDownload && (
     <button type="button" class={dockSelect ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
@@ -891,11 +903,10 @@ export function Gallery(props: Props) {
       {DOWNLOADS_CLOSED}
     </p>
   );
-  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? 'Shared photos' : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
+  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? 'Shared photos' : linkLabel) : t === 'mine' ? (phone ? 'My photos' : 'Your photos') : t === 'highlights' ? 'Highlights' : 'All photos');
   const crowded = phone && tabs.length + Number(uploadsOpen) + Number(canDownload && dockSelect) >= 5;
   function dockLabel(id: Tab) {
     if (phone && id === 'link' && (api.folder ? uploadsOpen : (linkLabel?.length ?? 0) > 10)) return 'Shared';
-    if (crowded && id === 'mine') return 'Mine';
     if (crowded && id === 'all') return 'All';
     return tabLabel(id);
   }
@@ -970,7 +981,7 @@ export function Gallery(props: Props) {
             )}
             {(!phone || (!dockSelect && !selecting)) && select}
             {!phone && closedNote}
-            {phone && !event.gallery_only && (
+            {phone && hasSelfie && !event.gallery_only && (
               <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
                 onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
                 <Icon name="more" />
@@ -987,11 +998,7 @@ export function Gallery(props: Props) {
         {hasFamily && (
           <button type="button" class="sheet-action" data-testid="clear-family" onClick={askClearFamily}><Icon name="close" />Remove family members</button>
         )}
-        {!event.gallery_only && (hasSelfie ? (
-          <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
-        ) : (
-          <button type="button" class="sheet-action" data-testid="find-me" onClick={onRetake}><Icon name="camera" />Find my photos</button>
-        ))}
+        <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
       </Dialog>}
       {confirmClear && (
         <Dialog title="Remove all family members?" onClose={() => setConfirmClear(false)}>
@@ -1017,9 +1024,9 @@ export function Gallery(props: Props) {
             {phone && countLabel}
           </div>
         )}
-        {hasFamily && current === 'mine' && (
+        {options.length > 1 && current === 'mine' && (
           <div class="who-switch" role="group" aria-label="Whose photos">
-            {WHO.map(([id, label]) => (
+            {options.map(([id, label]) => (
               <button key={id} type="button" class="chip who-option" data-testid={`who-${id}`} aria-pressed={scope === id}
                 onClick={() => switchWho(id)}>
                 {label}
@@ -1030,7 +1037,7 @@ export function Gallery(props: Props) {
         <div class="toolbar-row">
           {!phone && countLabel}
           {phone && closedNote}
-          {!api.folder && scope !== 'highlights' && <button type="button" class="chip best-shots" aria-pressed={best} onClick={() => {
+          {!api.folder && scope !== 'highlights' && scope !== 'family_album' && <button type="button" class="chip best-shots" aria-pressed={best} onClick={() => {
             setBest(!best);
             resetList();
           }}>

@@ -29,11 +29,27 @@ struct LinkSet {
     stamp: Option<LinkStamp>,
 }
 
+#[derive(PartialEq)]
+pub(crate) struct AlbumStamp {
+    pub people_rev: i64,
+    pub generation: u64,
+    pub exclusion_rev: i64,
+    pub threshold: f32,
+    pub bg_face_ratio: f32,
+}
+
+pub(crate) struct FamilyAlbum {
+    pub stamp: AlbumStamp,
+    pub photos: Vec<PhotoId>,
+    pub allowed: HashSet<PhotoId>,
+}
+
 #[derive(Default)]
 struct Entry {
     last_seen: Option<Instant>,
     downloads: Arc<()>,
     selfie: Option<Arc<Vec<f32>>>,
+    album: Option<Arc<FamilyAlbum>>,
     allowed: Option<Arc<HashSet<PhotoId>>>,
     /// The family members' matches, kept apart from the guest's own so that turning "Guests can
     /// add a family member" off closes them at once.
@@ -79,7 +95,33 @@ impl GuestMemory {
 
     /// Replaces the guest's selfie embedding.
     pub fn set_selfie(&self, g: GuestId, embedding: Vec<f32>) {
-        self.lock().entry(g).or_default().selfie = Some(Arc::new(embedding));
+        let mut guests = self.lock();
+        let entry = guests.entry(g).or_default();
+        entry.selfie = Some(Arc::new(embedding));
+        entry.album = None;
+    }
+
+    pub(crate) fn album(&self, g: GuestId) -> Option<Arc<FamilyAlbum>> {
+        self.lock().get(&g)?.album.clone()
+    }
+
+    pub(crate) fn remember_album(
+        &self,
+        g: GuestId,
+        selfie: &Arc<Vec<f32>>,
+        album: Arc<FamilyAlbum>,
+    ) -> bool {
+        let mut guests = self.lock();
+        if let Some(entry) = guests.get_mut(&g)
+            && entry
+                .selfie
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, selfie))
+        {
+            entry.album = Some(album);
+            return true;
+        }
+        false
     }
 
     pub fn selfie(&self, g: GuestId) -> Option<Arc<Vec<f32>>> {

@@ -280,6 +280,47 @@ pub(crate) async fn distinct(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub(super) struct SaveFamily {
+    id: Option<i64>,
+    name: String,
+    person_ids: Vec<i64>,
+    selfie_access: bool,
+}
+
+pub(super) async fn save_family(
+    _: AdminSession,
+    State(state): State<AppState>,
+    ApiPath(event): ApiPath<EventId>,
+    ApiJson(body): ApiJson<SaveFamily>,
+) -> ApiResult<Json<FamilySummary>> {
+    let _op = super::event_op_lock(&state, event).await;
+    if !load_event(&state, event).await?.features.people_enabled {
+        return Err(people_off());
+    }
+    let name = check_name(Some(Some(body.name)))?
+        .flatten()
+        .ok_or_else(|| invalid("Give the family a name."))?;
+    if body.person_ids.len() > MAX_IDS {
+        return Err(invalid("Too many family members."));
+    }
+    db(&state, move |s| {
+        s.save_family(
+            event,
+            body.id,
+            &name,
+            &body.person_ids,
+            body.selfie_access,
+            now(),
+        )
+    })
+    .await
+    .map(Json)
+    .map_err(bad_body(
+        "Choose at least two different visible people in this event.",
+    ))
+}
+
 /// `PATCH /events/{id}/families/{fid}` (`FamilyPatch`): accept, dismiss or rename a family.
 pub(crate) async fn patch_family(
     _: AdminSession,
@@ -542,6 +583,43 @@ pub(super) mod tests {
             .iter()
             .map(|p| p["id"].as_i64().unwrap())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn manual_family_rejects_other_events_and_preserves_members_on_failed_edits() {
+        let f = fixture().await;
+        let other = f
+            .app
+            .seed_event("Other", "pw", &[seed("other.png", RED, RED)])
+            .await;
+        let stranger = group_by_colour(&f.app, other.id, &[RED], &[], &[])[0];
+        let url = format!("{}/families", f.base());
+        let saved = ok(
+            &f.app,
+            "POST",
+            &url,
+            &f.cookie,
+            Some(json!({
+                "name":"Home","person_ids":[f.red,f.blue],"selfie_access":false
+            })),
+        )
+        .await;
+        let before = f.people().await;
+        for ids in [vec![f.red], vec![f.red, f.red], vec![f.green, stranger]] {
+            let (status, _) = refused(
+                &f.app,
+                "POST",
+                &url,
+                &f.cookie,
+                Some(json!({
+                    "id":saved["id"],"name":"Changed","person_ids":ids,"selfie_access":true
+                })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        assert_eq!(before["families"], f.people().await["families"]);
+        assert!(!f.app.state.store.has_selfie_families(f.ev.id).unwrap());
     }
 
     #[tokio::test]

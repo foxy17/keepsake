@@ -117,6 +117,7 @@ pub fn router(surface: crate::config::Surface) -> Router<AppState> {
         .route("/events/{id}/people/{pid}", patch(people::patch))
         .route("/events/{id}/people/{pid}/photos", get(people::photos))
         .route("/events/{id}/people/{pid}/faces", get(people::faces))
+        .route("/events/{id}/families", post(people::save_family))
         .route("/events/{id}/families/{fid}", patch(people::patch_family))
         .route("/events/{id}/faces/{fid}/crop", get(people::face_crop))
         .route("/events/{id}/links", get(links::list).post(links::create))

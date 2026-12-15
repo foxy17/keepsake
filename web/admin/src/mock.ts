@@ -1059,6 +1059,12 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       const [lo, hi] = a < b ? [a, b] : [b, a];
       suggestions.set(id, (suggestions.get(id) ?? []).filter((x) => x.a !== lo || x.b !== hi));
     },
+    async saveFamily(id, body) {
+      const list = families.get(id) ?? [];
+      const family: FamilySummary = { ...body, id: body.id ?? Math.max(0, ...list.map(f => f.id)) + 1, status: 'accepted' };
+      families.set(id, [...list.filter(f => f.id !== family.id), family]);
+      return clone(family);
+    },
     async patchFamily(id, familyId, patch) {
       eventById(id);
       const f = (families.get(id) ?? []).find((x) => x.id === familyId);

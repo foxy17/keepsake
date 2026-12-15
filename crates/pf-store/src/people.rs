@@ -355,15 +355,55 @@ fn pin_person(conn: &Connection, person: i64) -> Result<()> {
     Ok(())
 }
 
+fn subject_photos(
+    conn: &Connection,
+    event: EventId,
+    people_sql: &str,
+    target: i64,
+    bg_face_ratio: f32,
+) -> Result<Vec<PhotoId>> {
+    let people: HashSet<i64> = {
+        let mut stmt = conn.prepare(people_sql).db()?;
+        let rows = stmt.query_map([target], |r| r.get(0)).db()?;
+        rows.collect::<rusqlite::Result<_>>().db()?
+    };
+    let in_photos = format!("SELECT g.photo_id FROM faces g WHERE g.person_id IN ({people_sql})");
+    let spots = spots(
+        conn,
+        &format!("f.event_id = ?2 AND f.photo_id IN ({in_photos})"),
+        [target, event],
+        bg_face_ratio,
+    )?;
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT id FROM photos WHERE id IN ({in_photos}) AND NOT {IS_EXCLUDED}
+                 ORDER BY rel_path"
+        ))
+        .db()?;
+    let rows = stmt.query_map([target], |r| r.get::<_, PhotoId>(0)).db()?;
+    let shared: Vec<PhotoId> = rows.collect::<rusqlite::Result<_>>().db()?;
+    Ok(shared
+        .into_iter()
+        .filter(|id| {
+            spots.get(id).is_some_and(|spots| {
+                spots
+                    .iter()
+                    .any(|s| s.main && s.person.is_some_and(|p| people.contains(&p)))
+            })
+        })
+        .collect())
+}
+
 fn get_family(conn: &Connection, event: EventId, id: i64) -> Result<Option<FamilySummary>> {
     let row = conn
         .query_row(
-            "SELECT id, name, status FROM families WHERE id = ?1 AND event_id = ?2",
+            "SELECT id, name, status, selfie_access FROM families WHERE id = ?1 AND event_id = ?2",
             [id, event],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, Option<String>>(1)?,
+                    r.get::<_, bool>(3)?,
                     parse_family_status(
                         2,
                         r.get_ref(2)?.as_str().map_err(|e| {
@@ -379,10 +419,11 @@ fn get_family(conn: &Connection, event: EventId, id: i64) -> Result<Option<Famil
         )
         .optional()
         .db()?;
-    let Some((id, name, status)) = row else {
+    let Some((id, name, access, status)) = row else {
         return Ok(None);
     };
     Ok(Some(FamilySummary {
+        selfie_access: access.then_some(true),
         id,
         name,
         status,
@@ -1040,7 +1081,7 @@ impl Store {
                 bump_exclusion_rev(&tx, event)?;
             }
             tx.execute(
-                "UPDATE families SET status = ?2 WHERE id = ?1",
+                "UPDATE families SET status = ?2, selfie_access = CASE WHEN ?2='accepted' THEN selfie_access ELSE 0 END WHERE id = ?1",
                 params![family, family_status_str(status)],
             )
             .db()?;
@@ -1415,37 +1456,112 @@ impl Store {
             ),
             (None, None) => return Ok(Vec::new()),
         };
-        let people: HashSet<i64> = {
-            let mut stmt = conn.prepare(people_sql).db()?;
-            let rows = stmt.query_map([target], |r| r.get(0)).db()?;
-            rows.collect::<rusqlite::Result<_>>().db()?
+        subject_photos(&conn, row.event_id, people_sql, target, bg_face_ratio)
+    }
+
+    pub fn has_selfie_families(&self, event: EventId) -> Result<bool> {
+        self.conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM families
+             WHERE event_id=?1 AND status='accepted' AND selfie_access=1)",
+                [event],
+                |r| r.get(0),
+            )
+            .db()
+    }
+
+    pub fn matched_family_photos(
+        &self,
+        event: EventId,
+        faces: &[FaceId],
+        bg_face_ratio: f32,
+    ) -> Result<Vec<PhotoId>> {
+        let conn = self.conn();
+        let mut person = None;
+        {
+            let mut lookup = conn
+                .prepare_cached(&format!(
+                    "SELECT f.person_id FROM faces f JOIN photos ON photos.id=f.photo_id
+                 JOIN persons p ON p.id=f.person_id WHERE f.id=?1 AND f.event_id=?2
+                 AND p.event_id=?2 AND photos.event_id=?2 AND NOT p.hidden AND NOT {IS_EXCLUDED}"
+                ))
+                .db()?;
+            for face in faces {
+                let found: Option<i64> = lookup
+                    .query_row([*face, event], |row| row.get(0))
+                    .optional()
+                    .db()?;
+                if found.is_none() || (person.is_some() && person != found) {
+                    return Ok(vec![]);
+                }
+                person = found;
+            }
+        }
+        let Some(person) = person else {
+            return Ok(vec![]);
         };
-        let in_photos =
-            format!("SELECT g.photo_id FROM faces g WHERE g.person_id IN ({people_sql})");
-        let spots = spots(
-            &conn,
-            &format!("f.event_id = ?2 AND f.photo_id IN ({in_photos})"),
-            [target, row.event_id],
-            bg_face_ratio,
-        )?;
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT id FROM photos WHERE id IN ({in_photos}) AND NOT {IS_EXCLUDED}
-                 ORDER BY rel_path"
-            ))
+        let people_sql = "SELECT member.person_id FROM family_members mine
+            JOIN families fam ON fam.id=mine.family_id
+            JOIN family_members member ON member.family_id=fam.id
+            WHERE mine.person_id=?1 AND fam.status='accepted' AND fam.selfie_access=1";
+        subject_photos(&conn, event, people_sql, person, bg_face_ratio)
+    }
+
+    pub fn save_family(
+        &self,
+        event: EventId,
+        id: Option<i64>,
+        name: &str,
+        members: &[i64],
+        selfie_access: bool,
+        now: i64,
+    ) -> Result<FamilySummary> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().db()?;
+        if members.len() < 2 || members.iter().collect::<HashSet<_>>().len() != members.len() {
+            return Err(Error::Invalid("family_members".into()));
+        }
+        for &person in members {
+            if require_person(&tx, event, person)?.hidden {
+                return Err(Error::Invalid("family_members".into()));
+            }
+        }
+        let family = if let Some(id) = id {
+            let changed = tx
+                .execute(
+                    "UPDATE families SET name=?3, selfie_access=?4
+                 WHERE event_id=?1 AND id=?2 AND status='accepted'",
+                    params![event, id, name, selfie_access],
+                )
+                .db()?;
+            if changed != 1 {
+                return Err(Error::NotFound);
+            }
+            tx.execute("DELETE FROM family_members WHERE family_id=?1", [id])
+                .db()?;
+            id
+        } else {
+            tx.execute(
+                "INSERT INTO families(event_id,name,status,selfie_access,created_at)
+                 VALUES (?1,?2,'accepted',?3,?4)",
+                params![event, name, selfie_access, now],
+            )
             .db()?;
-        let rows = stmt.query_map([target], |r| r.get::<_, PhotoId>(0)).db()?;
-        let shared: Vec<PhotoId> = rows.collect::<rusqlite::Result<_>>().db()?;
-        Ok(shared
-            .into_iter()
-            .filter(|id| {
-                spots.get(id).is_some_and(|spots| {
-                    spots
-                        .iter()
-                        .any(|s| s.main && s.person.is_some_and(|p| people.contains(&p)))
-                })
-            })
-            .collect())
+            tx.last_insert_rowid()
+        };
+        for &person in members {
+            pin_person(&tx, person)?;
+            tx.execute(
+                "INSERT INTO family_members(family_id,person_id) VALUES(?1,?2)",
+                [family, person],
+            )
+            .db()?;
+        }
+        bump_rev(&tx, event)?;
+        bump_exclusion_rev(&tx, event)?;
+        let out = get_family(&tx, event, family)?.ok_or(Error::NotFound)?;
+        tx.commit().db()?;
+        Ok(out)
     }
 
     /// A person link's label is the person's name or "Photos picked for you"; a family link's

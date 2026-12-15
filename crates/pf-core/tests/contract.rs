@@ -395,6 +395,7 @@ fn scope_has_five_values() {
         ("all", Scope::All),
         ("highlights", Scope::Highlights),
         ("family", Scope::Family),
+        ("family_album", Scope::FamilyAlbum),
         ("together", Scope::Together),
         ("link", Scope::Link),
     ] {
@@ -445,6 +446,7 @@ fn collapsed_items_serialise_without_empty_fields() {
         total: 0,
         next_offset: None,
         hidden_count: None,
+        family_album: None,
         all_count: None,
     };
     assert_eq!(
@@ -591,6 +593,7 @@ fn people_contract_json() {
             score: 0.5,
         }],
         families: vec![FamilySummary {
+            selfie_access: None,
             id: 4,
             name: None,
             status: FamilyStatus::Suggested,

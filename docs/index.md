@@ -2,7 +2,7 @@
 
 **Received an invitation?** [Find and save your photos](guide/guest.md). You only need a browser and the link from your host.
 
-**Hosting an event?** These guides cover v0.4.4. Check **App settings** for your version or [get the latest release](https://github.com/foxy17/keepsake/releases/latest).
+**Hosting an event?** These guides cover v0.4.5. Check **App settings** for your version or [get the latest release](https://github.com/foxy17/keepsake/releases/latest).
 
 ## Set up your first event
 

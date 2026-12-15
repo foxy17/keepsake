@@ -468,8 +468,8 @@ test('admin: turning off All photos hides the tab for the guest', async () => {
   await saved(() => allowAll.uncheck());
   await guest.reload();
   // With nothing to switch to, the tabs give way to a plain heading.
-  await expect(guest.getByTestId('mine-heading')).toHaveText('Your photos');
-  await expect(guest.getByTestId('tab-mine')).toHaveCount(0);
+  await expect(guest.getByTestId('mine-heading')).toHaveText('My photos');
+  await expect(guest.getByRole('navigation', { name: 'Gallery' }).getByRole('tab', { name: 'My photos' })).toBeInViewport();
   await expect(guest.getByTestId('tab-all')).toHaveCount(0);
 
   await saved(() => allowAll.check());
@@ -897,7 +897,7 @@ test('share folder opens without the event password and only shows picks from Ph
     await expect(visitor.getByRole('heading', { name: 'Family portraits' })).toBeVisible();
     await expect(loadedThumbs(visitor)).toHaveCount(2);
     await expect(visitor.locator('[data-photo-id="' + firstId + '"]')).toBeVisible();
-    await expect(visitor.getByRole('tab')).toHaveText(['Highlights', 'Your photos', 'Shared photos']);
+    await expect(visitor.getByRole('tab')).toHaveText(['Highlights', 'My photos', 'Shared photos']);
     await expect(visitor.getByTestId('enter-password')).toHaveCount(0);
     await admin.getByTestId('tab-sharing').click();
     const folders = admin.getByRole('region', { name: 'Share folders' });

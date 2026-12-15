@@ -147,6 +147,38 @@ async fn serve_stored(path: &FsPath) -> Option<Response> {
     serve_file(path, "image/jpeg", COVER_CACHE, None).await.ok()
 }
 
+pub(crate) async fn public_cover(
+    state: &AppState,
+    slug: String,
+    folder: bool,
+) -> ApiResult<(String, EventId, PhotoId)> {
+    db(state, move |s| {
+        let event = if folder {
+            let Some((_, event, _)) = s.folder_by_token(&slug)? else {
+                return Ok(None);
+            };
+            s.get_event(event)?
+        } else {
+            s.get_event_by_slug(&slug)?
+        };
+        let Some(ev) = event else { return Ok(None) };
+        let Some(id) = ev.cover_photo_id else {
+            return Ok(None);
+        };
+        if ev.status == EventStatus::Closed
+            || expiry::link_expired(&ev, now())
+            || !s
+                .get_shared_photo(ev.id, id)?
+                .is_some_and(|p| !p.all_hidden)
+        {
+            return Ok(None);
+        }
+        Ok(Some((ev.name, ev.id, id)))
+    })
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
+
 /// The preview of the owner-picked cover photo; 404 when none is set, the event is closed or its
 /// link has expired, or the id is not a shared photo of this event. With `?size=phone`, a copy
 /// [`COVER_PHONE_WIDTH`] px wide (made on first request), or the preview itself when it is no
@@ -154,21 +186,11 @@ async fn serve_stored(path: &FsPath) -> Option<Response> {
 pub(super) async fn cover(
     State(state): State<AppState>,
     Path(SlugPath { slug }): Path<SlugPath>,
+    folder: Option<axum::Extension<super::FolderRoute>>,
     query: Result<Query<CoverQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
     let phone = matches!(query, Ok(Query(CoverQuery { size: Some(ref s) })) if s == "phone");
-    let ev = db(&state, move |s| s.get_event_by_slug(&slug))
-        .await?
-        .ok_or_else(ApiError::not_found)?;
-    let photo_id = match ev.cover_photo_id {
-        Some(id) if ev.status != EventStatus::Closed && !expiry::link_expired(&ev, now()) => id,
-        _ => return Err(ApiError::not_found()),
-    };
-    let event_id = ev.id;
-    db(&state, move |s| s.get_shared_photo(event_id, photo_id))
-        .await?
-        .filter(|photo| !photo.all_hidden)
-        .ok_or_else(ApiError::not_found)?;
+    let (_, event_id, photo_id) = public_cover(&state, slug, folder.is_some()).await?;
     let cache = state.cache_dir();
     let (_, preview) = pf_indexer::cache_paths(&cache, event_id, photo_id);
     if phone && let Some(resp) = phone_cover(&cache, event_id, photo_id, &preview).await {

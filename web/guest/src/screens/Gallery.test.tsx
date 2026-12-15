@@ -111,6 +111,20 @@ describe('Gallery highlights', () => {
   });
 });
 
+it('lets a matched guest switch between their own and host family photos without adding selfies', async () => {
+  phoneLayout(true);
+  show({ ...event, allow_all_photos: false, guest_family: false }, {
+    photos: async q => q.scope === 'family_album' ? page([1, 7]) : { ...page([1]), family_album: true },
+  });
+  const family = await screen.findByRole('button', { name: 'Family photos' });
+  expect(screen.getByRole('tab', { name: 'My photos' }).closest('nav')).toBeTruthy();
+  fireEvent.click(family);
+  await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(2));
+  expect(screen.queryByTestId('tab-all')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Me' }));
+  await waitFor(() => expect(screen.getAllByTestId('photo-tile')).toHaveLength(1));
+});
+
 describe('Gallery: Add your photos', () => {
   it('is a header control on a wide screen when the album takes photos', async () => {
     phoneLayout(false);
