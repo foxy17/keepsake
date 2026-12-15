@@ -208,17 +208,26 @@ impl Store {
     }
 
     pub fn highlighted_photos(&self, event: EventId) -> Result<Vec<ListRow>> {
+        self.highlights_in(event, None)
+    }
+
+    pub fn folder_highlights(&self, event: EventId, folder: i64) -> Result<Vec<ListRow>> {
+        self.highlights_in(event, Some(folder))
+    }
+
+    fn highlights_in(&self, event: EventId, folder: Option<i64>) -> Result<Vec<ListRow>> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(&format!(
                 "SELECT {} FROM photos WHERE event_id=?1 AND highlighted=1 AND {SHARED} AND NOT {}
               AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled)
+              AND (?2 IS NULL OR id IN (SELECT photo_id FROM share_folder_photos WHERE folder_id=?2))
               ORDER BY rel_path",
                 list_cols(),
                 crate::photos::ALL_HIDDEN
             ))
             .db()?;
-        stmt.query_map([event], list_row)
+        stmt.query_map(params![event, folder], list_row)
             .db()?
             .collect::<rusqlite::Result<_>>()
             .db()

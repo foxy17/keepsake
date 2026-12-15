@@ -20,7 +20,7 @@ An invitation has two parts. In `https://photos.example.org/e/weekend/`, the fir
 2. Choose **Add to share folder**. Name a new folder or pick an existing one. You can add more photos from either page later.
 3. Choose **Preview** to check the guest view. Use **Copy folder link** to send the address. **Copy local link** uses the dashboard’s address. Set up a public address in **Sharing** before sending the link to guests outside your network.
 
-Anyone with this link can open the folder without the event password or a selfie. They can forward the link. It grants access only to the photos you chose. Event expiry and download settings apply. New face matches do not join automatically.
+Anyone with this link can open the folder without the event password or a selfie. They can forward the link. It grants access only to the photos you chose. Event expiry and download settings apply. Guests land on **Shared photos**. **Highlights** shows published highlights in this folder. On hosts with face search, guests can tap **Your photos** and take or upload a selfie to find matches within the folder.
 
 In **Sharing → Share folders**, choose **Manage** to rename a folder or remove pictures. The link stays the same. **Revoke link** deletes the share folder and stops future access. It leaves the original files alone. Copies guests already saved stay on their devices.
 

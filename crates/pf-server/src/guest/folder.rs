@@ -1,4 +1,4 @@
-use super::{SlugPath, heartbeat, images, log, log_entry, photos, thumbs, zip};
+use super::{SlugPath, heartbeat, images, log, log_entry, not_me, photos, selfie, thumbs, zip};
 use crate::{
     auth::{GuestSession, folder_session_hash, guest_cookie, new_token},
     client::ClientInfo,
@@ -30,6 +30,9 @@ pub(crate) fn folder_unavailable() -> ApiError {
 pub(crate) fn folder_router() -> Router<AppState> {
     Router::new()
         .route("/open", post(open))
+        .route("/selfie", post(selfie::upload))
+        .route("/selfie/{ticket}", get(selfie::status))
+        .route("/not-me", post(not_me::set))
         .route("/photos", get(photos::photos))
         .route("/photo-ids", get(photos::photo_ids))
         .route("/thumbs", get(thumbs::batch))
@@ -125,7 +128,7 @@ async fn open(
             download_mode: ev.download_mode,
             session: Some(GuestSessionInfo {
                 name: guest_name,
-                has_selfie: false,
+                has_selfie: session.is_some_and(|s| state.guest_mem.selfie(s.guest.id).is_some()),
                 family_count: None,
                 link_label: Some(name),
             }),
@@ -137,7 +140,7 @@ async fn open(
             guest_family: None,
             cleanup: Some(CleanupMode::Off),
             link_ok: None,
-            gallery_only: Some(true),
+            gallery_only: state.cfg.gallery_only.then_some(true),
             passwordless: Some(true),
             highlights: None,
         }),

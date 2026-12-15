@@ -318,9 +318,17 @@ export function Gallery(props: Props) {
   // Downloads that have closed hide the same controls as downloads turned off, with a line saying why.
   const downloadsClosed = event.download_mode !== 'none' && event.downloads_closed === true;
   const canDownload = event.download_mode !== 'none' && !downloadsClosed;
-  // A link visitor without a selfie has no photos of their own yet.
-  const shownTabs: Tab[] = [...(linkLabel ? (['link'] as const) : []), ...(hasSelfie ? (['mine'] as const) : []), ...(allOff ? [] : (['all'] as const))];
-  if (event.highlights && !api.folder) shownTabs.push('highlights');
+  const shownTabs: Tab[] = [];
+  if (api.folder) {
+    shownTabs.push('highlights');
+    if (!event.gallery_only) shownTabs.push('mine');
+    shownTabs.push('link');
+  } else {
+    if (linkLabel) shownTabs.push('link');
+    if (hasSelfie) shownTabs.push('mine');
+    if (!allOff) shownTabs.push('all');
+    if (event.highlights) shownTabs.push('highlights');
+  }
   // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
   const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
   const current: Tab = tabs.includes(tab) ? tab : tabs[0];
@@ -513,7 +521,7 @@ export function Gallery(props: Props) {
       settingsRev.current = rev;
       setReread((previous) => api.folder ? fresh : { ...(previous ?? given), highlights: fresh.highlights });
       setAllOff(!fresh.allow_all_photos);
-      const removed = (latest.current.scope === 'highlights' && !fresh.highlights)
+      const removed = (latest.current.scope === 'highlights' && !api.folder && !fresh.highlights)
         || (latest.current.scope === 'all' && !fresh.allow_all_photos);
       if (removed) {
         setViewer(null);
@@ -661,6 +669,7 @@ export function Gallery(props: Props) {
 
   function switchTab(next: Tab) {
     if (next === current) return;
+    if (next === 'mine' && !hasSelfie) return onRetake();
     setTab(next);
     resetList();
   }
@@ -869,7 +878,7 @@ export function Gallery(props: Props) {
   const initialLoad = loading && !list.loaded;
   const uploadsOpen = !api.folder && event.uploads_open === true;
   const dock = phone && (!single || uploadsOpen);
-  const dockSelect = dock && tabs.length + Number(uploadsOpen) < 5;
+  const dockSelect = dock && !api.folder && tabs.length + Number(uploadsOpen) < 5;
   const select = canDownload && (
     <button type="button" class={dockSelect ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
       aria-pressed={selecting} disabled={!list.items.length && !selecting}
@@ -882,10 +891,10 @@ export function Gallery(props: Props) {
       {DOWNLOADS_CLOSED}
     </p>
   );
-  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? event.session?.link_label : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
+  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? 'Shared photos' : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
   const crowded = phone && tabs.length + Number(uploadsOpen) + Number(canDownload && dockSelect) >= 5;
   function dockLabel(id: Tab) {
-    if (phone && id === 'link' && (linkLabel?.length ?? 0) > 10) return 'Shared';
+    if (!api.folder && phone && id === 'link' && (linkLabel?.length ?? 0) > 10) return 'Shared';
     if (crowded && id === 'mine') return 'Mine';
     if (crowded && id === 'all') return 'All';
     return tabLabel(id);
@@ -1000,10 +1009,10 @@ export function Gallery(props: Props) {
       {adding && <UploadSheet closed={!uploadsOpen} api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
-        {(single || phone) && (
+        {(api.folder || single || phone) && (
           <div class="gallery-title-row">
             <h1 class="gallery-heading" data-testid={single ? `${current}-heading` : undefined}>
-              {tabLabel(current)}
+              {api.folder && current === 'link' ? event.session?.link_label : tabLabel(current)}
             </h1>
             {phone && countLabel}
           </div>

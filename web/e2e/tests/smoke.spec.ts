@@ -897,7 +897,7 @@ test('share folder opens without the event password and only shows picks from Ph
     await expect(visitor.getByRole('heading', { name: 'Family portraits' })).toBeVisible();
     await expect(loadedThumbs(visitor)).toHaveCount(2);
     await expect(visitor.locator('[data-photo-id="' + firstId + '"]')).toBeVisible();
-    await expect(visitor.getByRole('tab')).toHaveCount(0);
+    await expect(visitor.getByRole('tab')).toHaveText(['Highlights', 'Your photos', 'Shared photos']);
     await expect(visitor.getByTestId('enter-password')).toHaveCount(0);
     await admin.getByTestId('tab-sharing').click();
     const folders = admin.getByRole('region', { name: 'Share folders' });

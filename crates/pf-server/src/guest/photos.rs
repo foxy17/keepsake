@@ -80,11 +80,14 @@ async fn listing(
         None
     };
     let event = session.event.id;
-    if let Some(folder) = session.folder_id {
-        if q.scope != Scope::Link {
-            return Err(ApiError::not_found());
-        }
-        let rows = db(state, move |s| s.folder_photos(event, folder)).await?;
+    if let Some(folder) = session.folder_id
+        && q.scope != Scope::Mine
+    {
+        let rows = match q.scope {
+            Scope::Link => db(state, move |s| s.folder_photos(event, folder)).await?,
+            Scope::Highlights => db(state, move |s| s.folder_highlights(event, folder)).await?,
+            _ => return Err(ApiError::not_found()),
+        };
         return Ok((
             collapse(rows, CleanupMode::Off, false, false, true),
             HashMap::new(),
@@ -111,7 +114,7 @@ async fn listing(
             db(state, move |s| s.shared_cleanup_by_ids(event, &ids)).await?
         }
     };
-    if q.scope == Scope::Highlights {
+    if session.folder_id.is_some() || q.scope == Scope::Highlights {
         return Ok((collapse(rows, CleanupMode::Off, false, false, true), scores));
     }
     let best = q.best.unwrap_or(false);
@@ -180,15 +183,15 @@ pub(super) async fn photo_ids(
     query: Result<Query<PhotosQuery>, QueryRejection>,
 ) -> ApiResult<Json<PhotoIds>> {
     let Query(q) = query.map_err(bad_query)?;
-    if let Some(folder) = session.folder_id {
-        if q.scope != Scope::Link {
-            return Err(ApiError::not_found());
-        }
+    if let Some(folder) = session.folder_id
+        && q.scope == Scope::Link
+    {
         let event = session.event.id;
         let ids = db(&state, move |s| s.folder_photo_ids(event, folder)).await?;
         return Ok(Json(PhotoIds { ids }));
     }
-    let ids = if !q.best.unwrap_or(false)
+    let ids = if session.folder_id.is_none()
+        && !q.best.unwrap_or(false)
         && !matches!(q.scope, Scope::All | Scope::Highlights | Scope::Link)
     {
         own_matches(&state, &session, q.scope, q.adjust)

@@ -758,13 +758,65 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
     );
     for route in [
         "photos?scope=all",
-        "photo-ids?scope=mine",
-        "photos?scope=highlights",
+        "photo-ids?scope=family",
+        "photos?scope=together",
         "cover",
         "uploads",
     ] {
         assert_eq!(get(route).await.status(), StatusCode::NOT_FOUND, "{route}");
     }
+    assert_eq!(
+        get("photo-ids?scope=mine").await.status(),
+        StatusCode::CONFLICT
+    );
+    let save = api(
+        &app,
+        "POST",
+        &format!("/events/{}/highlights", ev.id),
+        Some(&owner),
+        Some(json!({"enabled":true,"ids":[a,c]})),
+    )
+    .await;
+    assert_eq!(save.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(get("photo-ids?scope=highlights").await).await["ids"],
+        json!([a])
+    );
+
+    // Green also matches d, outside the folder. Even the job count must omit it.
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("green.png");
+    pf_core::testing::write_color_png(&file, 300, 200, GREEN, GREEN);
+    let mut body =
+        b"--x\r\nContent-Disposition: form-data; name=\"selfie\"; filename=\"green.png\"\r\n\r\n"
+            .to_vec();
+    body.extend(std::fs::read(file).unwrap());
+    body.extend(b"\r\n--x--\r\n");
+    let req = Request::post(format!("{base}/selfie"))
+        .header(header::COOKIE, &cookie)
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x")
+        .body(Body::from(body))
+        .unwrap();
+    let ticket = expect_json(call(&app.public, req).await, StatusCode::ACCEPTED).await;
+    let poll = format!("selfie/{}", ticket["ticket"].as_str().unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let job = expect_json(get(&poll).await, StatusCode::OK).await;
+            if job["state"] == "done" {
+                assert_eq!(job["match_count"], 1);
+                break;
+            }
+            assert_ne!(job["state"], "failed");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        body_json(get("photo-ids?scope=mine").await).await["ids"],
+        json!([b])
+    );
+    assert_eq!(body_json(get("photos?scope=mine").await).await["total"], 1);
     for kind in ["thumb", "preview", "download"] {
         assert_eq!(
             get(&format!("photos/{a}/{kind}")).await.status(),
