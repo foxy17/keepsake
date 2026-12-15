@@ -33,6 +33,10 @@ serde.workspace = true
 serde_json.workspace = true
 rand.workspace = true
 sha2.workspace = true
+aws-lc-rs.workspace = true
+hex.workspace = true
+url.workspace = true
+reqwest = { workspace = true, features = ["json", "form", "query"] }
 base64.workspace = true
 csv.workspace = true
 time.workspace = true

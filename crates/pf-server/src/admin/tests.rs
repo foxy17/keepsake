@@ -835,6 +835,11 @@ async fn every_route_requires_admin_session() {
         ("POST", "/logout".into(), None),
         ("POST", "/pick-folder".into(), None),
         ("POST", "/folders".into(), Some(json!({}))),
+        ("GET", "/drive".into(), None),
+        ("POST", "/drive/start".into(), None),
+        ("POST", "/drive/finish".into(), None),
+        ("POST", "/drive/disconnect".into(), None),
+        ("POST", "/drive/import".into(), None),
         ("GET", "/events".into(), None),
         (
             "POST",
@@ -3222,4 +3227,5 @@ async fn models_status_is_ready_in_tests() {
     assert_eq!(m["error"], Value::Null);
 }
 
+mod drive;
 mod exclusion;
