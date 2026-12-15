@@ -96,6 +96,22 @@ it('lets a contributor reach an empty browsable album without a selfie', async (
   expect(photos).toHaveBeenCalledWith(expect.objectContaining({ scope: 'all' }));
 });
 
+it('keeps My photos in the phone dock before a selfie and returns to highlights after cancelling', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const photos = vi.fn(async () => page([9]));
+  render(<App api={mockGuestApi({
+    ...withEvent({ allow_all_photos: false, highlights: true, session: { name: 'Mia', has_selfie: false } }), photos,
+  })} />);
+  const mine = await screen.findByRole('tab', { name: 'My photos' });
+  expect(mine.closest('nav')).toBeTruthy();
+  expect(screen.getByTestId('tab-highlights').getAttribute('aria-selected')).toBe('true');
+  fireEvent.click(mine);
+  fireEvent.click(await screen.findByText('Back to photos'));
+  await screen.findByTestId('photo-tile');
+  expect(photos).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'highlights' }));
+  expect(screen.getByRole('tab', { name: 'My photos' })).toBeTruthy();
+});
+
 it('lets a guest cancel selfie search and return to the only published collection', async () => {
   const api = mockGuestApi({
     ...withEvent({ allow_all_photos: false, highlights: true, session: { name: 'Mia', has_selfie: false } }),
@@ -418,7 +434,7 @@ it('opens a shared folder directly and offers selfie search from the phone dock'
   })} />);
   await advance(0);
   const dock = screen.getByRole('navigation', { name: 'Gallery' });
-  expect(Array.from(dock.querySelectorAll('[role=tab]'), t => t.textContent)).toEqual(['Highlights', 'Your photos', 'Shared']);
+  expect(Array.from(dock.querySelectorAll('[role=tab]'), t => t.textContent)).toEqual(['Highlights', 'My photos', 'Shared']);
   expect(screen.getByTestId('add-photos').textContent).toBe('Upload');
   expect(screen.getByTestId('tab-link').getAttribute('aria-selected')).toBe('true');
   fireEvent.click(screen.getByTestId('tab-highlights'));

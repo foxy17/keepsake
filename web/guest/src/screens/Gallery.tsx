@@ -325,13 +325,15 @@ export function Gallery(props: Props) {
     shownTabs.push('link');
   } else {
     if (linkLabel) shownTabs.push('link');
-    if (hasSelfie) shownTabs.push('mine');
+    if (hasSelfie || (phone && !event.gallery_only)) shownTabs.push('mine');
     if (!allOff) shownTabs.push('all');
     if (event.highlights) shownTabs.push('highlights');
   }
   // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
   const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
-  const current: Tab = tabs.includes(tab) ? tab : tabs[0];
+  const current: Tab = !hasSelfie && tab === 'mine'
+    ? tabs.find(id => id !== 'mine') ?? 'mine'
+    : tabs.includes(tab) ? tab : tabs[0];
   const single = tabs.length === 1;
   // Adding family members needs the owner's setting and the guest's own selfie.
   const familyOn = event.guest_family === true && !familyGone && hasSelfie;
@@ -877,7 +879,7 @@ export function Gallery(props: Props) {
   const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;
   const uploadsOpen = event.uploads_open === true;
-  const dock = phone && (!single || uploadsOpen);
+  const dock = phone && (!single || uploadsOpen || current === 'mine');
   const dockSelect = dock && !api.folder && tabs.length + Number(uploadsOpen) < 5;
   const select = canDownload && (
     <button type="button" class={dockSelect ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
@@ -891,11 +893,10 @@ export function Gallery(props: Props) {
       {DOWNLOADS_CLOSED}
     </p>
   );
-  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? 'Shared photos' : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
+  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? 'Shared photos' : linkLabel) : t === 'mine' ? (phone ? 'My photos' : 'Your photos') : t === 'highlights' ? 'Highlights' : 'All photos');
   const crowded = phone && tabs.length + Number(uploadsOpen) + Number(canDownload && dockSelect) >= 5;
   function dockLabel(id: Tab) {
     if (phone && id === 'link' && (api.folder ? uploadsOpen : (linkLabel?.length ?? 0) > 10)) return 'Shared';
-    if (crowded && id === 'mine') return 'Mine';
     if (crowded && id === 'all') return 'All';
     return tabLabel(id);
   }
@@ -970,7 +971,7 @@ export function Gallery(props: Props) {
             )}
             {(!phone || (!dockSelect && !selecting)) && select}
             {!phone && closedNote}
-            {phone && !event.gallery_only && (
+            {phone && hasSelfie && !event.gallery_only && (
               <button type="button" class="icon-button" aria-label="Album menu" aria-haspopup="dialog" aria-expanded={menu}
                 onClick={(e) => { e.currentTarget.focus(); setMenu(true); }}>
                 <Icon name="more" />
@@ -987,11 +988,7 @@ export function Gallery(props: Props) {
         {hasFamily && (
           <button type="button" class="sheet-action" data-testid="clear-family" onClick={askClearFamily}><Icon name="close" />Remove family members</button>
         )}
-        {!event.gallery_only && (hasSelfie ? (
-          <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
-        ) : (
-          <button type="button" class="sheet-action" data-testid="find-me" onClick={onRetake}><Icon name="camera" />Find my photos</button>
-        ))}
+        <button type="button" class="sheet-action" data-testid="retake" onClick={onRetake}><Icon name="camera" />Retake selfie</button>
       </Dialog>}
       {confirmClear && (
         <Dialog title="Remove all family members?" onClose={() => setConfirmClear(false)}>

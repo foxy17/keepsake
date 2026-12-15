@@ -107,9 +107,11 @@ describe('family views', () => {
     cleanup();
     layout(true);
     render(<App api={await guest({ link: MOCK_LINK })} />);
-    const menu = await openMenu();
-    expect(within(menu).queryByTestId('add-family')).toBeNull();
-    expect(within(menu).getByTestId('find-me').textContent).toBe('Find my photos');
+    const tab = await screen.findByRole('tab', { name: 'My photos' });
+    expect(tab.closest('nav')).toBeTruthy();
+    expect(screen.queryByTestId('add-family')).toBeNull();
+    fireEvent.click(tab);
+    expect(await screen.findByTestId('selfie-file')).toBeTruthy();
   });
 
   it('adding a member sends member and reveals the switch', async () => {

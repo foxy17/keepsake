@@ -468,8 +468,8 @@ test('admin: turning off All photos hides the tab for the guest', async () => {
   await saved(() => allowAll.uncheck());
   await guest.reload();
   // With nothing to switch to, the tabs give way to a plain heading.
-  await expect(guest.getByTestId('mine-heading')).toHaveText('Your photos');
-  await expect(guest.getByTestId('tab-mine')).toHaveCount(0);
+  await expect(guest.getByTestId('mine-heading')).toHaveText('My photos');
+  await expect(guest.getByRole('navigation', { name: 'Gallery' }).getByRole('tab', { name: 'My photos' })).toBeInViewport();
   await expect(guest.getByTestId('tab-all')).toHaveCount(0);
 
   await saved(() => allowAll.check());

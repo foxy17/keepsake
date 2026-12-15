@@ -128,7 +128,8 @@
   .gallery .selectbar .btn { border-radius: 26px; box-shadow: none; }
   @media (max-width: 399px) {
     .gallery .dock-item { font-size: .6875rem; }
-    .gallery .dock-item[data-testid="tab-highlights"] { flex-grow: 1.28; }
+    .gallery .dock-item[data-testid="tab-highlights"],
+    .gallery .dock-item[data-testid="tab-mine"] { flex-grow: 1.32; }
     .gallery .selectbar .btn { font-size: .875rem; }
   }
   @media (prefers-reduced-motion: reduce) {
