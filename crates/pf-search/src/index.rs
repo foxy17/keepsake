@@ -117,22 +117,6 @@ impl EventIndex {
         sorted(best)
     }
 
-    /// Only faces in the folder may contribute to query expansion or the result.
-    pub fn search_expanded_in(
-        &self,
-        selfie: &[f32],
-        threshold: f32,
-        photos: &HashSet<PhotoId>,
-    ) -> Vec<PhotoMatch> {
-        let excluded = self
-            .photo_ids
-            .iter()
-            .copied()
-            .filter(|id| !photos.contains(id))
-            .collect();
-        self.search_expanded_excluding(selfie, threshold, &excluded)
-    }
-
     /// The `k` stored faces nearest to `query` by cosine, best first. Equal cosines go to the
     /// lower face id; a NaN score never makes the list.
     pub fn nearest_faces(&self, query: &[f32], k: usize) -> Vec<(FaceId, PhotoId, f32)> {

@@ -7,14 +7,13 @@ type Invite = 'event' | LinkKind | 'folder';
 
 export function invitationState(event: EventAdmin, kind: Invite, galleryOnly: boolean, now: number) {
   const f = event.features;
-  const folder = kind === 'folder';
   const expired = f.expires_at !== null && now >= f.expires_at;
   const requiresLink = kind === 'event' && galleryOnly && !event.allow_all_photos && !event.highlights;
   const blocked = expired ? 'This invitation has expired.'
     : event.status === 'closed' ? 'This event is closed.'
     : event.status === 'locked' ? 'This event is locked to new guests.'
     : requiresLink ? 'New guests need a personal, family or folder link.' : null;
-  const uploads = !folder && !blocked && f.uploads_enabled && (!f.uploads_until || now < f.uploads_until);
+  const uploads = !blocked && f.uploads_enabled && (!f.uploads_until || now < f.uploads_until);
   return { blocked, uploads };
 }
 
@@ -33,7 +32,7 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
   const access = folder ? 'Anyone with the link' : [
     'Name', event.require_contact && 'contact details', !event.passwordless && 'guest password',
   ].filter(Boolean).join(', ');
-  const photos = folder ? 'Only the selected photos' : [
+  const photos = folder ? ['Selected photos', event.highlights && 'Event highlights', !galleryOnly && 'Event-wide selfie matches'].filter(Boolean).join(' · ') : [
     kind === 'person' && 'Personal collection', kind === 'family' && 'Family collection',
     event.allow_all_photos && 'All photos', event.highlights && 'Highlights', !galleryOnly && 'Selfie matches',
   ].filter(Boolean).join(' · ');

@@ -30,6 +30,7 @@ pub(crate) fn folder_unavailable() -> ApiError {
 pub(crate) fn folder_router() -> Router<AppState> {
     Router::new()
         .route("/open", post(open))
+        .route("/uploads", super::upload_routes())
         .route("/selfie", post(selfie::upload))
         .route("/selfie/{ticket}", get(selfie::status))
         .route("/not-me", post(not_me::set))
@@ -114,6 +115,7 @@ async fn open(
     } else {
         jar
     };
+    let uploads_open = expiry::uploads_open(&ev, time);
     let downloads_closed = expiry::downloads_closed(&ev, time);
     Ok((
         jar,
@@ -136,7 +138,7 @@ async fn open(
             expires_at: ev.features.expires_at,
             expired: None,
             downloads_closed: downloads_closed.then_some(true),
-            uploads_open: None,
+            uploads_open: Some(uploads_open),
             guest_family: None,
             cleanup: Some(CleanupMode::Off),
             link_ok: None,

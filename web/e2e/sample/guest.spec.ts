@@ -202,3 +202,25 @@ test('the guest eye zooms without changing picks or revealing the wrong photo', 
   await expect(tiles.first()).toHaveAttribute('aria-pressed', 'true');
   await expect(tiles.nth(1)).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('folder guests see event highlights and can upload without browsing other photos', async ({ page, request }) => {
+  const event = await sampleAdmin(request);
+  const path = admin + '/events/' + event.id;
+  expect((await request.post(path + '/highlights', { data: { enabled: true, ids: [2, 4] } })).ok()).toBe(true);
+  const response = await request.post(path + '/share-folders', { data: { action: 'create', name: 'Portraits', ids: [1] } });
+  expect(response.ok()).toBe(true);
+  const folder = (await response.json())[0].path;
+  await page.goto(folder);
+  const tiles = page.getByTestId('photo-tile');
+  await expect(tiles).toHaveCount(1);
+  await expect(tiles.first()).toHaveAttribute('data-photo-id', '1');
+  await page.getByTestId('tab-highlights').tap();
+  await expect(tiles).toHaveCount(2);
+  await expect(tiles.first()).toHaveAttribute('data-photo-id', '2');
+  expect((await page.request.get(folder + 'api/photos/2/download')).status()).toBe(200);
+  expect((await page.request.get(folder + 'api/photos/3/download')).status()).toBe(404);
+  await page.getByTestId('add-photos').tap();
+  await page.getByTestId('upload-file').setInputFiles(join(process.env.PF_SAMPLE_DIR!, 'card-01.jpg'));
+  await expect(page.locator('[data-state="done"]')).toHaveCount(1);
+  expect((await (await page.request.get(folder + 'api/uploads')).json()).used).toBe(1);
+});

@@ -32,9 +32,9 @@ it('describes the restricted folder and blocks the preview after expiry', async 
   const event = await mockAdminApi().event(1);
   const view = render(<GuestPreview kind="folder" event={event} href="/s/sample/" />);
   fireEvent.click(screen.getByText(/Share folder/));
-  expect(screen.getByText('Only the selected photos')).toBeTruthy();
+  expect(screen.getByText(/Selected photos.*Event-wide selfie matches/)).toBeTruthy();
   expect(screen.getByText('Anyone with the link')).toBeTruthy();
-  expect(screen.getByText('Uploads').nextElementSibling?.textContent).toBe('Off');
+  expect(screen.getByText('Uploads').nextElementSibling?.textContent).toBe(event.features.uploads_enabled ? 'On' : 'Off');
   view.rerender(<GuestPreview kind="folder" event={{ ...event, features: { ...event.features, expires_at: 1 } }} href="/s/sample/" />);
   expect(screen.queryByText('Try as a guest')).toBeNull();
   expect(screen.getByText(/has expired/)).toBeTruthy();

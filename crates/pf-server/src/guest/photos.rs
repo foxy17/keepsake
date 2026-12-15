@@ -85,7 +85,7 @@ async fn listing(
     {
         let rows = match q.scope {
             Scope::Link => db(state, move |s| s.folder_photos(event, folder)).await?,
-            Scope::Highlights => db(state, move |s| s.folder_highlights(event, folder)).await?,
+            Scope::Highlights => db(state, move |s| s.highlighted_photos(event)).await?,
             _ => return Err(ApiError::not_found()),
         };
         return Ok((

@@ -109,7 +109,7 @@ function FolderPicker({ eventId, ids, close, onDone }: AddProps & { close(): voi
                 {!target && <label class="field">Folder name
                   <input maxLength={80} placeholder="Family portraits" value={name} onInput={(e) => setName(e.currentTarget.value)} />
                 </label>}
-                <p class="muted small">Anyone with this link can open the folder without the event password. They only see photos you add here.</p>
+                <p class="muted small">Anyone with this link can open the folder without the event password. They can also see published event highlights and find their matches across the event when face search is available.</p>
                 {target > 0 && !extra.length && <p role="status">These photos are already in this folder.</p>}
                 {error && <p role="alert" class="error">{error}</p>}
                 <div class="dialog-actions">
@@ -138,7 +138,7 @@ export function ShareFolders({ event, tunnel }: { event: EventAdmin; tunnel: Tun
       <p class="muted small">In <b>Photos</b> or <b>People</b>, select pictures and choose <b>Add to share folder</b>.</p>
       {!origin && !!folders.data?.length && <p class="muted small">Set up a public link above to share outside this computer.</p>}
       {folders.error && <button class="btn" onClick={folders.reload}>Retry loading folders</button>}
-      {!!folders.data?.length && <p class="small">Folder links work without the event password.</p>}
+      {!!folders.data?.length && <p class="small">Folder links skip the event password and include published event highlights. Selfie search covers the entire event.</p>}
       {folders.data?.map((folder) => (
         <div key={folder.id} class="folder-row">
           <div class="row share-folder-actions">

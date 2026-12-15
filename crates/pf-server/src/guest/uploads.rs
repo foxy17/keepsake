@@ -136,7 +136,7 @@ pub(super) async fn info(
     let guest = session.guest.id;
     let event = &session.event;
     let id = event.id;
-    let browsing = event.allow_all_photos;
+    let browsing = session.folder_id.is_none() && event.allow_all_photos;
     let hide_weak = event.features.cleanup == pf_core::api::CleanupMode::CollapseHide;
     let (used, receipts) = db(&state, move |s| {
         Ok((
