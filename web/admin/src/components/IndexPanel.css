@@ -96,3 +96,4 @@
 .note.index-start-reason {
   margin: var(--space-2) 0 var(--space-4);
 }
+.index-intro > div:first-child { flex: 1 1 380px; }

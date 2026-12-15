@@ -1,3 +1,4 @@
+import { HighlightsPicker } from './HighlightsPicker';
 import { Enlarge } from './Enlarge';
 import type { AdminPhoto, EventAdmin, ExclusionRequest, PhotoFilter } from '@photofinder/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -187,6 +188,8 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
   const fromAll = selected.filter((p) => !p.excluded && !p.all_hidden).map((p) => p.id);
   const intoAll = selected.filter((p) => !p.excluded && p.all_hidden).map((p) => p.id);
   const n = selected.length;
+  const [actionsOpen, setActionsOpen] = useState(false);
+  useEffect(() => { if (!n) setActionsOpen(false); }, [n]);
   const banner = n === 1 && !selected[0].excluded && !selected[0].all_hidden ? selected[0].id : null;
   const summary = plural(event.photo_count, 'photo') + (excludedCount > 0 ? ` · ${excludedCount.toLocaleString('en')} not shared` : '');
   const total = page.data?.total ?? 0;
@@ -230,20 +233,19 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
 
   return (
     <div class="card photos-panel">
-      <h2 data-testid="photos-summary">{summary}</h2>
-      <label class="check">
-        <input type="checkbox" checked={event.allow_all_photos} disabled={busy} data-testid="photos-allow-all"
-          onChange={(e) => void setBrowsing(e.currentTarget.checked)} />
-        Show the “All photos” tab to guests
-      </label>
-      <p class="muted small">
-        “Hide from All photos” also hides a photo from Highlights. Selfie matches and personal links still work.
-        Hiding the banner clears it. Choose “Hide” to stop sharing everywhere.
-      </p>
-      <p class="muted small">
-        Select one shared photo to set the event banner. Anyone with the link can see the banner before signing in.
-        Photos marked "Not shared" are never shown to guests.
-      </p>
+      <div class="row space photos-heading">
+        <h2 data-testid="photos-summary">{summary}</h2>
+        <details class="photo-visibility">
+          <summary>Guest visibility · All photos {event.allow_all_photos ? 'on' : 'off'}</summary>
+          <label class="check">
+            <input type="checkbox" checked={event.allow_all_photos} disabled={busy} data-testid="photos-allow-all"
+              onChange={(e) => void setBrowsing(e.currentTarget.checked)} />
+            Show the “All photos” tab to guests
+          </label>
+          <p class="muted small">Hide removes a photo everywhere. Hide from All photos also removes it from Highlights, but keeps it available in selfie matches and private links.</p>
+          <p class="muted small">Select one shared photo to set the banner. Anyone with the link can see it before sign-in. Hiding the banner clears it.</p>
+        </details>
+      </div>
 
       <div class="photos-toolbar">
         <div class="photos-filters">
@@ -271,6 +273,15 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
             </label>
           )}
         </div>
+        <button
+          type="button"
+          class="btn small"
+          data-testid="photos-select-page"
+          disabled={items.length === 0}
+          onClick={() => select({ ids: new Set(items.map((p) => p.id)), anchor: null })}
+        >
+          Select all on this page
+        </button>
         {total > PAGE && (
           <Pager where="top" offset={offset} total={total} nextOffset={nextOffset} onPage={(o) => view({ offset: o })} />
         )}
@@ -327,61 +338,6 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
           </div>
         </Dialog>
       )}
-
-      <div class="selection-bar" data-testid="photos-selection">
-        <button
-          type="button"
-          class="btn small"
-          data-testid="photos-select-page"
-          disabled={items.length === 0}
-          onClick={() => select({ ids: new Set(items.map((p) => p.id)), anchor: null })}
-        >
-          Select all on this page
-        </button>
-        <AddToFolder eventId={event.id} ids={toHide} disabled={busy || toHide.length !== n} onDone={() => select(NO_SELECTION)} />
-        <button
-          type="button"
-          class="btn small primary photos-sel-action"
-          data-testid="photos-exclude-selected"
-          disabled={busy || toHide.length === 0}
-          onClick={() => apply({ excluded: true, photo_ids: toHide, folder: null }, true)}
-        >
-          {toHide.length > 0 ? `Hide ${plural(toHide.length, 'photo')}` : 'Hide'}
-        </button>
-        <button
-          type="button"
-          class="btn small photos-sel-action"
-          data-testid="photos-include-selected"
-          disabled={busy || toShare.length === 0}
-          onClick={() => apply({ excluded: false, photo_ids: toShare, folder: null }, true)}
-        >
-          {toShare.length > 0 ? `Share ${plural(toShare.length, 'photo')}` : 'Share'}
-        </button>
-        <button type="button" class="btn small" data-testid="photos-hide-all" disabled={busy || !fromAll.length}
-          onClick={() => apply({ excluded: true, all_only: true, photo_ids: fromAll, folder: null }, true)}>
-          Hide from All photos
-        </button>
-        <button type="button" class="btn small" data-testid="photos-show-all" disabled={busy || !intoAll.length}
-          onClick={() => apply({ excluded: false, all_only: true, photo_ids: intoAll, folder: null }, true)}>
-          Restore to All photos
-        </button>
-        <button type="button" class="btn small" data-testid="photos-set-banner"
-          disabled={busy || banner === null || banner === event.cover_photo_id} onClick={setBanner}>
-          Set as event banner
-        </button>
-        <button
-          type="button"
-          class="btn small ghost"
-          data-testid="photos-clear"
-          disabled={n === 0}
-          onClick={() => select(NO_SELECTION)}
-        >
-          Clear selection
-        </button>
-        <span class="selection-count" data-testid="photos-selected">
-          {n > 0 ? `${n.toLocaleString('en')} selected` : ''}
-        </span>
-      </div>
 
       <p class="photos-status" role="status" data-testid="photos-status">
         {status}
@@ -491,6 +447,65 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
           )}
         </>
       )}
+      <div class="selection-bar" data-testid="photos-selection" hidden={!n} aria-label="Selected photos" role="group" aria-busy={busy}>
+        <span class="selection-count" data-testid="photos-selected">
+          {n > 0 ? `${n.toLocaleString('en')} selected` : ''}
+        </span>
+        <button type="button" class="btn small photo-action-toggle" aria-expanded={actionsOpen}
+          aria-controls="selected-photo-actions" onClick={() => setActionsOpen(!actionsOpen)}>
+          {actionsOpen ? 'Close' : 'Actions'}
+        </button>
+        <div class="selected-actions" id="selected-photo-actions">
+          {!!n && fromAll.length === n && !busy && (
+            <HighlightsPicker event={event} shortcut addIds={fromAll} onPublish={() => {
+              select(NO_SELECTION);
+              setStatus('Highlights saved.');
+              onChange();
+            }} />
+          )}
+          <AddToFolder eventId={event.id} ids={toHide} disabled={busy || toHide.length !== n} onDone={() => select(NO_SELECTION)} />
+          <button
+            type="button"
+            class="btn small"
+            data-testid="photos-exclude-selected"
+            disabled={busy || toHide.length === 0}
+            onClick={() => apply({ excluded: true, photo_ids: toHide, folder: null }, true)}
+          >
+            {toHide.length > 0 ? `Hide ${plural(toHide.length, 'photo')}` : 'Hide'}
+          </button>
+          <button
+            type="button"
+            class="btn small"
+            data-testid="photos-include-selected"
+            disabled={busy || toShare.length === 0}
+            onClick={() => apply({ excluded: false, photo_ids: toShare, folder: null }, true)}
+          >
+            {toShare.length > 0 ? `Share ${plural(toShare.length, 'photo')}` : 'Share'}
+          </button>
+          <button type="button" class="btn small" data-testid="photos-hide-all" disabled={busy || !fromAll.length}
+            onClick={() => apply({ excluded: true, all_only: true, photo_ids: fromAll, folder: null }, true)}>
+            Hide from All photos
+          </button>
+          <button type="button" class="btn small" data-testid="photos-show-all" disabled={busy || !intoAll.length}
+            onClick={() => apply({ excluded: false, all_only: true, photo_ids: intoAll, folder: null }, true)}>
+            Restore to All photos
+          </button>
+          <button type="button" class="btn small" data-testid="photos-set-banner"
+            disabled={busy || banner === null || banner === event.cover_photo_id} onClick={setBanner}>
+            Set banner
+          </button>
+        </div>
+        <button
+          type="button"
+          class="btn small ghost"
+          data-testid="photos-clear"
+          disabled={n === 0}
+          onClick={() => select(NO_SELECTION)}
+        >
+          Clear
+        </button>
+      </div>
+
       {analysisOf !== null && <AnalysisPanel event={event} photoId={analysisOf} onClose={() => setAnalysisOf(null)} />}
     </div>
   );

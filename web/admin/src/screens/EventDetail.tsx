@@ -3,6 +3,7 @@ import { Icon } from '@photofinder/shared/navigation';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, errorText, ModelsContext, useApi, usePoll } from '../api';
 import { EventSettings } from '../components/EventSettings';
+import { HighlightsPicker } from '../components/HighlightsPicker';
 import { GuestsTable } from '../components/GuestsTable';
 import { IndexPanel } from '../components/IndexPanel';
 import { PeoplePanel } from '../components/PeoplePanel';
@@ -91,39 +92,14 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
   const pending = event.pending_uploads ?? 0;
 
   return (
-    <div>
-      {!phone && (
-        <div class="event-breadcrumb">
+    <div class="event-workspace">
+      {(!phone || tab === 'photos') && <header class="event-titlebar">
+        {!phone && <div class="event-breadcrumb">
           <a class="back" href="#/events">← All events</a>
-          {tab !== 'indexing' && <h1>{event.name}{status}</h1>}
-        </div>
-      )}
-      {tab === 'indexing' ? (
-        <div class="page-head event-masthead">
-          <div class="event-head">
-            {phone ? status : <h1>{event.name}{status}</h1>}
-            <p class="muted" data-testid="event-counts">
-              {plural(event.photo_count, 'photo')} · {plural(event.face_count, 'face')} · {plural(event.guest_count, 'guest')}
-              {event.excluded_count > 0 && ` · ${event.excluded_count.toLocaleString('en')} not shared`}
-            </p>
-            <details class="event-folder" data-testid="event-folder">
-              <summary>
-                Folder: <strong>{folderName(event.photo_dir)}</strong>
-                <span class="event-folder-more"> (show full path)</span>
-              </summary>
-              <span class="mono">{event.photo_dir}</span>
-            </details>
-          </div>
-          <button class="btn small" type="button" onClick={() => {
-            setTab('settings');
-            requestAnimationFrame(() => {
-              const name = document.querySelector<HTMLInputElement>('#event-name');
-              name?.focus();
-              name?.select();
-            });
-          }}>Rename event</button>
-        </div>
-      ) : phone && status}
+          <h1>{event.name}{status}</h1>
+        </div>}
+        {tab !== 'settings' && <HighlightsPicker key={event.id} event={event} shortcut onPublish={() => ev.reload()} />}
+      </header>}
       <nav aria-label="Event navigation">
         <div class={phone ? 'dock event-dock' : 'tabs'} role="tablist" aria-label="Event sections" ref={tabsRef}>
           {tabs.map((t) => (
@@ -153,6 +129,32 @@ export function EventDetail({ id, phone, onTitle }: { id: number; phone: boolean
         </div>
       </nav>
       <div class="tab-panel" role="tabpanel" id="event-tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === 'indexing' ? (
+          <div class="page-head event-masthead">
+            <div class="event-head">
+              {phone && status}
+              <p class="muted" data-testid="event-counts">
+                {plural(event.photo_count, 'photo')} · {plural(event.face_count, 'face')} · {plural(event.guest_count, 'guest')}
+                {event.excluded_count > 0 && ` · ${event.excluded_count.toLocaleString('en')} not shared`}
+              </p>
+              <details class="event-folder" data-testid="event-folder">
+                <summary>
+                  Folder: <strong>{folderName(event.photo_dir)}</strong>
+                  <span class="event-folder-more"> (show full path)</span>
+                </summary>
+                <span class="mono">{event.photo_dir}</span>
+              </details>
+            </div>
+            <button class="btn small" type="button" onClick={() => {
+              setTab('settings');
+              requestAnimationFrame(() => {
+                const name = document.querySelector<HTMLInputElement>('#event-name');
+                name?.focus();
+                name?.select();
+              });
+            }}>Rename event</button>
+          </div>
+        ) : phone && status}
         {tab === 'indexing' && <IndexPanel event={event} onFinished={() => ev.reload()} />}
         {tab === 'photos' && <PhotosPanel event={event} onChange={() => ev.reload()} />}
         {tab === 'people' && <PeoplePanel event={event} />}

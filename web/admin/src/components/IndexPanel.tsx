@@ -204,13 +204,10 @@ export function IndexPanel({ event, onFinished }: { event: EventAdmin; onFinishe
   return (
     <>
       <div class="card">
-        <div class="row space">
+        <div class="row space index-intro">
           <div>
             <h2>Get the photos ready for guests</h2>
-            <p class="muted">
-              {APP_NAME} reads every photo in <span class="mono">{event.photo_dir}</span> once, so it can show each guest the photos
-              they're in. Photos reach guests as soon as they're done.
-            </p>
+            {firstRun && <p class="muted">Guests can see each photo as soon as it’s indexed.</p>}
             {firstRun && (
               <p class="muted small" data-testid="index-heic-note">
                 iPhone HEIC photos work too. {APP_NAME} makes JPEG copies for guests. Your original files stay in the photo folder.

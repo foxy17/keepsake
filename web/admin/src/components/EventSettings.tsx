@@ -8,6 +8,7 @@ import { Appearance } from './Appearance';
 import { CoverPicker } from './CoverPicker';
 import { HighlightsPicker } from './HighlightsPicker';
 import { Dialog } from '@photofinder/shared/navigation';
+import { SettingsNav } from './SettingsNav';
 import { FeatureSettings } from './FeatureSettings';
 import './EventSettings.css';
 
@@ -93,170 +94,186 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
   }
 
   return (
-    <div class="settings">
+    <div class="settings settings-layout">
 
-      <Appearance scope="event" value={pendingTheme ?? event.theme} disabled={pendingTheme !== null} onChange={async (theme) => {
-        setPendingTheme(theme);
-        await patch({ theme }, 'theme', 'Event theme saved.');
-        setPendingTheme(null);
-      }}>
-        <SaveNote fb={fb} k="theme" />
-      </Appearance>
+      <SettingsNav sections={[
+        ['event-gallery', 'Gallery', 'Highlights, cover and theme'],
+        ['event-guests', 'Guest access', 'Downloads, deadlines and uploads'],
+        ['event-processing', 'Photos and people', 'Matching, analysis and grouping'],
+        ['event-details', 'Event details', 'Name, folder, password and removal'],
+      ]} />
+      <div class="settings-content">
+        <div class="settings-group" id="event-gallery" tabIndex={-1}>
+          <HighlightsPicker key={event.id} event={event} onPublish={(highlights) => onChange({ ...event, highlights })} />
 
-      <Details event={event} patch={patch} fb={fb} />
+          <section class="card" aria-labelledby="cover-heading">
+            <h2 id="cover-heading">Cover photo</h2>
+            <p class="muted small">Shown at the top of the page guests see first.</p>
+            <CoverPicker event={event} onPick={(id) => patch({ cover_photo_id: id }, 'cover', id === null ? 'Cover removed.' : 'Cover set.')} />
+            <SaveNote fb={fb} k="cover" />
+          </section>
 
-      <section class="card" aria-labelledby="guest-access-heading">
-        <h2 id="guest-access-heading">Guest access</h2>
-        <p class="muted small">Changes here apply as soon as they are saved.</p>
-        <div class="field">
-          <label>
-            <span>Event status</span>
-            <select
-              data-testid="setting-status"
-              value={event.status}
-              onChange={(e) => {
-                const el = e.currentTarget;
-                void saveOrRestore({ status: el.value as EventStatus }, 'status', 'Event status saved.', () => (el.value = event.status));
-              }}
-            >
-              <option value="open">Open: {event.passwordless ? 'anyone with the link can enter' : 'guests with the password can get in'}</option>
-              <option value="locked">Locked: no new guests, people already in can stay</option>
-              <option value="closed">Closed: nobody can see the photos</option>
-            </select>
-          </label>
-          <SaveNote fb={fb} k="status" />
+          <Appearance scope="event" value={pendingTheme ?? event.theme} disabled={pendingTheme !== null} onChange={async (theme) => {
+            setPendingTheme(theme);
+            await patch({ theme }, 'theme', 'Event theme saved.');
+            setPendingTheme(null);
+          }}>
+            <SaveNote fb={fb} k="theme" />
+          </Appearance>
         </div>
-        <div class="field">
-          <label class="check">
-            <input
-              type="checkbox"
-              data-testid="setting-require-contact"
-              checked={event.require_contact}
-              onChange={(e) => {
-                const el = e.currentTarget;
-                void saveOrRestore({ require_contact: el.checked }, 'contact', 'Contact setting saved.', () => (el.checked = event.require_contact));
-              }}
-            />
-            <span>
-              Require a phone number or email to enter
-              <small class="hint">Shown next to their name in the guest list and access log.</small>
-            </span>
-          </label>
-          <SaveNote fb={fb} k="contact" />
-        </div>
-        <div class="field">
-          <label class="check">
-            <input
-              type="checkbox"
-              data-testid="setting-allow-all"
-              checked={event.allow_all_photos}
-              onChange={(e) => {
-                const el = e.currentTarget;
-                void saveOrRestore({ allow_all_photos: el.checked }, 'browse', 'Browsing setting saved.', () => (el.checked = event.allow_all_photos));
-              }}
-            />
-            <span>
-              Show the "All photos" tab
-              <small class="hint">Turning this off keeps published Highlights available. Hide individual photos in Photos.</small>
-            </span>
-          </label>
-          <SaveNote fb={fb} k="browse" />
-        </div>
-        <div class="field">
-          <label>
-            <span>Downloads</span>
-            <select
-              data-testid="setting-download-mode"
-              value={event.download_mode}
-              onChange={(e) => {
-                const el = e.currentTarget;
-                void saveOrRestore({ download_mode: el.value as DownloadMode }, 'download', 'Download setting saved.', () => (el.value = event.download_mode));
-              }}
-            >
-              <option value="originals">Full-size photos</option>
-              <option value="previews">Smaller copies (faster on a slow connection)</option>
-              <option value="none">No downloads (view only)</option>
-            </select>
-          </label>
-          <small class="hint">
-            {APP_NAME} makes JPEG copies of supported iPhone HEIC photos for guests. Your original files stay in the photo folder.
-          </small>
-          <SaveNote fb={fb} k="download" />
-        </div>
-      </section>
+        <div class="settings-group" id="event-guests" tabIndex={-1}>
+          <section class="card" aria-labelledby="guest-access-heading">
+            <h2 id="guest-access-heading">Guest access</h2>
+            <p class="muted small">Changes here apply as soon as they are saved.</p>
+            <div class="field">
+              <label>
+                <span>Event status</span>
+                <select
+                  data-testid="setting-status"
+                  value={event.status}
+                  onChange={(e) => {
+                    const el = e.currentTarget;
+                    void saveOrRestore({ status: el.value as EventStatus }, 'status', 'Event status saved.', () => (el.value = event.status));
+                  }}
+                >
+                  <option value="open">Open: {event.passwordless ? 'anyone with the link can enter' : 'guests with the password can get in'}</option>
+                  <option value="locked">Locked: no new guests, people already in can stay</option>
+                  <option value="closed">Closed: nobody can see the photos</option>
+                </select>
+              </label>
+              <SaveNote fb={fb} k="status" />
+            </div>
+            <div class="field">
+              <label class="check">
+                <input
+                  type="checkbox"
+                  data-testid="setting-require-contact"
+                  checked={event.require_contact}
+                  onChange={(e) => {
+                    const el = e.currentTarget;
+                    void saveOrRestore({ require_contact: el.checked }, 'contact', 'Contact setting saved.', () => (el.checked = event.require_contact));
+                  }}
+                />
+                <span>
+                  Require a phone number or email to enter
+                  <small class="hint">Shown next to their name in the guest list and access log.</small>
+                </span>
+              </label>
+              <SaveNote fb={fb} k="contact" />
+            </div>
+            <div class="field">
+              <label class="check">
+                <input
+                  type="checkbox"
+                  data-testid="setting-allow-all"
+                  checked={event.allow_all_photos}
+                  onChange={(e) => {
+                    const el = e.currentTarget;
+                    void saveOrRestore({ allow_all_photos: el.checked }, 'browse', 'Browsing setting saved.', () => (el.checked = event.allow_all_photos));
+                  }}
+                />
+                <span>
+                  Show the "All photos" tab
+                  <small class="hint">Turning this off keeps published Highlights available. Hide individual photos in Photos.</small>
+                </span>
+              </label>
+              <SaveNote fb={fb} k="browse" />
+            </div>
+            <div class="field">
+              <label>
+                <span>Downloads</span>
+                <select
+                  data-testid="setting-download-mode"
+                  value={event.download_mode}
+                  onChange={(e) => {
+                    const el = e.currentTarget;
+                    void saveOrRestore({ download_mode: el.value as DownloadMode }, 'download', 'Download setting saved.', () => (el.value = event.download_mode));
+                  }}
+                >
+                  <option value="originals">Full-size photos</option>
+                  <option value="previews">Smaller copies (faster on a slow connection)</option>
+                  <option value="none">No downloads (view only)</option>
+                </select>
+              </label>
+              <small class="hint">
+                {APP_NAME} makes JPEG copies of supported iPhone HEIC photos for guests. Your original files stay in the photo folder.
+              </small>
+              <SaveNote fb={fb} k="download" />
+            </div>
+          </section>
 
-      <section class="card" aria-labelledby="matching-heading">
-        <h2 id="matching-heading">Matching strictness</h2>
-        <p class="muted small">
-          If guests see photos of other people, move it right. If they miss photos they're in, move it left. Guests can also nudge
-          it a little themselves.
-        </p>
-        <div class="slider">
-          <input
-            type="range"
-            data-testid="setting-threshold"
-            aria-label="Matching strictness"
-            min={THRESHOLD_MIN}
-            max={THRESHOLD_MAX}
-            step={0.01}
-            value={threshold}
-            onInput={(e) => setThreshold(Number(e.currentTarget.value))}
-            onChange={async (e) => {
-              const ok = await patch(
-                { match_threshold: Math.round(Number(e.currentTarget.value) * 100) / 100 },
-                'threshold',
-                'Matching setting saved.',
-              );
-              if (!ok) setThreshold(event.match_threshold);
-            }}
-          />
-          <div class="slider-ends">
-            <span>More possible matches</span>
-            <span>Fewer, closer matches</span>
-          </div>
-          <small class="hint threshold-value">
-            Current value: <span class="mono">{threshold.toFixed(2)}</span>
-          </small>
+          <FeatureSettings group="guest" event={event} patch={patch} fb={fb} />
         </div>
-        <SaveNote fb={fb} k="threshold" />
-      </section>
+        <div class="settings-group" id="event-processing" tabIndex={-1}>
+          <section class="card" aria-labelledby="matching-heading">
+            <h2 id="matching-heading">Matching strictness</h2>
+            <p class="muted small">
+              If guests see photos of other people, move it right. If they miss photos they're in, move it left. Guests can also nudge
+              it a little themselves.
+            </p>
+            <div class="slider">
+              <input
+                type="range"
+                data-testid="setting-threshold"
+                aria-label="Matching strictness"
+                min={THRESHOLD_MIN}
+                max={THRESHOLD_MAX}
+                step={0.01}
+                value={threshold}
+                onInput={(e) => setThreshold(Number(e.currentTarget.value))}
+                onChange={async (e) => {
+                  const ok = await patch(
+                    { match_threshold: Math.round(Number(e.currentTarget.value) * 100) / 100 },
+                    'threshold',
+                    'Matching setting saved.',
+                  );
+                  if (!ok) setThreshold(event.match_threshold);
+                }}
+              />
+              <div class="slider-ends">
+                <span>More possible matches</span>
+                <span>Fewer, closer matches</span>
+              </div>
+              <small class="hint threshold-value">
+                Current value: <span class="mono">{threshold.toFixed(2)}</span>
+              </small>
+            </div>
+            <SaveNote fb={fb} k="threshold" />
+          </section>
 
-      <section class="card" aria-labelledby="cover-heading">
-        <h2 id="cover-heading">Cover photo</h2>
-        <p class="muted small">Shown at the top of the page guests see first.</p>
-        <CoverPicker event={event} onPick={(id) => patch({ cover_photo_id: id }, 'cover', id === null ? 'Cover removed.' : 'Cover set.')} />
-        <SaveNote fb={fb} k="cover" />
-      </section>
-
-      <HighlightsPicker key={event.id} event={event} onPublish={(highlights) => onChange({ ...event, highlights })} />
-      <FeatureSettings event={event} patch={patch} fb={fb} />
-
-      <section class="card" aria-labelledby="removal-heading">
-        <h2 id="removal-heading">Password and removal</h2>
-        <div class="row space">
-          <div>
-            <strong>Guest password</strong>
-            <p class="muted small">{event.passwordless ? 'Off. Anyone with the link can enter without a password.' : 'Changing it signs every guest out.'}</p>
-            <SaveNote fb={fb} k="password" />
-          </div>
-          <button class="btn" data-testid="event-password-change" onClick={() => setDialog('password')}>
-            {event.passwordless ? 'Set password' : 'Change password'}
-          </button>
-          {!event.passwordless && (
-            <button class="btn danger" onClick={() => setDialog('clear')}>Clear password</button>
-          )}
+          <FeatureSettings group="processing" event={event} patch={patch} fb={fb} />
         </div>
-        <hr />
-        <div class="row space">
-          <div>
-            <strong>Delete this event</strong>
-            <p class="muted small">Your original photos stay where they are.</p>
-          </div>
-          <button class="btn danger" data-testid="event-delete" onClick={() => setDialog('delete')}>
-            Delete event
-          </button>
+        <div class="settings-group" id="event-details" tabIndex={-1}>
+          <Details event={event} patch={patch} fb={fb} />
+
+          <section class="card" aria-labelledby="removal-heading">
+            <h2 id="removal-heading">Password and removal</h2>
+            <div class="row space">
+              <div>
+                <strong>Guest password</strong>
+                <p class="muted small">{event.passwordless ? 'Off. Anyone with the link can enter without a password.' : 'Changing it signs every guest out.'}</p>
+                <SaveNote fb={fb} k="password" />
+              </div>
+              <button class="btn" data-testid="event-password-change" onClick={() => setDialog('password')}>
+                {event.passwordless ? 'Set password' : 'Change password'}
+              </button>
+              {!event.passwordless && (
+                <button class="btn danger" onClick={() => setDialog('clear')}>Clear password</button>
+              )}
+            </div>
+            <hr />
+            <div class="row space">
+              <div>
+                <strong>Delete this event</strong>
+                <p class="muted small">Your original photos stay where they are.</p>
+              </div>
+              <button class="btn danger" data-testid="event-delete" onClick={() => setDialog('delete')}>
+                Delete event
+              </button>
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
 
       {dialog === 'clear' && (
         <Dialog title="Clear the guest password?" onClose={() => setDialog(null)}>

@@ -87,35 +87,37 @@ describe('hidden photos in the Photos tab', () => {
 });
 
 describe('the Photos selection bar', () => {
-  it('keeps its buttons in place when the first photo is selected', async () => {
+  it('appends picks only after review and preserves the draft selection on cancel', async () => {
+    const api = mockAdminApi();
+    await api.saveHighlights(1, { enabled: true, ids: [1] });
+    const all = await openPhotos(api);
+    fireEvent.click(all[1]);
+    fireEvent.click(screen.getByTestId('add-highlights'));
+    await screen.findByRole('dialog', { name: 'Choose highlights' });
+    expect(await api.highlights(1)).toEqual({ enabled: true, ids: [1] });
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(screen.getByTestId('photos-selected').textContent).toBe('1 selected');
+    fireEvent.click(screen.getByTestId('add-highlights'));
+    await waitFor(() => expect(screen.getAllByTestId('highlight-option')).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(screen.getByTestId('photos-selection').hidden).toBe(true));
+    expect(await api.highlights(1)).toEqual({ enabled: true, ids: [1, idOf(all[1])] });
+  });
+
+  it('keeps page selection available and reveals actions only while there are picks', async () => {
     const all = await openPhotos(mockAdminApi());
     const bar = screen.getByTestId('photos-selection');
-    const order = () => Array.from(bar.children);
-    const before = order();
-    const buttons = before.filter((el) => el.tagName === 'BUTTON');
-    const count = screen.getByTestId('photos-selected');
-    // Every button is there before anything is selected; the empty count comes after them.
-    expect(buttons.map((b) => b.getAttribute('data-testid'))).toEqual([
-      'photos-select-page',
-      'add-to-share-folder',
-      'photos-exclude-selected',
-      'photos-include-selected',
-      'photos-hide-all',
-      'photos-show-all',
-      'photos-set-banner',
-      'photos-clear',
-    ]);
-    expect(count.textContent).toBe('');
-    expect(before.indexOf(count)).toBe(before.length - 1);
-    expect(buttons.slice(1).every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
-
+    const select = screen.getByTestId('photos-select-page');
+    expect(bar.hidden).toBe(true);
+    expect(bar.contains(select)).toBe(false);
     fireEvent.click(all[0]);
-    expect(count.textContent).toBe('1 selected');
-    expect(order()).toEqual(before);
-    for (const b of buttons) expect(screen.getByTestId(b.getAttribute('data-testid')!)).toBe(b);
+    expect(bar.hidden).toBe(false);
+    expect(screen.getByTestId('photos-selected').textContent).toBe('1 selected');
     expect((screen.getByTestId('photos-exclude-selected') as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByTestId('photos-clear') as HTMLButtonElement).disabled).toBe(false);
-    // Nothing selected is not shared, so there is nothing to share again.
     expect((screen.getByTestId('photos-include-selected') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('photos-clear'));
+    expect(bar.hidden).toBe(true);
+    fireEvent.click(select);
+    expect(screen.getByTestId('photos-selected').textContent).toBe(all.length + ' selected');
   });
 });

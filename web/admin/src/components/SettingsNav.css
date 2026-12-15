@@ -1,0 +1,61 @@
+.settings-layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: var(--space-6);
+}
+.settings-nav {
+  position: sticky;
+  top: calc(var(--topbar-h, 61px) + var(--space-4));
+  display: grid;
+  gap: var(--space-1);
+}
+.settings-nav button {
+  border: 0;
+  border-radius: var(--radius-control);
+  padding: var(--space-3) var(--space-4);
+  min-height: var(--target);
+  text-align: left;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  color: var(--ink);
+  background: transparent;
+}
+.settings-nav small {
+  display: block;
+  color: var(--muted);
+  margin-top: var(--space-1);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+.settings-nav button:hover { background: var(--surface); }
+.settings-nav button[aria-current] { background: var(--accent-soft); color: var(--accent); }
+.settings-content { min-width: 0; }
+.settings-group {
+  padding: 0 var(--space-6);
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  margin-bottom: var(--space-6);
+}
+.settings-group > .card {
+  margin: 0;
+  padding-inline: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.settings-group > .card + .card { border-top: 1px solid var(--line); }
+.settings-group .field:last-child { margin-bottom: 0; }
+.settings-group .two-col { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+.settings-content > [tabindex="-1"]:focus { outline: none; }
+.settings-content > [tabindex="-1"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 940px), (max-height: 490px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .settings-nav { position: static; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); }
+  .settings-nav button { padding: var(--space-2); text-align: center; background: var(--surface); font-size: var(--text-small); }
+  .settings-nav small { display: none; }
+  .settings-group { padding: 0 var(--space-4); }
+}

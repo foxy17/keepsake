@@ -2,6 +2,17 @@
 
 [All guides](../index.md) · [Windows setup](windows.md) · [Guest instructions](guest.md)
 
+## Find event settings
+
+Use the section menu in **Event settings** to jump between groups. Switching sections keeps your unsaved changes in the form.
+
+| Section | Controls |
+| --- | --- |
+| Gallery | Highlights, cover photo and guest theme |
+| Guest access | Entry, downloads, deadlines and guest uploads |
+| Photos and people | Selfie matching, photo analysis and people grouping |
+| Event details | Event name, source folder, guest password and event removal |
+
 ## Before and on the day of the event
 
 1. **Index a small sample.** Include groups and people who look alike. [Check the matches](tuning-matching.md) before indexing the full folder.
@@ -18,11 +29,13 @@ Use **Zoom** to inspect details and **Fit** to see the whole picture. In a grid,
 
 ## Choose highlights
 
-Open **Event settings → Highlights → Choose photos**.
+On a computer, open an event and choose **Edit highlights** next to its name. On a phone, open **Photos → Edit highlights**. You can also use **Event settings → Gallery** to show or hide the collection.
+
+Already picked photos in **Photos**? Choose **Add to highlights** in the selection bar. On narrow screens, open **Actions** first. Review the new photos alongside the existing picks before saving. Only photos eligible for Highlights can be added.
 
 1. Search by filename, folder or a name you assigned in **People**. Search covers the whole event. Hidden people do not appear by name.
 2. Choose **Time range** to narrow results. The ending minute is included. **Camera** shows the time recorded by the camera. **File** uses the file date in your browser’s time zone. Photos without a timestamp stay out of time searches.
-3. Tap a photo to select it. Use its expand button for a larger view. Move between photos with the arrows and choose **Select photo** to add a pick.
+3. Tap a photo to select it. Use the eye for a larger view. Move between photos with the arrows and choose **Select photo** to add a pick.
 4. Choose **Selected** to review your picks across pages. **Save and enable** publishes them. **Cancel** leaves the previous selection in place.
 
 Guests see your picks in a separate **Highlights** tab. **Best shots** ranks photos automatically and does not change your picks.
@@ -33,7 +46,7 @@ Highlights starts off. Turn off **Show highlights** to hide the tab and keep you
 
 ## Choosing what guests see
 
-Open **Photos**. Indexed photos are shared by default. Choose the control that matches your goal.
+Open **Photos**. Indexed photos are shared by default. Expand **Guest visibility** to check the All photos setting. Select photos to see available actions. On narrow screens, tap **Actions**.
 
 | If you want to… | Choose |
 | --- | --- |

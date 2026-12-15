@@ -1,8 +1,3 @@
-/* Hide and Share keep one width whatever their count says, so the buttons after them stay put. */
-.photos-sel-action {
-  min-width: 9.5em;
-}
-
 /* Under the Hidden filter: "Show to guests", or "Shown again by you" with "Hide again", below the tick. */
 .photo-unhide {
   position: absolute;

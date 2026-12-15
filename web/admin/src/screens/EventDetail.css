@@ -1,28 +1,36 @@
-.event-breadcrumb {
+.event-titlebar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
-.event-breadcrumb .back { flex-shrink: 0; }
+.event-breadcrumb { min-width: 0; }
+.event-breadcrumb .back { display: inline-block; margin: 0 0 var(--space-1); }
 .event-breadcrumb h1 {
   margin: 0;
-  font: 650 1.125rem/1.3 var(--sans);
+  font-size: clamp(1.625rem, 2.5vw, 2.25rem);
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
-
-/* Event header: counts on one line, then the folder name with its full path on request. */
+.event-breadcrumb h1 .badge { vertical-align: middle; margin-left: var(--space-2); }
+.highlight-shortcut { flex: none; }
+.highlight-shortcut .error { max-width: 16rem; }
 .event-masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
   background: var(--accent-soft);
-  border: 1px solid var(--ink);
   border-radius: var(--radius-card);
-  box-shadow: 3px 3px 0 var(--jacket);
-  padding: clamp(16px, 2.5vw, 32px) clamp(16px, 3vw, 40px) 4px;
 }
-.event-head {
-  min-width: 0;
-}
-.event-head > p {
-  margin-bottom: var(--space-1);
+.event-head { min-width: 0; }
+.event-head > p { margin: 0; font-weight: 600; color: var(--ink); }
+@media (max-width: 719px) {
+  .highlight-shortcut, .highlight-shortcut > .btn { width: 100%; }
+  .event-masthead { padding: var(--space-4); }
 }
 .event-folder {
   color: var(--muted);

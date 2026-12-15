@@ -29,7 +29,8 @@ to non-commercial research under its published terms.
 1. Download the Windows x64 EXE from [Releases](https://github.com/foxy17/keepsake/releases).
    Open it and set a private admin password. The dashboard normally opens at
    <http://localhost:8470/admin/>.
-2. In **Events**, enter a name and choose a photo folder. Use a small test folder
+2. In **Events**, choose **New event**. The form opens automatically for your first event.
+   Enter a name and choose a photo folder. Use a small test folder
    first. Set a guest password if you want one, then choose **Create event**.
 3. Open the event and choose **Indexing → Start indexing**. On first use, the full
    app downloads about 280 MB of models. It reads JPEG, PNG and supported HEIC/HEIF files.

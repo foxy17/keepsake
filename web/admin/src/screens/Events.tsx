@@ -2,7 +2,7 @@ import { Enlarge } from '../components/Enlarge';
 import type { EventAdmin } from '@photofinder/shared';
 import { cleanPath, BrowseFolder } from '../components/FolderInput';
 import { DrivePicker } from '../components/DrivePicker';
-import { useContext, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { errorText, ModelsContext, useApi, usePoll } from '../api';
 import { closesIn, plural } from '../lib/format';
 import { hrefFor } from '../router';
@@ -14,14 +14,27 @@ export function Events({ phone }: { phone: boolean }) {
   const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   const api = useApi();
   const list = usePoll(() => api.events(), () => null, [api]);
+  const [creating, setCreating] = useState(false);
+  const first = list.data?.length === 0;
+  const form = useRef<HTMLElement>(null);
+  const showCreate = !phone && !galleryOnly && (first || creating);
+  useLayoutEffect(() => {
+    if (creating) form.current?.querySelector('input')?.focus();
+  }, [creating]);
 
   return (
-    <div class="events-layout">
-      <header class="events-intro">
+    <div class={showCreate ? 'events-layout creating-event' : 'events-layout'}>
+      <header class={first ? 'events-intro' : 'events-heading'}>
         <div>
           <h1>Events</h1>
-          <p class="muted">One event per celebration. Each has its own photo folder, link and optional guest password.</p>
+          {first && <p>Each event has its own photo folder, link and optional guest password.</p>}
         </div>
+        {!phone && !galleryOnly && !!list.data?.length && (
+          <button type="button" class={creating ? 'btn' : 'btn primary'} aria-controls="create-panel" aria-expanded={creating}
+            data-testid="new-event" onClick={() => setCreating(!creating)}>
+            {creating ? 'Close form' : 'New event'}
+          </button>
+        )}
       </header>
       <section aria-label="Event list">
         {list.error && !list.data ? (
@@ -47,8 +60,11 @@ export function Events({ phone }: { phone: boolean }) {
           </div>
         )}
       </section>
-      {!galleryOnly && <aside hidden={phone}>
-        <CreateEvent onCreated={(ev) => list.set([...(list.data ?? []), ev])} />
+      {!galleryOnly && <aside ref={form} id="create-panel" hidden={!showCreate}>
+        <CreateEvent onCreated={(ev) => {
+          setCreating(true);
+          list.set([...(list.data ?? []), ev]);
+        }} />
       </aside>}
     </div>
   );

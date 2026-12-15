@@ -495,6 +495,14 @@ small.error {
 
 /* ---------- events ---------- */
 
+.events-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.events-heading h1 { font-size: 2rem; margin: 0; }
 .events-intro {
   grid-column: 1 / -1;
   display: flex;
@@ -530,7 +538,7 @@ small.error {
 }
 .events-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
+  grid-template-columns: minmax(0, 1fr);
   gap: 28px;
   align-items: start;
 }
@@ -852,7 +860,11 @@ small.error {
 .folder-actions .muted {
   margin-left: var(--space-1);
 }
+.selection-bar[hidden] { display: none; }
 .selection-bar {
+  padding: var(--space-3);
+  background: var(--sunken);
+  border-radius: var(--radius-control);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1194,8 +1206,15 @@ small.error {
 .auth h1 + p {
   margin: 10px 0 22px;
 }
-.events-layout > aside > .card {
-  border-top: 5px solid var(--accent);
+.events-layout > aside > .card { margin-bottom: 0; }
+@media (min-width: 720px) {
+  .events-intro > div { padding: var(--space-5, 20px) var(--space-6); }
+  .events-intro h1 { font-size: 2rem; }
+  .events-intro p { margin-top: var(--space-1); }
+  .events-intro::after { min-height: 104px; flex-basis: 22%; }
+  .events-layout.creating-event { grid-template-columns: minmax(0, 1fr) minmax(330px, 36%); gap: var(--space-6); }
+  .events-layout > aside .row { margin-top: var(--space-2); }
+  .events-layout > aside .field { margin-bottom: var(--space-4); }
 }
 .event-title h2 {
   font: 650 1.4rem / 1.15 var(--serif);
@@ -1332,7 +1351,7 @@ small.error {
     letter-spacing: -.035em;
   }
   .topbar :focus-visible { outline-color: var(--focus); }
-  .page :is(.events-intro,.page-head) h1 { display: none; }
+  .events-heading, .page :is(.events-intro,.page-head) h1 { display: none; }
   .events-intro p { margin-top: 0; }
   .page .event-masthead {
     padding: 12px 16px 2px;

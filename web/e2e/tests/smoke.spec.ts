@@ -394,6 +394,37 @@ test('admin: live shows the guest and the log has entries', async () => {
   }
 });
 
+test('admin can review picks from Photos without losing selection or publishing on cancel', async () => {
+  await admin.goto(eventUrl(eventId!));
+  await admin.getByTestId('tab-photos').click();
+  const panel = admin.getByTestId('photos-selection');
+  await expect(panel).toBeHidden();
+  const first = admin.getByTestId('admin-photo').first();
+  await first.locator('.photo-select').click();
+  await expect(panel).toBeInViewport();
+  await admin.getByTestId('add-highlights').click();
+  const picker = admin.getByRole('dialog', { name: 'Choose highlights' });
+  await expect(picker.getByTestId('highlight-option')).toHaveCount(1);
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+  await expect(first.locator('.photo-select')).toHaveAttribute('aria-pressed', 'true');
+  await admin.getByTestId('edit-highlights').click();
+  await expect(picker.getByText('0 selected', { exact: true })).toBeVisible();
+  await admin.keyboard.press('Escape');
+  await expect(admin.getByTestId('edit-highlights')).toBeFocused();
+  await admin.getByTestId('photos-clear').click();
+  await expect(panel).toBeHidden();
+  await admin.getByTestId('tab-settings').click();
+  const nav = admin.getByRole('navigation', { name: 'Settings sections' });
+  await nav.getByRole('button', { name: /Event details/ }).click();
+  const name = admin.getByTestId('setting-name');
+  await name.fill('Unfinished edit');
+  await nav.getByRole('button', { name: /Gallery/ }).click();
+  await expect(admin.getByLabel('Show highlights')).toBeInViewport();
+  await nav.getByRole('button', { name: /Event details/ }).click();
+  await expect(name).toHaveValue('Unfinished edit');
+  await name.fill(EVENT_NAME);
+});
+
 test('admin highlights reach the guest gallery and can be hidden without losing the picks', async () => {
   await expect(guest.getByTestId('tab-highlights')).toHaveCount(0);
   await eventSettings();
@@ -518,6 +549,7 @@ test('admin: a photo marked not shared leaves the guest gallery and comes back',
   const photos = admin.getByTestId('admin-photo');
   // Both lists are ordered by path, so the first photo is the same one.
   await expect(photos.first()).toHaveAttribute('data-photo-id', String(first));
+  await photos.first().hover();
   await photos.first().getByTestId('photo-toggle').click();
   await expect(photos.first()).toHaveAttribute('data-excluded', 'true');
   await expect(admin.getByTestId('photos-summary')).toHaveText(`${PHOTO_TOTAL} photos · 1 not shared`);
@@ -621,6 +653,7 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
     await expect(phone.getByTestId('event-card').first()).toBeVisible();
     await expect(phone.getByTestId('event-create-submit')).toBeHidden();
     await phone.setViewportSize({ width: 900, height: 844 });
+    await phone.getByTestId('new-event').click();
     await phone.getByTestId('event-create-name').fill('Unfinished event');
     await phone.setViewportSize({ width: 320, height: 844 });
     await expect(phone.getByTestId('event-create-name')).toBeHidden();
@@ -680,6 +713,7 @@ test('only the dashboard listener offers folder browsing', async () => {
   };
   try {
     await page.goto(ADMIN + '/admin/#/events');
+    await page.getByTestId('new-event').click();
     const folder = page.getByTestId('event-create-folder');
     await folder.fill(dirname(PHOTOS));
     await page.getByRole('button', { name: 'Browse folders…' }).click();
@@ -690,6 +724,8 @@ test('only the dashboard listener offers folder browsing', async () => {
     await expect(folder).toHaveValue(PHOTOS);
     await expose(true);
     await page.goto(GUEST + '/admin/#/events');
+    await page.getByTestId('new-event').click();
+    await expect(page.getByTestId('event-create-name')).toBeFocused();
     await folder.fill(PHOTOS);
     await expect(folder).toHaveValue(PHOTOS);
     await expect(page.getByRole('button', { name: /Browse folders|Windows picker/ })).toHaveCount(0);

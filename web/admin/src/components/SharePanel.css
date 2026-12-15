@@ -1,3 +1,13 @@
+@media (min-width: 920px) {
+  .local-sharing {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .local-sharing > .card { margin-bottom: 0; }
+  .local-sharing .share-folders { grid-column: 1 / -1; }
+  .share .share-status { max-width: 65ch; }
+}
 .share-tool {
   border-top: 1px solid var(--line);
   margin-top: var(--space-2);
