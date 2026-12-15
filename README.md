@@ -38,6 +38,8 @@ to non-commercial research under its published terms.
 5. Open **Sharing → Start public link**. Test the guest link on a phone using mobile
    data. Keep the PC awake and Keepsake running.
 
+**Photos on Google Drive?** [Choose a connection](docs/guide/google-drive.md) for an existing mount or import a copy with Google sign-in or a service account.
+
 **Printing a QR code?** Use a [permanent address](docs/guide/sharing-links.md#permanent-addresses).
 The temporary URL expires when the connector stops.
 

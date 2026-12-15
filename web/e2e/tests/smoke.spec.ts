@@ -165,7 +165,12 @@ test('admin: create event and index the sample folder', async () => {
   test.setTimeout(11 * 60_000);
   await admin.goto('/admin/#/events');
   await admin.getByTestId('event-create-name').fill(EVENT_NAME);
-  await admin.getByTestId('event-create-folder').fill(PHOTOS);
+  await admin.getByRole('button', { name: 'Google Drive…' }).click();
+  const picker = admin.getByRole('dialog', { name: 'Google Drive' });
+  await picker.getByRole('combobox', { name: 'Connection' }).selectOption('rclone');
+  await picker.getByLabel('Mounted photo folder').fill(PHOTOS);
+  await picker.getByRole('button', { name: 'Use mounted folder' }).click();
+  await expect(admin.getByTestId('event-create-folder')).toHaveValue(PHOTOS);
   await admin.getByTestId('event-create-password').fill(EVENT_PASSWORD);
   await admin.getByTestId('event-create-submit').click();
   await expect(admin.getByTestId('event-create-error')).toHaveCount(0);

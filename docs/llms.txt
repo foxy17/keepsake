@@ -12,6 +12,7 @@
 - [Building from source](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/building-from-source.md)
 - [Command-line options](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/command-line.md)
 - [Serve a gallery on a Linux VPS](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/docker-and-vps.md)
+- [Connect Google Drive](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/google-drive.md)
 - [Host an event](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/hosting-an-event.md)
 - [Code and model licences](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/model-licence.md)
 - [People and families](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/people-and-families.md)

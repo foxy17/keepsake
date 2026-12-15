@@ -16,6 +16,7 @@
 
 | I want to… | Open |
 | --- | --- |
+| Use photos in Google Drive | [Connect a folder](guide/google-drive.md) |
 | Understand passwords, storage or missing photos | [Frequently asked questions](guide/faq.md) |
 | Fix a startup, camera or network problem | [Troubleshooting](guide/troubleshooting.md) or [VPS checks](guide/vps-diagnostics.md) |
 | Send one person their photos without asking for a selfie | [People and families](guide/people-and-families.md) |

@@ -95,6 +95,24 @@ export interface FolderListing {
   drives: string[];
 }
 
+export interface DriveImport {
+  folder: string;
+  service: boolean;
+  photo_dir: string;
+  count: number;
+  updated_at: number;
+}
+
+export interface DriveStatus {
+  oauth_configured: boolean;
+  connected: boolean;
+  service_configured: boolean;
+  service_email: string | null;
+  imports: DriveImport[];
+  busy: boolean;
+  error: string | null;
+}
+
 export interface HostingReport {
   gallery_only: boolean;
   photo_dir: string;
@@ -114,6 +132,11 @@ export interface HostingReport {
 
 /** One method per row of the Admin HTTP table (base `/admin/api`). */
 export interface AdminApi {
+  drive(): Promise<DriveStatus>;
+  driveStart(redirectUri: string): Promise<{ url: string }>;
+  driveFinish(code: string, state: string): Promise<void>;
+  driveDisconnect(): Promise<void>;
+  driveImport(folder: string, service: boolean): Promise<{ folder: string }>;
   diagnostics(id: number): Promise<HostingReport>;
   state(): Promise<AdminState>;
   setup(password: string): Promise<void>;
@@ -236,6 +259,11 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
 
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   return {
+    drive: () => get('/drive'),
+    driveStart: (redirect_uri) => post('/drive/start', { redirect_uri }),
+    driveFinish: (code, state) => post('/drive/finish', { code, state }),
+    driveDisconnect: () => post('/drive/disconnect'),
+    driveImport: (folder, service) => post('/drive/import', { folder, service }),
     state: () => get('/state'),
     setup: (password) => post('/setup', { password }),
     login: (password) => post('/login', { password }),
