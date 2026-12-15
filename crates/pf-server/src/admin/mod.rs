@@ -11,6 +11,7 @@ mod analysis;
 mod auth;
 mod cleanup;
 mod diagnostics;
+pub(crate) mod drive;
 mod events;
 mod exclusion;
 mod folder;
@@ -21,6 +22,7 @@ mod live;
 mod log;
 mod models;
 mod people;
+mod photo_source;
 mod rebuild;
 mod settings;
 mod share_folders;
@@ -59,6 +61,11 @@ pub fn router(surface: crate::config::Surface) -> Router<AppState> {
         .route("/logout", post(auth::logout))
         .route("/pick-folder", post(folder::pick))
         .route("/folders", post(folder::list))
+        .route("/drive", get(drive::status))
+        .route("/drive/start", post(drive::start))
+        .route("/drive/finish", post(drive::finish))
+        .route("/drive/disconnect", post(drive::disconnect))
+        .route("/drive/import", post(drive::import))
         .route("/events", get(events::list).post(events::create))
         .route(
             "/events/{id}",

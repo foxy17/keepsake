@@ -24,3 +24,33 @@
 .viewer-not-me:focus-visible {
   outline-color: #fff;
 }
+
+.viewer-zoom {
+  position: absolute;
+  bottom: calc(var(--safe-bottom) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 44px;
+  min-width: 80px;
+  border: 1px solid rgb(255 255 255 / 45%);
+  border-radius: var(--radius-pill);
+  background: rgb(20 18 16 / 76%);
+  color: white;
+  font-weight: 600;
+}
+.viewer-zoom:disabled { visibility: hidden; }
+.viewer-stage.is-zoomed { touch-action: auto; }
+.is-zoomed .viewer-slide {
+  display: flex;
+  container-type: size;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.is-zoomed .viewer-img {
+  position: static;
+  flex: none;
+  margin: auto;
+  width: min(200cqw, 200cqh * var(--photo-ratio));
+  max-width: none;
+  height: auto;
+}

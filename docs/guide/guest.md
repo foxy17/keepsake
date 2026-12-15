@@ -14,6 +14,10 @@ A personal link can take you straight to the photos your host chose to share. So
 
 If you see **Highlights**, open it for the host’s picks. **Select all** in that tab selects only those photos.
 
+## View a photo up close
+
+Tap a photo to open it. While selecting photos, tap the eye to look closer without changing your picks. Use **Zoom** and drag to see details. Tap **Fit** to see the whole photo again, then swipe to move between photos.
+
 ## Find a missing photo
 
 - **Show more** includes less certain matches. **Show fewer** narrows the list.

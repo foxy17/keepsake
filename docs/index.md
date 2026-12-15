@@ -2,7 +2,7 @@
 
 **Received an invitation?** [Find and save your photos](guide/guest.md). You only need a browser and the link from your host.
 
-**Hosting an event?** These guides cover v0.4.3. Check **App settings** for your version or [get the latest release](https://github.com/foxy17/keepsake/releases/latest).
+**Hosting an event?** These guides cover v0.4.4. Check **App settings** for your version or [get the latest release](https://github.com/foxy17/keepsake/releases/latest).
 
 ## Set up your first event
 
@@ -16,6 +16,7 @@
 
 | I want to… | Open |
 | --- | --- |
+| Use photos in Google Drive | [Connect a folder](guide/google-drive.md) |
 | Understand passwords, storage or missing photos | [Frequently asked questions](guide/faq.md) |
 | Fix a startup, camera or network problem | [Troubleshooting](guide/troubleshooting.md) or [VPS checks](guide/vps-diagnostics.md) |
 | Send one person their photos without asking for a selfie | [People and families](guide/people-and-families.md) |

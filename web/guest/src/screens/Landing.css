@@ -62,6 +62,7 @@
 }
 
 .cover-frame {
+  position: relative;
   width: 100%;
   max-width: 330px;
   line-height: 0;

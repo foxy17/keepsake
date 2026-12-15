@@ -1,5 +1,5 @@
 import type { EventAdmin, HighlightPhoto, HighlightSearch } from '@photofinder/shared';
-import { Dialog } from '@photofinder/shared/navigation';
+import { Dialog, Icon } from '@photofinder/shared/navigation';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { takenLine } from './AnalysisPanel';
@@ -215,11 +215,9 @@ function HighlightBrowser({ event, draft, enabled, busy, error, toggle, cancel, 
                 <strong>{item.rel_path.split('/').pop()}</strong>
                 <small>{photoTime(item)}</small>
               </button>
-              <button class="highlight-enlarge" aria-label={'Enlarge ' + item.rel_path}
+              <button class="highlight-enlarge view-expand" aria-label={'Enlarge ' + item.rel_path}
                 onClick={() => setIndex(position)}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5M4 4l6 6m10 10-6-6" />
-                </svg>
+                <Icon name="eye" />
               </button>
             </div>
           ))}

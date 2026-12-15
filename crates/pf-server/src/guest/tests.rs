@@ -797,7 +797,7 @@ async fn queued_selfie_does_not_outlive_a_revoke() {
         device: String::new(),
         https: false,
     };
-    let status = super::selfie::run_job(&fx.app.state, &fx.a, guest, &client, png(RED, RED));
+    let status = super::selfie::run_job(&fx.app.state, &fx.a, guest, &client, png(RED, RED), None);
     assert!(matches!(status, SelfieStatus::Failed { .. }), "{status:?}");
     assert!(fx.app.state.guest_mem.selfie(guest).is_none());
     assert!(

@@ -21,6 +21,7 @@ nav:
       - FAQ: guide/faq.md
   - Run an event:
       - Hosting: guide/hosting-an-event.md
+      - Google Drive: guide/google-drive.md
       - People and family links: guide/people-and-families.md
       - Photo visibility and quality: guide/photo-cleanup.md
       - Share links: guide/sharing-links.md

@@ -35,8 +35,8 @@ mkdir ~/keepsake && cd ~/keepsake
 After copying the archive into this directory, run the following in `~/keepsake`.
 
 ```sh
-tar -xzf keepsake-v0.4.3-server.tar.gz
-printf 'KEEPSAKE_VERSION=0.4.3\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
+tar -xzf keepsake-v0.4.4-server.tar.gz
+printf 'KEEPSAKE_VERSION=0.4.4\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
 ```
 
 For a precomputed library, transfer the snapshot below **before** starting Docker.
@@ -138,7 +138,7 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
     @gallery path /e/* /s/* /_g/*
     ```
 
-3. Set `KEEPSAKE_VERSION=0.4.3` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
+3. Set `KEEPSAKE_VERSION=0.4.4` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
 4. Check an existing invitation and a folder link. Albums with All photos turned off keep their saved highlights hidden until you explicitly enable them. To roll back, restore the database backup along with the previous image.
 
 The Windows tray and sign-in setting are desktop features. The Windows password recovery script requires a direct loopback connection and cannot run through the VPS proxy.

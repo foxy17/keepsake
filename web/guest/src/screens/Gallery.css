@@ -146,15 +146,15 @@
   max-width: 1200px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
 }
-.shared-folder .grid:has(.tile:only-child) { max-width: 560px; }
+.shared-folder .grid:has(> :only-child) { max-width: 560px; }
 .shared-folder .tile { border-radius: 5px; }
 @media (max-width: 719px) {
   .shared-folder .grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px; }
-  .shared-folder .grid:has(.tile:only-child) { grid-template-columns: 1fr; }
-  .shared-folder .grid:has(.tile:nth-child(2):last-child) {
+  .shared-folder .grid:has(> :only-child) { grid-template-columns: 1fr; }
+  .shared-folder .grid:has(> :nth-child(2):last-child) {
     grid-template-columns: 1fr;
     max-width: 460px;
   }
-  .shared-folder .grid:has(.tile:nth-child(2):last-child) .tile { aspect-ratio: 4 / 3; }
+  .shared-folder .grid:has(> :nth-child(2):last-child) .tile { aspect-ratio: 4 / 3; }
   .shared-folder .toolbar-row:empty { display: none; }
 }

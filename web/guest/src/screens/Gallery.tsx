@@ -1,5 +1,5 @@
 import type { EventPublic, GuestPage, PhotoItem, PhotoPage, Scope } from '@photofinder/shared';
-import { Dialog, Icon, usePhoneLayout } from '@photofinder/shared/navigation';
+import { Dialog, Icon, PhotoDialog, usePhoneLayout } from '@photofinder/shared/navigation';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ALL_PHOTOS_OFF, ApiError, errorMessage, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
@@ -277,6 +277,7 @@ export function Gallery(props: Props) {
   const [error, setError] = useState<{ message: string; offset: number } | null>(null);
   // The owner can turn All photos off while a guest is browsing; the server's refusal flips this.
   const [allOff, setAllOff] = useState(!event.allow_all_photos);
+  const [retryPreview, setRetryPreview] = useState<number | null>(null);
   const [individual, setIndividual] = useState<number[]>([]);
   useEffect(() => setIndividual((ids) => ids.length ? [] : ids), [photosRev?.rev]);
   const [selecting, setSelecting] = useState(false);
@@ -317,9 +318,17 @@ export function Gallery(props: Props) {
   // Downloads that have closed hide the same controls as downloads turned off, with a line saying why.
   const downloadsClosed = event.download_mode !== 'none' && event.downloads_closed === true;
   const canDownload = event.download_mode !== 'none' && !downloadsClosed;
-  // A link visitor without a selfie has no photos of their own yet.
-  const shownTabs: Tab[] = [...(linkLabel ? (['link'] as const) : []), ...(hasSelfie ? (['mine'] as const) : []), ...(allOff ? [] : (['all'] as const))];
-  if (event.highlights && !api.folder) shownTabs.push('highlights');
+  const shownTabs: Tab[] = [];
+  if (api.folder) {
+    shownTabs.push('highlights');
+    if (!event.gallery_only) shownTabs.push('mine');
+    shownTabs.push('link');
+  } else {
+    if (linkLabel) shownTabs.push('link');
+    if (hasSelfie) shownTabs.push('mine');
+    if (!allOff) shownTabs.push('all');
+    if (event.highlights) shownTabs.push('highlights');
+  }
   // Nothing else to show: the guest's own list, whose refusal (no selfie) takes them to the selfie screen.
   const tabs: Tab[] = shownTabs.length > 0 ? shownTabs : ['mine'];
   const current: Tab = tabs.includes(tab) ? tab : tabs[0];
@@ -512,7 +521,7 @@ export function Gallery(props: Props) {
       settingsRev.current = rev;
       setReread((previous) => api.folder ? fresh : { ...(previous ?? given), highlights: fresh.highlights });
       setAllOff(!fresh.allow_all_photos);
-      const removed = (latest.current.scope === 'highlights' && !fresh.highlights)
+      const removed = (latest.current.scope === 'highlights' && !api.folder && !fresh.highlights)
         || (latest.current.scope === 'all' && !fresh.allow_all_photos);
       if (removed) {
         setViewer(null);
@@ -660,6 +669,7 @@ export function Gallery(props: Props) {
 
   function switchTab(next: Tab) {
     if (next === current) return;
+    if (next === 'mine' && !hasSelfie) return onRetake();
     setTab(next);
     resetList();
   }
@@ -849,7 +859,10 @@ export function Gallery(props: Props) {
         link.click();
         link.remove();
       }
-      if (ids.length > 1) setIndividual(ids);
+      if (ids.length > 1) {
+        setRetryPreview(null);
+        setIndividual(ids);
+      }
       else say('Look for the photo in Downloads.');
     }
     stopSelecting();
@@ -865,7 +878,7 @@ export function Gallery(props: Props) {
   const initialLoad = loading && !list.loaded;
   const uploadsOpen = !api.folder && event.uploads_open === true;
   const dock = phone && (!single || uploadsOpen);
-  const dockSelect = dock && tabs.length + Number(uploadsOpen) < 5;
+  const dockSelect = dock && !api.folder && tabs.length + Number(uploadsOpen) < 5;
   const select = canDownload && (
     <button type="button" class={dockSelect ? 'dock-item select-action' : 'link-btn topbar-action'} data-testid="select-toggle"
       aria-pressed={selecting} disabled={!list.items.length && !selecting}
@@ -878,10 +891,10 @@ export function Gallery(props: Props) {
       {DOWNLOADS_CLOSED}
     </p>
   );
-  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? event.session?.link_label : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
+  const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? 'Shared photos' : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
   const crowded = phone && tabs.length + Number(uploadsOpen) + Number(canDownload && dockSelect) >= 5;
   function dockLabel(id: Tab) {
-    if (phone && id === 'link' && (linkLabel?.length ?? 0) > 10) return 'Shared';
+    if (!api.folder && phone && id === 'link' && (linkLabel?.length ?? 0) > 10) return 'Shared';
     if (crowded && id === 'mine') return 'Mine';
     if (crowded && id === 'all') return 'All';
     return tabLabel(id);
@@ -996,10 +1009,10 @@ export function Gallery(props: Props) {
       {adding && <UploadSheet closed={!uploadsOpen} api={api} holder={uploadQueue} onClose={() => setAdding(false)} onSessionError={uploadError} />}
 
       <section class="toolbar">
-        {(single || phone) && (
+        {(api.folder || single || phone) && (
           <div class="gallery-title-row">
             <h1 class="gallery-heading" data-testid={single ? `${current}-heading` : undefined}>
-              {tabLabel(current)}
+              {api.folder && current === 'link' ? event.session?.link_label : tabLabel(current)}
             </h1>
             {phone && countLabel}
           </div>
@@ -1132,13 +1145,20 @@ export function Gallery(props: Props) {
           <p>Check Downloads for {individual.length} photos. If your browser skipped any, tap them below.</p>
           <div class="separate-files">
             {individual.map((id, i) => (
-              <a key={id} download href={api.downloadUrl(id)} aria-label={'Download photo ' + (i + 1)}>
-                {store ? <Thumb id={id} store={store} eager alt="" /> : <img alt="" src={api.thumbUrl(id)} />}
-                <Icon name="download" />
-              </a>
+              <div key={id}>
+                <a download href={api.downloadUrl(id)} aria-label={'Download photo ' + (i + 1)}>
+                  {store ? <Thumb id={id} store={store} eager alt="" /> : <img alt="" src={api.thumbUrl(id)} />}
+                  <Icon name="download" />
+                </a>
+                <button class="view-expand" type="button" aria-haspopup="dialog" aria-label={'View photo ' + (i + 1)}
+                  onClick={e => { e.currentTarget.focus(); setRetryPreview(i); }}><Icon name="eye" /></button>
+              </div>
             ))}
           </div>
           <button type="button" class="btn btn-primary btn-block" onClick={() => setIndividual([])}>Done</button>
+          {retryPreview !== null && <PhotoDialog name={'Photo ' + (retryPreview + 1)} count={individual.length}
+            start={retryPreview} close={() => setRetryPreview(null)}
+            source={(i, small) => small ? api.thumbUrl(individual[i]) : api.previewUrl(individual[i])} />}
         </Dialog>
       )}
 

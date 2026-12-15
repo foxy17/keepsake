@@ -56,6 +56,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('pans a zoomed preview without swiping away, then fits the next photo and keeps downloads off', () => {
+  render(<Harness start={0} />);
+  loadPreview();
+  const zoom = screen.getByTestId('viewer-zoom');
+  const stage = document.querySelector('.viewer-stage')!;
+  function swipe() {
+    fireEvent.touchStart(stage, { touches: [{ clientX: 160, clientY: 80 }] });
+    fireEvent.touchEnd(stage, { changedTouches: [{ clientX: 60, clientY: 80 }] });
+  }
+  fireEvent.click(zoom);
+  expect(zoom.textContent).toBe('Fit');
+  swipe();
+  expect(screen.getByText('1 of 4')).toBeTruthy();
+  fireEvent.click(zoom);
+  swipe();
+  expect(screen.getByText('2 of 4')).toBeTruthy();
+  loadPreview();
+  fireEvent.click(zoom);
+  fireEvent.click(screen.getByTestId('viewer-next'));
+  loadPreview();
+  expect(zoom.textContent).toBe('Zoom');
+  expect(screen.queryByTestId('viewer-download')).toBeNull();
+});
+
 describe('Viewer prefetch', () => {
   it('prefetches the next preview only after the current one loads', async () => {
     render(<Harness start={0} />);

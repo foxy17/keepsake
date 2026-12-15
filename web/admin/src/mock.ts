@@ -23,7 +23,7 @@ import type {
   UploadAdmin,
 } from '@photofinder/shared';
 import { APP_NAME, DEFAULT_FEATURES } from '@photofinder/shared';
-import { type AdminApi, ApiError, type LogFilter, query } from './api';
+import { type AdminApi, ApiError, type DriveStatus, type LogFilter, query } from './api';
 
 /** Total size of the three extra model files (the Settings screen shows it before a download). */
 export const EXTRA_MODELS_BYTES = 5_030_888 + 7_272_678 + 16_049_834;
@@ -517,7 +517,21 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     links.set(1, [l]);
   }
 
+  const drive: DriveStatus = {
+    oauth_configured: false, connected: false, service_configured: true, service_email: 'album@example.org', imports: [], busy: false, error: null,
+  };
   const base: AdminApi = {
+    async drive() { return clone(drive); },
+    async driveStart() { throw new Error('Google sign-in requires a running server.'); },
+    async driveFinish() { drive.connected = true; },
+    async driveDisconnect() { drive.connected = false; },
+    async driveImport(input, service) {
+      const folder = input.match(/folders\/([\w-]+)/)?.[1] ?? input;
+      const photo_dir = '/data/.sources/google/' + folder + '/photos';
+      drive.imports = drive.imports.filter(item => item.photo_dir !== photo_dir);
+      drive.imports.push({ folder, photo_dir, service, count: 24, updated_at: Math.floor(Date.now() / 1000) });
+      return { folder };
+    },
     async state() {
       return { can_browse_folders: true, can_pick_folder: true, needs_setup: needsSetup, authenticated, version: '0.1.0-mock' };
     },

@@ -417,58 +417,62 @@ export function PhotosPanel({ event, onChange }: { event: EventAdmin; onChange: 
                   title={name}
                   onClick={(e) => clickTile(i, e.shiftKey)}
                 >
-                  <button type="button" class="photo-select" aria-pressed={selected} aria-label={name}>
-                    <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt="" loading="lazy" draggable={false} />
-                  </button>
-                  <Enlarge eventId={event.id} id={p.id} name={name} page={() => items.map(item => item.id)} />
-                  <span class="photo-check" aria-hidden="true" />
-                  {p.excluded && <span class="photo-badge">Not shared</span>}
-                  {!p.excluded && p.all_hidden && <span class="photo-badge">Hidden from All</span>}
-                  {!p.excluded && event.cover_photo_id === p.id && <span class="photo-badge">Banner</span>}
-                  {filter === 'hidden' && p.hidden && !p.all_hidden && (
-                    <div class="photo-unhide">
-                      {p.unhidden && <span class="photo-unhide-note">Shown again by you</span>}
-                      <button
-                        type="button"
-                        class="photo-unhide-btn"
-                        data-testid={p.unhidden ? 'photo-hide-again' : 'photo-unhide'}
-                        aria-label={p.unhidden ? `Hide ${name} again` : `Show ${name} to guests`}
-                        disabled={busy}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void setUnhidden(p.id, !p.unhidden);
-                        }}
-                      >
-                        {p.unhidden ? 'Hide again' : 'Show to guests'}
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    class="photo-toggle"
-                    data-testid="photo-toggle"
-                    title={p.excluded ? 'Share again' : "Don't share"}
-                    aria-label={p.excluded ? `Share ${name} again` : `Don't share ${name}`}
-                    disabled={busy}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void apply({ excluded: !p.excluded, photo_ids: [p.id], folder: null }, false);
-                    }}
-                  >
-                    <EyeIcon off={p.excluded} />
-                  </button>
-                  <button
-                    type="button"
-                    class="photo-analysis"
-                    data-testid="photo-analysis"
-                    aria-label={`Analysis of ${name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setAnalysisOf(p.id);
-                    }}
-                  >
-                    Analysis
-                  </button>
+                  <div class="photo-image">
+                    <button type="button" class="photo-select" aria-pressed={selected} aria-label={name}>
+                      <img src={api.eventPhotoThumbUrl(event.id, p.id)} alt="" loading="lazy" draggable={false} />
+                    </button>
+                    <Enlarge eventId={event.id} id={p.id} name={name} page={() => items.map(item => item.id)} />
+                    <span class="photo-check" aria-hidden="true" />
+                    {p.excluded && <span class="photo-badge">Not shared</span>}
+                    {!p.excluded && p.all_hidden && <span class="photo-badge">Hidden from All</span>}
+                    {!p.excluded && event.cover_photo_id === p.id && <span class="photo-badge">Banner</span>}
+                    {filter === 'hidden' && p.hidden && !p.all_hidden && (
+                      <div class="photo-unhide">
+                        {p.unhidden && <span class="photo-unhide-note">Shown again by you</span>}
+                        <button
+                          type="button"
+                          class="photo-unhide-btn"
+                          data-testid={p.unhidden ? 'photo-hide-again' : 'photo-unhide'}
+                          aria-label={p.unhidden ? `Hide ${name} again` : `Show ${name} to guests`}
+                          disabled={busy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void setUnhidden(p.id, !p.unhidden);
+                          }}
+                        >
+                          {p.unhidden ? 'Hide again' : 'Show to guests'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div class="photo-actions">
+                    <button
+                      type="button"
+                      class="photo-toggle"
+                      data-testid="photo-toggle"
+                      title={p.excluded ? 'Share again' : "Don't share"}
+                      aria-label={p.excluded ? `Share ${name} again` : `Don't share ${name}`}
+                      disabled={busy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void apply({ excluded: !p.excluded, photo_ids: [p.id], folder: null }, false);
+                      }}
+                    >
+                      {p.excluded ? 'Share' : 'Hide'}
+                    </button>
+                    <button
+                      type="button"
+                      class="photo-analysis"
+                      data-testid="photo-analysis"
+                      aria-label={`Analysis of ${name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setAnalysisOf(p.id);
+                      }}
+                    >
+                      Analysis
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -525,16 +529,5 @@ function Pager(props: {
         Next →
       </button>
     </div>
-  );
-}
-
-/** An eye (shared with guests), or a struck-through eye (not shared). */
-function EyeIcon({ off }: { off: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" />
-      <circle cx="12" cy="12" r="2.8" />
-      {off && <path d="M4 4l16 16" />}
-    </svg>
   );
 }

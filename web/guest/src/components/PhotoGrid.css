@@ -1,8 +1,39 @@
-/* A hidden shot the guest asked to see: a small label in the tile's top-left corner. */
+.tile-cell {
+  position: relative;
+  min-width: 0;
+}
+
+.tile-preview {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 44px;
+  height: 44px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: white;
+  display: grid;
+  place-items: start;
+}
+
+.tile-preview svg {
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 50%;
+  background: rgb(20 18 16 / 72%);
+}
+
+span.tile-preview { pointer-events: none; }
+button.tile-preview:focus-visible { outline-offset: -3px; }
+@media (min-width: 720px) and (hover: hover) and (pointer: fine) {
+  span.tile-preview { display: none; }
+}
+
 .tile-hidden {
   position: absolute;
   top: 6px;
-  left: 6px;
+  right: 6px;
   padding: 3px 8px;
   border-radius: var(--radius-pill, 999px);
   background: rgba(20, 18, 16, 0.72);
@@ -10,6 +41,8 @@
   font: 600 0.6875rem/1.2 var(--sans, inherit);
   pointer-events: none;
 }
+
+.is-selecting .tile-hidden { top: 36px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .tile.is-picked .tile-check { animation: pick-photo 180ms ease-out; }

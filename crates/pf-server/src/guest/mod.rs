@@ -219,6 +219,23 @@ fn refresh_matches(
     Ok(searched.matches.swap_remove(0))
 }
 
+fn selfie_matches(
+    state: &AppState,
+    event: &EventRow,
+    guest: GuestId,
+    selfie: &[f32],
+    adjust: i8,
+    folder: Option<i64>,
+) -> pf_core::Result<Vec<PhotoMatch>> {
+    let Some(folder) = folder else {
+        return refresh_matches(state, event, guest, selfie, adjust);
+    };
+    let index = pf_indexer::ensure_index_loaded(&state.store, &state.registry, event.id)?;
+    let index = index.read();
+    let ids = state.store.folder_photo_ids(event.id, folder)?;
+    Ok(index.search_expanded_in(selfie, threshold(event, adjust), &ids.into_iter().collect()))
+}
+
 /// 409 `no_selfie`.
 fn no_selfie() -> ApiError {
     ApiError::new(
@@ -238,9 +255,10 @@ async fn guest_matches(
         .guest_mem
         .selfie(session.guest.id)
         .ok_or_else(no_selfie)?;
+    let folder = session.folder_id;
     let (state, event, guest) = (state.clone(), session.event.clone(), session.guest.id);
     tokio::task::spawn_blocking(move || {
-        refresh_matches(&state, &event, guest, &selfie, adjust.unwrap_or(0))
+        selfie_matches(&state, &event, guest, &selfie, adjust.unwrap_or(0), folder)
     })
     .await
     .map_err(ApiError::internal)?

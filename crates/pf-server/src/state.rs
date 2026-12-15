@@ -36,6 +36,7 @@ pub struct AppState {
     pub meter: Arc<BandwidthMeter>,
     pub selfie_jobs: Arc<JobQueue<SelfieStatus>>,
     pub guest_mem: Arc<GuestMemory>,
+    pub(crate) drive: Arc<crate::admin::drive::Drive>,
     pub(crate) listing: Arc<tokio::sync::Mutex<()>>,
     /// Guest requests in flight on the public listener (tunnel budget mode).
     pub inflight: Arc<InFlight>,
@@ -99,6 +100,7 @@ impl AppState {
             meter: BandwidthMeter::new(),
             selfie_jobs: JobQueue::new(SELFIE_WORKERS, SELFIE_QUEUE_CAP),
             guest_mem: GuestMemory::new(),
+            drive: Arc::default(),
             listing: Arc::default(),
             inflight: InFlight::new(),
             models: Arc::new(ModelsTracker::default()),

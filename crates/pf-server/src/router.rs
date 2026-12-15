@@ -97,7 +97,9 @@ fn apply_layers(routes: Router, state: AppState, surface: Surface) -> Router {
     app.layer(Extension(surface))
         .layer(Extension(trust_private))
         .layer(middleware::map_response(security_headers))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &Request| {
+            tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
+        }))
 }
 
 /// On every response: no MIME sniffing, no Referer (guest URLs name the event), and no

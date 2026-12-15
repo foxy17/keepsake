@@ -2,7 +2,8 @@ import { APP_NAME, type DownloadMode, type EventAdmin, type EventPatch, type Eve
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi } from '../api';
 import { navigate } from '../router';
-import { BrowseFolder, cleanPath } from '../screens/Events';
+import { BrowseFolder, cleanPath } from './FolderInput';
+import { DrivePicker } from './DrivePicker';
 import { Appearance } from './Appearance';
 import { CoverPicker } from './CoverPicker';
 import { HighlightsPicker } from './HighlightsPicker';
@@ -316,6 +317,7 @@ function Details({ event, patch, fb }: { event: EventAdmin; patch: Patch; fb: Sa
             />
           </label>
           <BrowseFolder value={folder} onPick={setFolder} />
+          <DrivePicker value={folder} onPick={setFolder} />
           <small class="hint">After changing the folder, run Rescan folder on the Indexing tab.</small>
         </div>
       </div>

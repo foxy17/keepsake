@@ -14,10 +14,12 @@
 ## Make a backup
 
 1. In **App settings**, note the data folder and version. Record each event's photo folder. If you use a custom model folder, note that too.
-2. Wait for uploads and indexing to finish. Choose **Quit Keepsake** in the tray or run `docker compose stop`. Closing a browser tab leaves the server running.
+2. Wait for Drive imports, uploads and indexing to finish. Choose **Quit Keepsake** in the tray or run `docker compose stop`. Closing a browser tab leaves the server running.
 3. Copy the entire data folder to a new, private backup location. Include the database and any files beside it, the cache and the uploads directory. On Docker, also keep your Compose files, protected `.env` and proxy configuration.
 4. Copy the original photo folders separately. Preserve the names and subfolders. The database stores references to those files.
 5. Start the original installation again if you still need it. A temporary public link will change.
+
+If you use [Google Drive](google-drive.md), include the hidden `.sources` folder. Protect `connectors` as carefully as a password. It can contain private keys and a Google refresh token.
 
 The backup contains sensitive data, including face information, session keys and guest details. Restrict access. Keep it outside the photo tree and outside any publicly served directory.
 
