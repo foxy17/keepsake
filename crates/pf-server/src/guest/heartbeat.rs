@@ -27,7 +27,7 @@ pub(super) async fn heartbeat(
 ) -> ApiResult<(StatusCode, [(HeaderName, HeaderValue); 3])> {
     let Json(beat) = body.map_err(|_| super::invalid("Send the current page."))?;
     let t = now();
-    let uploads = session.folder_id.is_none() && crate::expiry::uploads_open(&session.event, t);
+    let uploads = crate::expiry::uploads_open(&session.event, t);
     let (guest_id, event_id) = (session.guest.id, session.event.id);
     state.presence.beat(
         LiveGuest {

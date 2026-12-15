@@ -375,7 +375,7 @@ impl Store {
 
     /// Photos in the order of `ids`; ids that are unknown or belong to another event are dropped.
     pub fn get_photos_by_ids(&self, event: EventId, ids: &[PhotoId]) -> Result<Vec<PhotoRow>> {
-        self.photos_by_ids(event, ids, PhotoFilter::All, None)
+        self.photos_by_ids(event, ids, PhotoFilter::All, None, |_| false)
     }
 
     /// Like [`Store::get_photos_by_ids`], but excluded photos are dropped too.
@@ -384,7 +384,7 @@ impl Store {
         event: EventId,
         ids: &[PhotoId],
     ) -> Result<Vec<PhotoRow>> {
-        self.photos_by_ids(event, ids, PhotoFilter::Shared, None)
+        self.photos_by_ids(event, ids, PhotoFilter::Shared, None, |_| false)
     }
 
     pub fn shared_folder_photos(
@@ -392,8 +392,9 @@ impl Store {
         event: EventId,
         folder: i64,
         ids: &[PhotoId],
+        matches: impl Fn(PhotoId) -> bool,
     ) -> Result<Vec<PhotoRow>> {
-        self.photos_by_ids(event, ids, PhotoFilter::Shared, Some(folder))
+        self.photos_by_ids(event, ids, PhotoFilter::Shared, Some(folder), matches)
     }
 
     fn photos_by_ids(
@@ -402,19 +403,22 @@ impl Store {
         ids: &[PhotoId],
         filter: PhotoFilter,
         folder: Option<i64>,
+        matches: impl Fn(PhotoId) -> bool,
     ) -> Result<Vec<PhotoRow>> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare_cached(&format!(
                 "SELECT {PHOTO_COLS} FROM photos WHERE event_id = ?1 AND id = ?2 AND
-                 (?3 IS NULL OR EXISTS (SELECT 1 FROM share_folder_photos WHERE folder_id=?3 AND photo_id=photos.id)) AND {}",
+                 (?3 IS NULL OR (EXISTS (SELECT 1 FROM share_folders WHERE id=?3 AND event_id=?1)
+                  AND (?4 OR EXISTS (SELECT 1 FROM share_folder_photos WHERE folder_id=?3 AND photo_id=photos.id)
+                    OR (highlighted=1 AND NOT {ALL_HIDDEN} AND EXISTS (SELECT 1 FROM events WHERE id=?1 AND highlights_enabled))))) AND {}",
                 filter_sql(filter)
             ))
             .db()?;
         let mut out = Vec::with_capacity(ids.len());
         for &id in ids {
             if let Some(row) = stmt
-                .query_row(params![event, id, folder], photo_from_row)
+                .query_row(params![event, id, folder, matches(id)], photo_from_row)
                 .optional()
                 .db()?
             {

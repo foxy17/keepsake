@@ -700,7 +700,7 @@ async fn highlights_grant_only_selected_shared_frames_when_browsing_is_off() {
 async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
     let app = test_app().await;
     let owner = app.admin_cookie().await;
-    let (ev, [a, b, c, _]) = seed_alpha(&app).await;
+    let (ev, [a, b, c, d]) = seed_alpha(&app).await;
     let admin = format!("/events/{}/share-folders", ev.id);
     let change = |body| api(&app, "POST", &admin, Some(&owner), Some(body));
     let folder = expect_json(
@@ -761,7 +761,6 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
         "photo-ids?scope=family",
         "photos?scope=together",
         "cover",
-        "uploads",
     ] {
         assert_eq!(get(route).await.status(), StatusCode::NOT_FOUND, "{route}");
     }
@@ -769,6 +768,47 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
         get("photo-ids?scope=mine").await.status(),
         StatusCode::CONFLICT
     );
+    assert_eq!(info["uploads_open"], false);
+    assert_eq!(
+        get(&format!("photos/{d}/download")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let upload = || {
+        let mut body = b"--x\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"guest.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+        body.extend(std::fs::read(Path::new(&ev.photo_dir).join("a.png")).unwrap());
+        body.extend_from_slice(b"\r\n--x--\r\n");
+        call(
+            &app.public,
+            Request::post(format!("{base}/uploads"))
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    expect_error(upload().await, StatusCode::FORBIDDEN, "uploads_off").await;
+    let allow_uploads = |deadline| {
+        app.state
+            .store
+            .update_event(
+                ev.id,
+                pf_store::EventUpdate {
+                    features: Some(pf_core::api::EventFeaturesPatch {
+                        uploads_enabled: Some(true),
+                        uploads_until: Some(deadline),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    allow_uploads(None);
+    assert_eq!(body_json(open().await).await["uploads_open"], true);
+    assert_eq!(upload().await.status(), StatusCode::CREATED);
+    assert_eq!(body_json(get("uploads").await).await["used"], 1);
+    allow_uploads(Some(now() - 1));
+    expect_error(upload().await, StatusCode::FORBIDDEN, "uploads_closed").await;
     let save = api(
         &app,
         "POST",
@@ -780,10 +820,30 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
     assert_eq!(save.status(), StatusCode::OK);
     assert_eq!(
         body_json(get("photo-ids?scope=highlights").await).await["ids"],
-        json!([a])
+        json!([a, c])
+    );
+    assert_eq!(
+        get(&format!("photos/{c}/preview")).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&format!("photos/{d}/preview")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let off = api(
+        &app,
+        "POST",
+        &format!("/events/{}/highlights", ev.id),
+        Some(&owner),
+        Some(json!({"enabled":false,"ids":[a,c]})),
+    )
+    .await;
+    assert_eq!(off.status(), StatusCode::OK);
+    assert_eq!(
+        get(&format!("photos/{c}/preview")).await.status(),
+        StatusCode::NOT_FOUND
     );
 
-    // Green also matches d, outside the folder. Even the job count must omit it.
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("green.png");
     pf_core::testing::write_color_png(&file, 300, 200, GREEN, GREEN);
@@ -803,7 +863,7 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
         loop {
             let job = expect_json(get(&poll).await, StatusCode::OK).await;
             if job["state"] == "done" {
-                assert_eq!(job["match_count"], 1);
+                assert_eq!(job["match_count"], 2);
                 break;
             }
             assert_ne!(job["state"], "failed");
@@ -812,12 +872,15 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
     })
     .await
     .unwrap();
-    assert_eq!(
-        body_json(get("photo-ids?scope=mine").await).await["ids"],
-        json!([b])
-    );
-    assert_eq!(body_json(get("photos?scope=mine").await).await["total"], 1);
+    let mine = body_json(get("photo-ids?scope=mine").await).await;
+    let ids = mine["ids"].as_array().unwrap();
+    assert!(ids.contains(&json!(b)) && ids.contains(&json!(d)));
+    assert_eq!(body_json(get("photos?scope=mine").await).await["total"], 2);
     for kind in ["thumb", "preview", "download"] {
+        assert_eq!(
+            get(&format!("photos/{d}/{kind}")).await.status(),
+            StatusCode::OK
+        );
         assert_eq!(
             get(&format!("photos/{a}/{kind}")).await.status(),
             StatusCode::OK
@@ -905,6 +968,11 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
         StatusCode::OK
     );
     assert_eq!(open().await.status(), StatusCode::GONE);
+    assert_eq!(
+        get(&format!("photos/{d}/preview")).await.status(),
+        StatusCode::GONE
+    );
+    assert_eq!(upload().await.status(), StatusCode::GONE);
     assert_eq!(
         get(&format!("photos/{c}/download")).await.status(),
         StatusCode::GONE

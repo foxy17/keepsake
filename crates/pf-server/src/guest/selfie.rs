@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::family::{family_full, family_off};
-use super::{invalid, log_entry, members, no_selfie, rate_limited, search_all, selfie_matches};
+use super::{invalid, log_entry, members, no_selfie, rate_limited, refresh_matches, search_all};
 use crate::auth::GuestSession;
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult};
@@ -100,7 +100,7 @@ pub(super) async fn upload(
             if member {
                 run_member_job(&job_state, &event, guest, &client, bytes)
             } else {
-                run_job(&job_state, &event, guest, &client, bytes, session.folder_id)
+                run_job(&job_state, &event, guest, &client, bytes)
             }
         }))
         .map_err(|_| {
@@ -203,7 +203,6 @@ pub(super) fn run_job(
     guest: GuestId,
     client: &ClientInfo,
     bytes: Vec<u8>,
-    folder: Option<i64>,
 ) -> SelfieStatus {
     let face = match largest_face(state, bytes) {
         Ok(face) => face,
@@ -211,7 +210,7 @@ pub(super) fn run_job(
     };
     // The search runs first: if it fails, the previous selfie (if any) stays in place and the
     // guest is asked to try again (the contract has no "server error" reason).
-    let matches = match selfie_matches(state, event, guest, &face.embedding, 0, folder) {
+    let matches = match refresh_matches(state, event, guest, &face.embedding, 0) {
         Ok(m) => m.len(),
         Err(e) => {
             tracing::error!("selfie search for event {} failed: {e}", event.id);

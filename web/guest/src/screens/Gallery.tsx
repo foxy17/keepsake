@@ -876,7 +876,7 @@ export function Gallery(props: Props) {
   const countLabel = <span class="photo-count" data-testid="photo-count" ref={countRef} tabIndex={-1}>{countText}</span>;
   const shown = flatten(list.items, open);
   const initialLoad = loading && !list.loaded;
-  const uploadsOpen = !api.folder && event.uploads_open === true;
+  const uploadsOpen = event.uploads_open === true;
   const dock = phone && (!single || uploadsOpen);
   const dockSelect = dock && !api.folder && tabs.length + Number(uploadsOpen) < 5;
   const select = canDownload && (
@@ -894,7 +894,7 @@ export function Gallery(props: Props) {
   const tabLabel = (t: Tab) => (t === 'link' ? (api.folder ? 'Shared photos' : linkLabel) : t === 'mine' ? 'Your photos' : t === 'highlights' ? 'Highlights' : 'All photos');
   const crowded = phone && tabs.length + Number(uploadsOpen) + Number(canDownload && dockSelect) >= 5;
   function dockLabel(id: Tab) {
-    if (!api.folder && phone && id === 'link' && (linkLabel?.length ?? 0) > 10) return 'Shared';
+    if (phone && id === 'link' && (api.folder ? uploadsOpen : (linkLabel?.length ?? 0) > 10)) return 'Shared';
     if (crowded && id === 'mine') return 'Mine';
     if (crowded && id === 'all') return 'All';
     return tabLabel(id);

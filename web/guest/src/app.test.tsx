@@ -412,13 +412,14 @@ it('opens a shared folder directly and offers selfie search from the phone dock'
   const photos = vi.fn(async ({ scope }: { scope: string }) => page(scope === 'link' ? [1, 2] : [2]));
   const session = { name: 'Folder: Family', has_selfie: false, link_label: 'Family' };
   render(<App api={mockGuestApi({
-    folder: true, ...withEvent({ session, allow_all_photos: false }), photos,
+    folder: true, ...withEvent({ session, allow_all_photos: false, uploads_open: true }), photos,
     uploadSelfie: async () => ({ ticket: 't' }),
     selfieStatus: async () => ({ state: 'done', match_count: 1 }),
   })} />);
   await advance(0);
   const dock = screen.getByRole('navigation', { name: 'Gallery' });
-  expect(Array.from(dock.querySelectorAll('[role=tab]'), t => t.textContent)).toEqual(['Highlights', 'Your photos', 'Shared photos']);
+  expect(Array.from(dock.querySelectorAll('[role=tab]'), t => t.textContent)).toEqual(['Highlights', 'Your photos', 'Shared']);
+  expect(screen.getByTestId('add-photos').textContent).toBe('Upload');
   expect(screen.getByTestId('tab-link').getAttribute('aria-selected')).toBe('true');
   fireEvent.click(screen.getByTestId('tab-highlights'));
   await advance(0);
