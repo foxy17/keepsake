@@ -3,8 +3,8 @@
 //! `tests-fixtures/dist` for both so tests do not depend on a web build.
 
 use axum::body::Body;
-use axum::extract::Path;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{OriginalUri, Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rust_embed::{EmbeddedFile, RustEmbed};
 
@@ -94,9 +94,58 @@ fn asset_response(path: &str, file: Option<EmbeddedFile>) -> Response {
     }
 }
 
-/// `GET /e/{slug}/`: the guest page, for any slug (the page asks the API about the event).
-pub async fn guest_index() -> Response {
-    index_response(GuestDist::get("index.html"))
+fn escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+pub async fn guest_index(
+    State(state): State<crate::state::AppState>,
+    Path(slug): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    client: crate::client::ClientInfo,
+    headers: HeaderMap,
+) -> Response {
+    let mut file = GuestDist::get("index.html");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<axum::http::uri::Authority>().ok());
+    let folder = uri.path().starts_with("/s/");
+    if let (Some(html), Some(host)) = (&mut file, host)
+        && !host.as_str().contains('@')
+        && let Ok((name, event, photo)) = crate::guest::public_cover(&state, slug, folder).await
+        && let (_, preview) = pf_indexer::cache_paths(&state.cache_dir(), event, photo)
+        && tokio::fs::metadata(preview)
+            .await
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+    {
+        let scheme = if client.https { "https" } else { "http" };
+        let path = uri.path().trim_end_matches('/');
+        let image = if folder { "banner.jpg" } else { "cover" };
+        let image = escape(&format!("{scheme}://{host}{path}/api/{image}?v={photo}"));
+        let name = escape(&name);
+        let tags = format!(
+            r#"<meta property="og:type" content="website">
+<meta property="og:title" content="{name}">
+<meta property="og:description" content="Open the photo gallery on Keepsake.">
+<meta property="og:image" content="{image}">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:alt" content="{name} event cover">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{name}">
+<meta name="twitter:image" content="{image}">"#
+        );
+        let page = String::from_utf8_lossy(&html.data);
+        html.data = page
+            .replacen("</head>", &format!("{tags}</head>"), 1)
+            .into_bytes()
+            .into();
+    }
+    index_response(file)
 }
 
 /// `GET /_g/{*path}`.
@@ -125,6 +174,109 @@ pub async fn admin_asset(Path(path): Path<String>) -> Response {
 mod tests {
     use super::*;
     use crate::testing::body_bytes;
+
+    #[tokio::test]
+    async fn link_previews_use_only_the_public_banner_and_follow_revocation() {
+        use crate::testing::{SeedPhoto, call, test_app};
+        use axum::http::Request;
+        use pf_core::api::{EventStatus, ShareFolderChange};
+        use pf_store::EventUpdate;
+
+        let app = test_app().await;
+        let ev = app.seed_event("Album", "private", &[]).await;
+        let photo = |rel_path| {
+            app.seed_photo(
+                &ev,
+                SeedPhoto {
+                    rel_path,
+                    left: [255, 0, 0],
+                    right: [0, 255, 0],
+                },
+                false,
+            )
+        };
+        let cover = photo("cover.png");
+        let other = photo("other.png");
+        let store = &app.state.store;
+        let get = |path: &str| {
+            call(
+                &app.public,
+                Request::get(path)
+                    .header(header::HOST, "photos.example.org")
+                    .header("x-forwarded-proto", "https")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        let page = |path: &str| {
+            let response = get(path);
+            async move {
+                let response = response.await;
+                assert_eq!(response.status(), StatusCode::OK);
+                assert!(!response.headers().contains_key(header::SET_COOKIE));
+                String::from_utf8(body_bytes(response).await.to_vec()).unwrap()
+            }
+        };
+        assert!(!page("/e/album/").await.contains("og:image"));
+        store
+            .update_event(
+                ev.id,
+                EventUpdate {
+                    name: Some(r#"Sam & Lee"><script>"#.into()),
+                    cover_photo_id: Some(Some(cover)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let folder = store
+            .edit_share_folder(
+                ev.id,
+                ShareFolderChange::Create {
+                    name: "Private group".into(),
+                    ids: vec![other],
+                },
+                "invite",
+            )
+            .unwrap();
+        for (path, image) in [
+            ("/e/album/", "/e/album/api/cover"),
+            ("/e/album/?k=personal-token", "/e/album/api/cover"),
+            ("/s/invite", "/s/invite/api/banner.jpg"),
+            ("/s/invite/", "/s/invite/api/banner.jpg"),
+        ] {
+            let html = page(path).await;
+            assert!(html.contains("Sam &amp; Lee&quot;&gt;&lt;script&gt;"));
+            assert!(!html.contains("personal-token") && !html.contains("Private group"));
+            assert!(html.contains(&format!(
+                r#"property="og:image" content="https://photos.example.org{image}?v={cover}""#
+            )));
+            assert!(html.contains("summary_large_image"));
+            let response = get(image).await;
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+            assert_eq!(
+                body_bytes(response).await,
+                body_bytes(get("/e/album/api/cover").await).await
+            );
+        }
+        store
+            .edit_share_folder(ev.id, ShareFolderChange::Revoke { id: folder[0].id }, "")
+            .unwrap();
+        assert!(!page("/s/invite/").await.contains("og:image"));
+        assert_eq!(
+            get("/s/invite/api/banner.jpg").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        store
+            .update_event(
+                ev.id,
+                EventUpdate {
+                    status: Some(EventStatus::Closed),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(!page("/e/album/").await.contains("og:image"));
+    }
 
     #[tokio::test]
     async fn missing_index_is_503_with_build_hint() {

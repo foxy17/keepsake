@@ -30,6 +30,7 @@ pub(crate) fn folder_unavailable() -> ApiError {
 pub(crate) fn folder_router() -> Router<AppState> {
     Router::new()
         .route("/open", post(open))
+        .route("/banner.jpg", get(super::event::cover))
         .route("/uploads", super::upload_routes())
         .route("/selfie", post(selfie::upload))
         .route("/selfie/{ticket}", get(selfie::status))

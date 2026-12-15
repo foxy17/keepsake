@@ -2,6 +2,12 @@
 
 [All guides](../index.md) · [Guest instructions](guest.md)
 
+## Link previews
+
+Choose an event cover in **Event settings**. Messaging apps can use it when you share an event, person, family or folder link. The event name and cover are public before sign-in, including for password-protected events. Choose a photo you have permission to share publicly.
+
+The preview shows the event cover even when that photo is outside the shared folder. Messaging apps can cache an old image after you change or remove it. Without a cover, they may show the Keepsake icon.
+
 ## Choose a link
 
 | What you need | What to use |

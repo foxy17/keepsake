@@ -41,6 +41,7 @@ mod album;
 mod collapse;
 mod enter;
 mod event;
+pub(crate) use event::public_cover;
 mod family;
 mod folder;
 pub(crate) use folder::{FolderRoute, folder_router, folder_unavailable};
