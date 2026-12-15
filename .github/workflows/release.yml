@@ -95,6 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -122,8 +123,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          python3 source/scripts/release_notes.py > notes.md
           gh release create "$GITHUB_REF_NAME" assets/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Keepsake $GITHUB_REF_NAME" \
-            --generate-notes \
-            --notes "Linux: use the server archive and [VPS guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide/docker-and-vps.md). Windows: double-click keepsake-$GITHUB_REF_NAME-windows-x64.exe or extract the ZIP. Use the Keepsake tray icon to reopen the dashboard or quit. Docker: docker pull ghcr.io/$GITHUB_REPOSITORY_OWNER/keepsake:${GITHUB_REF_NAME#v} (linux/amd64 and linux/arm64). Check the [model terms](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/guide/model-licence.md) before using face recognition."
+            --notes-file notes.md
