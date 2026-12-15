@@ -1,5 +1,5 @@
 import type { EventPublic, GuestPage, PhotoItem, PhotoPage, Scope } from '@photofinder/shared';
-import { Dialog, Icon, usePhoneLayout } from '@photofinder/shared/navigation';
+import { Dialog, Icon, PhotoDialog, usePhoneLayout } from '@photofinder/shared/navigation';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ALL_PHOTOS_OFF, ApiError, errorMessage, type GuestApi } from '../api';
 import type { SessionErrorHandler } from '../app';
@@ -277,6 +277,7 @@ export function Gallery(props: Props) {
   const [error, setError] = useState<{ message: string; offset: number } | null>(null);
   // The owner can turn All photos off while a guest is browsing; the server's refusal flips this.
   const [allOff, setAllOff] = useState(!event.allow_all_photos);
+  const [retryPreview, setRetryPreview] = useState<number | null>(null);
   const [individual, setIndividual] = useState<number[]>([]);
   useEffect(() => setIndividual((ids) => ids.length ? [] : ids), [photosRev?.rev]);
   const [selecting, setSelecting] = useState(false);
@@ -849,7 +850,10 @@ export function Gallery(props: Props) {
         link.click();
         link.remove();
       }
-      if (ids.length > 1) setIndividual(ids);
+      if (ids.length > 1) {
+        setRetryPreview(null);
+        setIndividual(ids);
+      }
       else say('Look for the photo in Downloads.');
     }
     stopSelecting();
@@ -1132,13 +1136,20 @@ export function Gallery(props: Props) {
           <p>Check Downloads for {individual.length} photos. If your browser skipped any, tap them below.</p>
           <div class="separate-files">
             {individual.map((id, i) => (
-              <a key={id} download href={api.downloadUrl(id)} aria-label={'Download photo ' + (i + 1)}>
-                {store ? <Thumb id={id} store={store} eager alt="" /> : <img alt="" src={api.thumbUrl(id)} />}
-                <Icon name="download" />
-              </a>
+              <div key={id}>
+                <a download href={api.downloadUrl(id)} aria-label={'Download photo ' + (i + 1)}>
+                  {store ? <Thumb id={id} store={store} eager alt="" /> : <img alt="" src={api.thumbUrl(id)} />}
+                  <Icon name="download" />
+                </a>
+                <button class="view-expand" type="button" aria-haspopup="dialog" aria-label={'View photo ' + (i + 1)}
+                  onClick={e => { e.currentTarget.focus(); setRetryPreview(i); }}><Icon name="eye" /></button>
+              </div>
             ))}
           </div>
           <button type="button" class="btn btn-primary btn-block" onClick={() => setIndividual([])}>Done</button>
+          {retryPreview !== null && <PhotoDialog name={'Photo ' + (retryPreview + 1)} count={individual.length}
+            start={retryPreview} close={() => setRetryPreview(null)}
+            source={(i, small) => small ? api.thumbUrl(individual[i]) : api.previewUrl(individual[i])} />}
         </Dialog>
       )}
 

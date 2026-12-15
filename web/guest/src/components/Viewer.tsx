@@ -2,7 +2,7 @@ import { DownloadHelp } from './DownloadHelp';
 import type { GuestApi } from '../api';
 import type { PhotoItem } from '@photofinder/shared';
 import type { ComponentChildren, Ref } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ThumbStore } from '../lib/thumbStore';
 import { RetryImg } from './RetryImg';
 import { Thumb } from './Thumb';
@@ -98,6 +98,16 @@ export function Viewer(props: Props) {
   const shownVisit = visit.current.n;
   const [loadedVisit, setLoadedVisit] = useState<number | null>(null);
   const loaded = loadedVisit === shownVisit;
+  const [zoomVisit, setZoomVisit] = useState<number | null>(null);
+  const zoomed = zoomVisit === shownVisit;
+  const slide = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = slide.current;
+    if (el && zoomed) {
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    }
+  }, [zoomed]);
   const [dragX, setDragX] = useState(0);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -168,8 +178,9 @@ export function Viewer(props: Props) {
   if (!photo) return null;
 
   function onTouchStart(e: TouchEvent) {
-    if (e.touches.length !== 1) {
+    if (zoomed || e.touches.length !== 1) {
       touch.current = null;
+      setDragX(0);
       return;
     }
     touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -223,7 +234,7 @@ export function Viewer(props: Props) {
         </div>
       </div>
       <div
-        class="viewer-stage"
+        class={`viewer-stage${zoomed ? ' is-zoomed' : ''}`}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
@@ -232,7 +243,8 @@ export function Viewer(props: Props) {
           setDragX(0);
         }}
       >
-        <div class={`viewer-slide${dragX ? ' is-dragging' : ''}`} style={{ transform: `translateX(${dragX}px)` }}>
+        <div ref={slide} class={`viewer-slide${dragX ? ' is-dragging' : ''}`}
+          style={{ transform: `translateX(${dragX}px)`, '--photo-ratio': photo.width / photo.height }}>
           {!loaded &&
             (store ? (
               <Thumb key={`t${photo.id}`} eager class="viewer-thumb" id={photo.id} store={store} alt="" aria-hidden="true" />
@@ -247,6 +259,10 @@ export function Viewer(props: Props) {
             onLoad={() => setLoadedVisit(shownVisit)}
           />
         </div>
+        <button type="button" class="viewer-zoom" data-testid="viewer-zoom" disabled={!loaded}
+          onClick={() => setZoomVisit(zoomed ? null : shownVisit)}>
+          {zoomed ? 'Fit' : 'Zoom'}
+        </button>
         <button
           type="button"
           class="viewer-nav viewer-prev"

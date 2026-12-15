@@ -1,5 +1,6 @@
 // Original line drawings on a shared 24-unit grid.
 const drawings = {
+  eye: <><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/></>,
   events: <><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M8 3h9M5 10h14m-10 4h5"/></>,
   live: <><path d="M2 12h5l3-7 4 14 3-7h5"/></>,
   log: <><path d="M5 4h14v16l-2-1.5-2.5 1.5-2.5-1.5L9.5 20 7 18.5 5 20Z M9 8h6m-6 4h6"/></>,

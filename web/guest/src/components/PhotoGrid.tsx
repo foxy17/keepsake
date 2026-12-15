@@ -1,4 +1,5 @@
 import type { PhotoItem } from '@photofinder/shared';
+import { Icon } from '@photofinder/shared/navigation';
 import { useEffect, useRef } from 'preact/hooks';
 import { thumbQueue } from '../lib/loadQueue';
 import { flatten, type Selection } from '../lib/selection';
@@ -61,7 +62,6 @@ export function PhotoGrid(props: Props) {
           const picked = selecting && selection.has(p.id);
           const tile = (
             <button
-              key={p.id}
               type="button"
               class={`tile${picked ? ' is-picked' : ''}`}
               data-testid="photo-tile"
@@ -91,12 +91,20 @@ export function PhotoGrid(props: Props) {
             </button>
           );
           const similar = p.similar?.length ?? 0;
-          if (similar === 0 || !onToggleBurst) return tile;
-          // A collapsed burst: the tile and its "+N similar" control side by side, since a button can't hold another.
           return (
             <div key={p.id} class="tile-cell">
               {tile}
-              <SimilarStack count={similar} open={open.has(p.id)} label={`Photo ${i + 1}`} onToggle={() => onToggleBurst(p.id)} />
+              {selecting ? (
+                <button type="button" class="tile-preview" data-testid="photo-preview" aria-label={`View photo ${i + 1}`}
+                  aria-haspopup="dialog" onClick={(e) => { e.currentTarget.focus(); onOpen(i); }}>
+                  <Icon name="eye" />
+                </button>
+              ) : (
+                <span class="tile-preview" aria-hidden="true"><Icon name="eye" /></span>
+              )}
+              {similar > 0 && onToggleBurst && (
+                <SimilarStack count={similar} open={open.has(p.id)} label={`Photo ${i + 1}`} onToggle={() => onToggleBurst(p.id)} />
+              )}
             </div>
           );
         })}

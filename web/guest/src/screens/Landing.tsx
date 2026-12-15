@@ -1,3 +1,4 @@
+import { Icon, PhotoDialog } from '@photofinder/shared/navigation';
 import { APP_NAME } from '@photofinder/shared';
 import type { EventPublic, GuestSessionInfo } from '@photofinder/shared';
 // The Keepsake mark (stacked photos), shared with the admin app.
@@ -56,6 +57,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
   const [phone] = useState(
     () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 700px)').matches,
   );
+  const [viewCover, setViewCover] = useState(false);
   const showCover = event.has_cover && !coverFailed;
   const inset = showCover && insetWidth !== null;
 
@@ -139,6 +141,10 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
             <div class={`cover${inset ? ' is-inset' : ''}`} data-testid="cover">
               <div class="cover-frame" style={inset ? { maxWidth: `${insetWidth}px` } : undefined}>
                 <RetryImg src={api.coverUrl(phone ? 'phone' : undefined)} alt="" onLoad={coverLoaded} onGiveUp={() => setCoverFailed(true)} />
+                <button class="view-expand" type="button" aria-label="View event cover" aria-haspopup="dialog"
+                  onClick={(e) => { e.currentTarget.focus(); setViewCover(true); }}>
+                  <Icon name="eye" />
+                </button>
               </div>
             </div>
           ) : <div class="album-illustration" aria-hidden="true" />}
@@ -221,6 +227,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
           )}
         </section>
       </div>
+      {showCover && viewCover && <PhotoDialog name={event.name} source={() => api.coverUrl()} close={() => setViewCover(false)} />}
     </main>
   );
 }

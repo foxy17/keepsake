@@ -12,7 +12,7 @@
 
 ## View a photo up close
 
-In the dashboard, hover over a photo or focus it with the keyboard to reveal the expand button. On a touchscreen, tap the expand button directly. Opening the viewer keeps your selection intact.
+Tap the eye on a photo to view it without changing your selection. On a computer, hover over the photo or focus it with the keyboard to reveal the eye. In **Photos**, use **Hide** below the picture to stop sharing it with guests. **Share** restores it.
 
 Use **Zoom** to inspect details and **Fit** to see the whole picture. In a grid, use the arrows to browse the current page. Press **Escape** or choose **Close** to return. Pending uploads and face portraits use smaller previews.
 

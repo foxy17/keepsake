@@ -196,6 +196,28 @@ describe('cleanup in the gallery', () => {
     expect(thumbs.mock.calls.map(([id]) => id)).toEqual(expect.arrayContaining([2, 3, 6]));
   });
 
+  it('previews a burst frame during selection and keeps the download limited to the picked photo', async () => {
+    const { api } = cleanupApi();
+    const downloads = individualDownloads();
+    show(api);
+    await waitFor(() => expect(shownIds()).toEqual([1, 4, 5]));
+    fireEvent.click(screen.getByTestId('select-toggle'));
+    fireEvent.click(tileOf(4));
+    fireEvent.click(stackOf(1));
+    const preview = within(tileOf(3).parentElement!).getByRole('button', { name: 'View photo 3' });
+    fireEvent.click(preview);
+    expect(viewerPhoto()).toBe(3);
+    fireEvent.click(screen.getByTestId('viewer-next'));
+    expect(viewerPhoto()).toBe(4);
+    fireEvent.click(screen.getByTestId('viewer-close'));
+    await waitFor(() => expect(document.activeElement).toBe(preview));
+    expect(shownIds()).toEqual([1, 2, 3, 4, 5]);
+    expect(tileOf(3).getAttribute('aria-pressed')).toBe('false');
+    expect(tileOf(4).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('download-selected'));
+    expect(downloads).toEqual([4]);
+  });
+
   it('the viewer skips closed bursts', async () => {
     const { api } = cleanupApi();
     show(api);
@@ -496,8 +518,9 @@ describe('cleanup in the gallery', () => {
     await waitFor(() => expect(shownIds()).toEqual([1, 2, 3, 4]));
     expect(screen.getByTestId('photo-count').textContent).toBe('4 photos');
     expect(screen.queryByTestId('similar-stack')).toBeNull();
-    // Tiles are the grid's own children, as before.
-    expect(tiles().every((t) => t.parentElement!.classList.contains('grid'))).toBe(true);
+    // The eye cue on a regular tile adds no extra tab stop.
+    expect(screen.queryByTestId('photo-preview')).toBeNull();
+    expect(tiles().every((t) => t.parentElement!.querySelectorAll('button').length === 1)).toBe(true);
     expect(screen.queryByRole('button', { name: /Show hidden/ })).toBeNull();
 
     fireEvent.click(tileOf(2));

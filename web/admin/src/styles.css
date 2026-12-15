@@ -886,9 +886,11 @@ small.error {
   margin-top: var(--space-3);
   user-select: none;
 }
-.photo-tile {
+.photo-image {
   position: relative;
   aspect-ratio: 4 / 3;
+}
+.photo-tile {
   border-radius: var(--radius-control);
   overflow: hidden;
   background: var(--sunken);
@@ -970,48 +972,30 @@ small.error {
   border-width: 0 2px 2px 0;
   transform: translateY(-1px) rotate(45deg);
 }
-/* 44px target in the corner; the visible disc stays 28px. */
-.photo-toggle {
-  --disc: var(--surface);
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: var(--target);
-  height: var(--target);
+.photo-actions {
   display: grid;
-  place-items: center;
-  padding: 0;
+  grid-template-columns: 1fr 1.2fr;
+  background: var(--line);
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+  overflow: hidden;
+}
+.photo-actions button {
+  min-height: var(--target);
+  padding: 0 2px;
   border: 0;
-  border-radius: var(--radius-control);
-  background: radial-gradient(circle, var(--disc) 13.5px, transparent 14px);
+  background: var(--surface);
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 600;
   color: var(--ink);
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
   cursor: pointer;
 }
-.photo-toggle:hover:not(:disabled) {
-  --disc: var(--surface);
-  color: var(--accent);
-}
-.photo-tile.excluded .photo-toggle {
-  --disc: var(--ink);
-  color: var(--surface);
-}
-.photo-tile.excluded .photo-toggle:hover:not(:disabled) {
-  --disc: var(--accent);
-  color: var(--on-accent);
-}
-.photo-toggle:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: -3px;
-  box-shadow: inset 0 0 0 5px var(--on-accent);
-}
-.photo-toggle:disabled {
-  cursor: progress;
-}
-.photo-toggle svg {
-  width: 16px;
-  height: 16px;
-}
+.photo-actions button:hover:not(:disabled) { background: var(--accent-soft); }
+.photo-actions button:focus-visible { outline-offset: -3px; }
+.photo-actions button:disabled { opacity: .55; cursor: progress; }
+.photo-tile.excluded .photo-toggle { color: var(--accent); }
 .photo-badge {
   position: absolute;
   left: 7px;
@@ -1210,7 +1194,7 @@ small.error {
 .auth h1 + p {
   margin: 10px 0 22px;
 }
-.events-layout > aside .card {
+.events-layout > aside > .card {
   border-top: 5px solid var(--accent);
 }
 .event-title h2 {
@@ -1310,7 +1294,7 @@ small.error {
     margin-left: 0;
   }
   .photo-grid {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr));
     gap: var(--space-2);
   }
   .pager-bottom {

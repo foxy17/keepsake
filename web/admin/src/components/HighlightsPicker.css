@@ -87,7 +87,7 @@ dialog.modal:has(.highlight-browser) > .dialog {
   font-size: .925rem;
 }
 .highlight-pick small, .highlight-caption small { color: var(--muted); font-variant-numeric: tabular-nums; }
-.highlight-mark, .highlight-enlarge {
+.highlight-mark {
   position: absolute;
   display: grid;
   place-items: center;
@@ -96,7 +96,7 @@ dialog.modal:has(.highlight-browser) > .dialog {
   background: #131924a8;
 }
 .highlight-mark { left: 10px; top: 10px; width: 28px; height: 28px; border: 2px solid white; font-weight: 800; }
-.highlight-enlarge { top: 5px; right: 5px; width: 44px; border: none; cursor: zoom-in; }
+.highlight-enlarge { opacity: 1; }
 .highlight-pick[aria-pressed=true] .highlight-mark { background: var(--accent); color: var(--on-accent); }
 .highlight-pick[aria-pressed=true] img { outline: 3px solid var(--accent); outline-offset: 1px; }
 .highlight-view {

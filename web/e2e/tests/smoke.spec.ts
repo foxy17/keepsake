@@ -373,8 +373,8 @@ test('guest: select six and download zip', async () => {
 test('guest: session survives reload', async () => {
   await guest.reload();
   await expect(guest.getByTestId('tab-mine')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => tiles(guest).count()).toBeGreaterThanOrEqual(20);
   await gridSettled(guest);
-  expect(await tiles(guest).count()).toBeGreaterThanOrEqual(20);
   await expect(guest.getByTestId('enter-password')).toHaveCount(0);
 });
 
@@ -712,6 +712,16 @@ test('guest: a phone asks for the phone cover', async ({ browser }) => {
       await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBeGreaterThan(0);
       const naturalWidth = await img.evaluate((el: HTMLImageElement) => el.naturalWidth);
       const queries = requests.urls.map((u) => new URL(u)).filter((u) => u.pathname === `/e/${SLUG}/api/cover`).map((u) => u.search);
+      if (width === 390) {
+        await page.getByRole('button', { name: 'View event cover' }).click();
+        const viewer = page.getByRole('dialog', { name: 'Photo viewer' });
+        await expect(viewer.getByRole('button', { name: 'Zoom' })).toBeEnabled();
+        const enlarged = viewer.getByRole('img');
+        await expect(enlarged).toHaveAttribute('src', /\/api\/cover$/);
+        await expect.poll(() => enlarged.evaluate(el => el.clientHeight)).toBeGreaterThan(height / 2);
+        await viewer.getByRole('button', { name: 'Close' }).click();
+        await expect(page.getByTestId('enter-name')).toBeVisible();
+      }
       return { queries, naturalWidth };
     } finally {
       await ctx.close();
@@ -861,7 +871,12 @@ test('share folder opens without the event password and only shows picks from Ph
   await dialog.getByRole('button', { name: 'Done' }).click();
   await admin.getByTestId('tab-people').click();
   await admin.getByTestId('person-card').first().click();
-  const portraits = admin.getByTestId('person-photo').getByRole('button');
+  const personPhotos = admin.getByTestId('person-photo');
+  await personPhotos.first().getByRole('button', { name: /^Enlarge / }).click();
+  const preview = admin.getByRole('dialog', { name: 'Photo viewer' });
+  await preview.getByRole('button', { name: 'Close' }).click();
+  await expect(admin.getByRole('button', { name: 'Add to share folder' })).toBeDisabled();
+  const portraits = personPhotos.locator('button[aria-pressed]');
   await portraits.first().waitFor();
   const different = portraits.filter({ hasNot: admin.getByAltText(firstName!, { exact: true }) }).first();
   await different.click();

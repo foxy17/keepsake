@@ -79,6 +79,10 @@ test('one and five picks download separately, six arrive in one ZIP', async ({ p
       if (count > 1) {
         const sheet = page.getByRole('dialog', { name: 'Separate downloads' });
         await expect(sheet.getByRole('link')).toHaveCount(count);
+        await sheet.getByRole('button', { name: 'View photo 2' }).click();
+        const preview = page.getByRole('dialog', { name: 'Photo viewer' });
+        await expect(preview.getByRole('button', { name: 'Zoom' })).toBeEnabled();
+        await preview.getByRole('button', { name: 'Close' }).click();
         const retry = page.waitForEvent('download');
         await sheet.getByRole('link', { name: 'Download photo 2' }).click();
         expect((await retry).suggestedFilename()).toBe(names[1]);
@@ -148,10 +152,12 @@ test('enlarging and browsing preserves photo selection and returns to the enclos
   await page.getByTestId('tab-photos').click();
   const tiles = page.getByTestId('admin-photo');
   const first = tiles.first();
+  await expect(first.getByTestId('photo-toggle')).toHaveText('Hide');
   await first.locator('.photo-select').click();
   const expand = first.getByRole('button', { name: /^Enlarge / });
   await expand.click();
   const viewer = page.getByRole('dialog', { name: 'Photo viewer' });
+  await expect(viewer.getByRole('button', { name: 'Close' })).toBeInViewport({ ratio: 1 });
   const img = viewer.getByRole('img');
   await expect(img).toHaveAttribute('src', /\/preview$/);
   await viewer.getByRole('button', { name: 'Zoom' }).click();
@@ -167,6 +173,7 @@ test('enlarging and browsing preserves photo selection and returns to the enclos
   await page.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);
   await expect(expand).toBeFocused();
+  await expect(first).toHaveAttribute('data-excluded', 'false');
   await expect(page.getByTestId('photos-selected')).toHaveText('1 selected');
 
   await first.getByTestId('photo-analysis').click();
@@ -175,4 +182,23 @@ test('enlarging and browsing preserves photo selection and returns to the enclos
   await viewer.getByRole('button', { name: 'Close' }).click();
   await expect(analysis).toBeVisible();
   await expect(analysis.getByRole('button', { name: /^Enlarge / })).toBeFocused();
+});
+
+test('the guest eye zooms without changing picks or revealing the wrong photo', async ({ page }) => {
+  await enter(page, 'sample');
+  const tiles = page.getByTestId('photo-tile');
+  await page.getByTestId('select-toggle').tap();
+  await tiles.first().tap();
+  await page.getByTestId('photo-preview').nth(1).tap();
+  const img = page.locator('.viewer-img');
+  const second = await tiles.nth(1).getAttribute('data-photo-id');
+  await expect(img).toHaveAttribute('src', new RegExp('/photos/' + second + '/preview'));
+  const zoom = page.getByTestId('viewer-zoom');
+  await zoom.tap();
+  await expect.poll(() => img.evaluate(el => el.clientWidth)).toBeGreaterThan(320);
+  await zoom.tap();
+  await expect.poll(() => img.evaluate(el => el.clientWidth)).toBeLessThanOrEqual(320);
+  await page.getByTestId('viewer-close').tap();
+  await expect(tiles.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(tiles.nth(1)).toHaveAttribute('aria-pressed', 'false');
 });
