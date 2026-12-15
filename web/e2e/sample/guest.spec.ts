@@ -8,10 +8,11 @@ async function enter(page: Page, slug: string) {
   await page.getByTestId('enter-submit').click();
 }
 
-test('a lost final confirmation and one interrupted transfer leave 50 distinct receipts', async ({ page }) => {
+test('a lost final confirmation and one interrupted transfer leave 50 distinct receipts', async ({ page, browser, baseURL }) => {
   await enter(page, 'empty');
   await page.getByRole('navigation', { name: 'Gallery' }).getByRole('button', { name: 'Upload' }).click();
   await expect(page.getByTestId('upload-allowance')).toContainText('50 remaining');
+  await expect(page.getByTestId('upload-allowance')).toContainText(/JPEG or PNG .*Up to \d+ MB each/);
   const attempts: string[] = [];
   await page.route('**/api/uploads', async (route) => {
     const req = route.request();
@@ -43,6 +44,16 @@ test('a lost final confirmation and one interrupted transfer leave 50 distinct r
   await page.reload();
   await page.getByTestId('empty-upload').click();
   await expect(page.getByText('Received · Pending approval')).toHaveCount(50);
+  const other = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
+  try {
+    await enter(other, 'empty');
+    await other.getByTestId('empty-upload').click();
+    await expect(other.getByTestId('upload-allowance')).toContainText('50 remaining');
+    await expect(other.getByText('Received · Pending approval')).toHaveCount(0);
+    expect((await (await other.request.get('/e/empty/api/uploads')).json()).receipts ?? []).toEqual([]);
+  } finally {
+    await other.close();
+  }
 });
 
 test('one and five picks download separately, six arrive in one ZIP', async ({ page }) => {
