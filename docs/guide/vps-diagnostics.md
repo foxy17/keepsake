@@ -29,7 +29,7 @@ docker compose logs --tail 50 photofinder
 | Symptom | Check | Next step |
 |---|---|---|
 | Docker cannot connect | `docker info` | Check daemon status and user permissions. A Docker socket grants host control. |
-| No matching image or exec format error | `uname -m`, `docker buildx imagetools inspect ghcr.io/foxy17/keepsake:0.4.3` | Use a 64-bit Linux host. Remove a forced platform and pull the native image. |
+| No matching image or exec format error | `uname -m`, `docker buildx imagetools inspect ghcr.io/foxy17/keepsake:0.4.4` | Use a 64-bit Linux host. Remove a forced platform and pull the native image. |
 | Restart loop, exit 137 | `docker stats --no-stream`, `free -h`, `docker inspect -f '{{.State.OOMKilled}}' "$(docker compose ps -aq photofinder)"` | If the kernel killed the process, try gallery-only mode and check container limits. Exit 137 alone does not prove an OOM kill. |
 | Cannot open database | `ls -ldn data photos`, `df -h`, `df -i` | Check free space, inodes and UID 1000 access. A read-only SQLite directory cannot store its journal. Check SELinux audit logs on enforcing hosts. |
 | Health check fails | `docker compose logs --tail 50 photofinder` | Check mount paths and port conflicts. Use `ss -lnt` to see occupied ports. |
