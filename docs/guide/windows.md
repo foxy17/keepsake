@@ -23,7 +23,7 @@ The dashboard normally opens at <http://localhost:8470/admin/>. That address wor
 ## Make a test event
 
 1. Put a few photos you have permission to share in a new folder, for example `D:\Photos\Test`. Include one clear portrait and a group photo.
-2. In **Events**, enter a name. Choose **Browse folders…**, open the folder and select **Use this folder**. You can also paste a path from File Explorer. Keepsake includes subfolders.
+2. In **Events**, choose **New event** if you already have an album. Enter a name. Choose **Browse folders…**, open the folder and select **Use this folder**. You can also paste a path from File Explorer. Keepsake includes subfolders.
 3. Enter an optional guest password and choose **Create event**. If you leave it blank, anyone with the link can enter an open event.
 4. Open **Indexing → Start indexing**. The first model download needs about 280 MB. Wait for indexing to finish, check any skipped files, then open **Photos**.
 5. Select a single shared photo and choose **Set as event banner**. Anyone opening the invitation can see this image before entering a password.

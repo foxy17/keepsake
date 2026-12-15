@@ -153,6 +153,7 @@ describe('events', () => {
       folders,
       state: async () => ({ can_browse_folders: true, can_pick_folder: false, needs_setup: false, authenticated: true, version: '0.4.0' }),
     }));
+    fireEvent.click(await screen.findByTestId('new-event'));
     const input = await screen.findByTestId<HTMLInputElement>('event-create-folder');
     expect(screen.queryByRole('button', { name: 'Windows picker…' })).toBeNull();
     fireEvent.input(input, { target: { value: '/missing' } });
@@ -169,6 +170,7 @@ describe('events', () => {
   it('keeps the current photo path when the Windows picker is cancelled', async () => {
     const pickFolder = vi.fn().mockResolvedValueOnce('D:\\Photos\\Party').mockResolvedValueOnce(null);
     show(mockAdminApi({ pickFolder }));
+    fireEvent.click(await screen.findByTestId('new-event'));
     const input = await screen.findByTestId<HTMLInputElement>('event-create-folder');
     fireEvent.click(screen.getByRole('button', { name: 'Windows picker…' }));
     await waitFor(() => expect(input.value).toBe('D:\\Photos\\Party'));
@@ -182,7 +184,7 @@ describe('events', () => {
     const api = mockAdminApi();
     const create = vi.spyOn(api, 'createEvent');
     show(api);
-    await screen.findAllByTestId('event-card');
+    fireEvent.click(await screen.findByTestId('new-event'));
     fireEvent.input(screen.getByTestId('event-create-name'), { target: { value: 'Mehndi Afternoon' } });
     fireEvent.input(screen.getByLabelText('Photo folder on this computer'), { target: { value: 'D:\\Photos\\Mehndi' } });
     if (password) fireEvent.input(screen.getByTestId('event-create-password'), { target: { value: password } });
@@ -201,7 +203,7 @@ describe('events', () => {
       },
     });
     show(api);
-    await screen.findAllByTestId('event-card');
+    fireEvent.click(await screen.findByTestId('new-event'));
     fireEvent.input(screen.getByTestId('event-create-name'), { target: { value: 'Mehndi' } });
     fireEvent.input(screen.getByTestId('event-create-folder'), { target: { value: 'Z:\\nowhere' } });
     fireEvent.input(screen.getByTestId('event-create-password'), { target: { value: 'henna' } });
@@ -644,6 +646,23 @@ describe('photos', () => {
     await api.setExclusion(1, { excluded: true, photo_ids: [5, 9], folder: null });
     show(api, '#/events/1');
     await waitFor(() => expect(document.querySelector('.page-head p')?.textContent).toContain('4 guests · 2 not shared'));
+  });
+
+  it('edits highlights from Photos without losing the current selection', async () => {
+    const api = mockAdminApi();
+    show(api, '#/events/1');
+    await openTab('photos');
+    const tiles = await screen.findAllByTestId('admin-photo');
+    fireEvent.click(tiles[1]);
+    fireEvent.click(screen.getByTestId('edit-highlights'));
+    const [pick] = await screen.findAllByTestId('highlight-option');
+    fireEvent.click(pick);
+    fireEvent.click(screen.getByText('Save and enable'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await api.highlights(1)).toEqual({ enabled: true, ids: [Number(pick.dataset.photoId)] });
+    expect(screen.getByTestId('photos-selected').textContent).toContain('1 selected');
+    await openTab('settings');
+    expect(await screen.findByText('Edit highlights (1)')).toBeTruthy();
   });
 
   it('keeps the highlight selection when the owner hides the tab', async () => {

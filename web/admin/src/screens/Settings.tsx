@@ -3,6 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useContext, useState } from 'preact/hooks';
 import { ModelsContext, errorText, useApi, usePoll } from '../api';
 import { SaveNote, useSaveFeedback } from '../components/EventSettings';
+import { SettingsNav } from '../components/SettingsNav';
 import { Appearance } from '../components/Appearance';
 import { ExtraModels } from '../components/ExtraModels';
 import { DASHBOARD_THEME_KEY, dashboardTheme } from '../lib/theme';
@@ -66,134 +67,145 @@ export function Settings({ version, refreshModels }: { version: string; refreshM
         <p class="muted">These apply to all events. Each event has its own Event settings tab.</p>
       </div>
 
-      <Appearance scope="dashboard" value={theme} onChange={(next) => {
-        document.documentElement.dataset.theme = next;
-        setTheme(next);
-        try {
-          localStorage.setItem(DASHBOARD_THEME_KEY, next);
-          show({ key: 'theme', ok: true, text: 'Dashboard theme saved.' });
-        } catch {
-          show({ key: 'theme', ok: false, text: 'Theme applied for this visit. Browser storage is unavailable.' });
-        }
-      }}>
-        <SaveNote fb={fb} k="theme" />
-      </Appearance>
+      <div class="settings-layout">
+        <SettingsNav sections={[
+          ['app-theme', 'Appearance'],
+          ['computer', 'This computer'],
+          ...(processing ? [['recognition', 'Face recognition'] as const] : []),
+          ['security', 'Security'],
+        ]} />
+        <div class="settings-content">
+          <div id="app-theme" tabIndex={-1}>
+            <Appearance scope="dashboard" value={theme} onChange={(next) => {
+              document.documentElement.dataset.theme = next;
+              setTheme(next);
+              try {
+                localStorage.setItem(DASHBOARD_THEME_KEY, next);
+                show({ key: 'theme', ok: true, text: 'Dashboard theme saved.' });
+              } catch {
+                show({ key: 'theme', ok: false, text: 'Theme applied for this visit. Browser storage is unavailable.' });
+              }
+            }}>
+              <SaveNote fb={fb} k="theme" />
+            </Appearance>
+          </div>
 
-      <section class="card">
-        <h2>This computer</h2>
-        {s.start_with_windows !== undefined && (
-          <Toggle
-            testid="settings-startup"
-            label="Start Keepsake when I sign in to Windows"
-            hint="Runs in the system tray without opening a browser. Use the tray icon to open the dashboard or quit."
-            checked={s.start_with_windows}
-            disabled={busy}
-            note={<SaveNote fb={fb} k="startup" />}
-            onChange={(start_with_windows, restore) =>
-              patch({ start_with_windows }, 'startup', start_with_windows ? 'Keepsake will start at sign-in.' : 'Automatic startup is off.', restore)}
-          />
-        )}
-        {busy && <p role="status">{pending === 'startup' ? 'Saving…' : pending === 'port' ? 'Checking both ports…' : pending === 'expose' ? 'Saving…' : 'Preparing face recognition. This may download model files. Current jobs can continue.'}</p>}
-        <div class="two-col">
-          <NumberField
-            label="Port"
-            testid="settings-port"
-            value={s.port}
-            min={1024}
-            max={65534}
-            disabled={busy || s.port_locked}
-            hint={s.port_locked
-              ? 'Ports are set by the launch command or deployment. Change them there.'
-              : `Guests use port ${s.port + 1}. Changing ports moves both addresses immediately. Stop any temporary public link first.`}
-            note={<SaveNote fb={fb} k="port" />}
-            onCommit={(port, restore) => patch({ port }, 'port', `Dashboard moved to port ${port}. Guests use ${port + 1}.`, restore)}
-          />
-          {processing && <NumberField
-            label="Photos indexed at once (CPU threads)"
-            testid="settings-threads"
-            disabled={busy}
-            value={s.index_threads}
-            min={1}
-            max={64}
-            hint="New jobs use this setting. More threads use more CPU and memory."
-            note={<SaveNote fb={fb} k="threads" />}
-            onCommit={(index_threads, restore) => patch({ index_threads }, 'threads', 'Indexing speed updated.', restore)}
-          />}
-        </div>
-        <div class="field">
-          <label>
-            <span>Data folder</span>
-            <input class="mono" data-testid="settings-data-dir" value={s.data_dir} readOnly />
-          </label>
-          <small class="hint">Where {APP_NAME} keeps its index, thumbnails and logs. Your original photos are never stored here.</small>
-        </div>
-      </section>
+          <section class="card" id="computer" tabIndex={-1}>
+            <h2>This computer</h2>
+            {s.start_with_windows !== undefined && (
+              <Toggle
+                testid="settings-startup"
+                label="Start Keepsake when I sign in to Windows"
+                hint="Runs in the system tray without opening a browser. Use the tray icon to open the dashboard or quit."
+                checked={s.start_with_windows}
+                disabled={busy}
+                note={<SaveNote fb={fb} k="startup" />}
+                onChange={(start_with_windows, restore) =>
+                  patch({ start_with_windows }, 'startup', start_with_windows ? 'Keepsake will start at sign-in.' : 'Automatic startup is off.', restore)}
+              />
+            )}
+            {busy && <p role="status">{pending === 'startup' ? 'Saving…' : pending === 'port' ? 'Checking both ports…' : pending === 'expose' ? 'Saving…' : 'Preparing face recognition. This may download model files. Current jobs can continue.'}</p>}
+            <div class="two-col">
+              <NumberField
+                label="Port"
+                testid="settings-port"
+                value={s.port}
+                min={1024}
+                max={65534}
+                disabled={busy || s.port_locked}
+                hint={s.port_locked
+                  ? 'Ports are set by the launch command or deployment. Change them there.'
+                  : `Guests use port ${s.port + 1}. Changing ports moves both addresses immediately. Stop any temporary public link first.`}
+                note={<SaveNote fb={fb} k="port" />}
+                onCommit={(port, restore) => patch({ port }, 'port', `Dashboard moved to port ${port}. Guests use ${port + 1}.`, restore)}
+              />
+              {processing && <NumberField
+                label="Photos indexed at once (CPU threads)"
+                testid="settings-threads"
+                disabled={busy}
+                value={s.index_threads}
+                min={1}
+                max={64}
+                hint="New jobs use this setting. More threads use more CPU and memory."
+                note={<SaveNote fb={fb} k="threads" />}
+                onCommit={(index_threads, restore) => patch({ index_threads }, 'threads', 'Indexing speed updated.', restore)}
+              />}
+            </div>
+            <div class="field">
+              <label>
+                <span>Data folder</span>
+                <input class="mono" data-testid="settings-data-dir" value={s.data_dir} readOnly />
+              </label>
+              <small class="hint">Where {APP_NAME} keeps its index, previews, guest uploads, Google Drive imports and logs.</small>
+            </div>
+          </section>
 
-      {processing && <section class="card">
-        <h2>Face recognition</h2>
-        <div class="field">
-          {models?.state === 'error' && (
-            <button class="btn" disabled={busy} onClick={() => patch({ detector_model: s.detector_model }, 'detector', 'Face recognition ready.')}>
-              Retry face recognition
-            </button>
-          )}
-          <label>
-            <span>Face finder</span>
-            <select
-              data-testid="settings-detector"
+          {processing && <section class="card" id="recognition" tabIndex={-1}>
+            <h2>Face recognition</h2>
+            <div class="field">
+              {models?.state === 'error' && (
+                <button class="btn" disabled={busy} onClick={() => patch({ detector_model: s.detector_model }, 'detector', 'Face recognition ready.')}>
+                  Retry face recognition
+                </button>
+              )}
+              <label>
+                <span>Face finder</span>
+                <select
+                  data-testid="settings-detector"
+                  disabled={busy}
+                  value={s.detector_model}
+                  onChange={(e) => {
+                    const el = e.currentTarget;
+                    const was = s.detector_model;
+                    void patch({ detector_model: el.value as DetectorModel }, 'detector', 'Face finder updated.', () => (el.value = was));
+                  }}
+                >
+                  <option value="scrfd_10g">Most accurate (finds small and distant faces)</option>
+                  <option value="scrfd_2_5g">Faster (good for close-up photos)</option>
+                </select>
+              </label>
+              <small class="hint">New jobs use this face finder. Running jobs and existing matches stay unchanged.</small>
+              <SaveNote fb={fb} k="detector" />
+            </div>
+            <Toggle
+              testid="settings-directml"
+              checked={s.use_directml}
+              label="Use the graphics card (DirectML)"
+              hint={
+                models?.provider
+                  ? `Faster indexing on most Windows PCs. Currently running on: ${models.provider}.`
+                  : 'Faster indexing on most Windows PCs. Falls back to the CPU if the graphics card is not supported.'
+              }
               disabled={busy}
-              value={s.detector_model}
-              onChange={(e) => {
-                const el = e.currentTarget;
-                const was = s.detector_model;
-                void patch({ detector_model: el.value as DetectorModel }, 'detector', 'Face finder updated.', () => (el.value = was));
-              }}
-            >
-              <option value="scrfd_10g">Most accurate (finds small and distant faces)</option>
-              <option value="scrfd_2_5g">Faster (good for close-up photos)</option>
-            </select>
-          </label>
-          <small class="hint">New jobs use this face finder. Running jobs and existing matches stay unchanged.</small>
-          <SaveNote fb={fb} k="detector" />
+              note={<SaveNote fb={fb} k="directml" />}
+              onChange={(use_directml, restore) => patch({ use_directml }, 'directml', 'Graphics setting applied.', restore)}
+            />
+            <ExtraModels settings={s} disabled={busy} onChange={settings.reload} />
+          </section>}
+
+          <section class="card" id="security" tabIndex={-1}>
+            <h2>Security</h2>
+            <Toggle
+              testid="settings-expose-admin"
+              disabled={busy}
+              checked={s.expose_admin}
+              label="Allow opening this dashboard through the public link"
+              hint="Off is safest: the dashboard then only opens on this computer. When on, it still asks for the admin password. Applies as soon as it is saved."
+              note={<SaveNote fb={fb} k="expose" />}
+              onChange={(expose_admin, restore) =>
+                patch(
+                  { expose_admin },
+                  'expose',
+                  expose_admin ? 'Saved. The dashboard opens through the public link now.' : 'Saved. The dashboard only opens on this computer now.',
+                  restore,
+                )
+              }
+            />
+            <hr />
+            <AdminPassword />
+          </section>
         </div>
-        <Toggle
-          testid="settings-directml"
-          checked={s.use_directml}
-          label="Use the graphics card (DirectML)"
-          hint={
-            models?.provider
-              ? `Faster indexing on most Windows PCs. Currently running on: ${models.provider}.`
-              : 'Faster indexing on most Windows PCs. Falls back to the CPU if the graphics card is not supported.'
-          }
-          disabled={busy}
-          note={<SaveNote fb={fb} k="directml" />}
-          onChange={(use_directml, restore) => patch({ use_directml }, 'directml', 'Graphics setting applied.', restore)}
-        />
-        <ExtraModels settings={s} disabled={busy} onChange={settings.reload} />
-      </section>}
-
-      <section class="card">
-        <h2>Security</h2>
-        <Toggle
-          testid="settings-expose-admin"
-          disabled={busy}
-          checked={s.expose_admin}
-          label="Allow opening this dashboard through the public link"
-          hint="Off is safest: the dashboard then only opens on this computer. When on, it still asks for the admin password. Applies as soon as it is saved."
-          note={<SaveNote fb={fb} k="expose" />}
-          onChange={(expose_admin, restore) =>
-            patch(
-              { expose_admin },
-              'expose',
-              expose_admin ? 'Saved. The dashboard opens through the public link now.' : 'Saved. The dashboard only opens on this computer now.',
-              restore,
-            )
-          }
-        />
-        <hr />
-        <AdminPassword />
-      </section>
-
+      </div>
       <p class="faint small">
         {APP_NAME} {version}
       </p>

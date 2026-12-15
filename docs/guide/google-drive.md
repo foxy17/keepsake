@@ -2,7 +2,7 @@
 
 [All guides](../index.md) · [Hosting an event](hosting-an-event.md) · [Backups](backup.md)
 
-On the computer that indexes your photos, open **Create an event → Google Drive**. For an existing event, open **Event settings → Event details → Google Drive**. Choose a connection.
+On the computer that indexes your photos, choose **New event → Google Drive**. The form opens automatically for your first event. For an existing event, open **Event settings → Event details → Google Drive**. Choose a connection.
 
 | Connection | Choose it when | Where originals live |
 | --- | --- | --- |

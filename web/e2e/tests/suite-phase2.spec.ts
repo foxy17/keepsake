@@ -395,6 +395,9 @@ test('phase two: the event is indexed and its people are grouped', async () => {
   }
 
   await admin.goto('/admin/#/events');
+  const create = admin.getByTestId('new-event');
+  await expect(create.or(admin.getByTestId('event-create-name').filter({ visible: true }))).toBeVisible();
+  if (await create.isVisible()) await create.click();
   await admin.getByTestId('event-create-name').fill(EVENT_NAME);
   await admin.getByTestId('event-create-folder').fill(photoDir);
   await admin.getByTestId('event-create-password').fill(EVENT_PASSWORD);

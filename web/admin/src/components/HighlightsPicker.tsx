@@ -1,24 +1,49 @@
-import type { EventAdmin, HighlightPhoto, HighlightSearch } from '@photofinder/shared';
+import type { EventAdmin, Highlights, HighlightPhoto, HighlightSearch } from '@photofinder/shared';
 import { Dialog, Icon } from '@photofinder/shared/navigation';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
 import { takenLine } from './AnalysisPanel';
 import './HighlightsPicker.css';
 
-export function HighlightsPicker({ event, onPublish }: { event: EventAdmin; onPublish(enabled: boolean): void }) {
+interface PickerProps {
+  event: EventAdmin;
+  shortcut?: boolean;
+  addIds?: number[];
+  onPublish(enabled: boolean): void;
+}
+
+export function HighlightsPicker({ event, onPublish, shortcut = false, addIds }: PickerProps) {
   const api = useApi();
-  const saved = usePoll(() => api.highlights(event.id), () => null, [api, event.id]);
+  const [picks, setPicks] = useState<Highlights>();
+  const adding = addIds !== undefined;
+  const [opening, setOpening] = useState(false);
   const [draft, setDraft] = useState<Set<number> | null>(null);
   const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState('');
-  const picks = saved.data;
+  useEffect(() => {
+    if (!shortcut) void load(false);
+  }, [api, event.id, shortcut]);
+
+  async function load(open: boolean) {
+    setOpening(true);
+    setError('');
+    try {
+      const latest = await api.highlights(event.id);
+      setPicks(latest);
+      if (open) setDraft(new Set([...latest.ids, ...(addIds ?? [])]));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setOpening(false);
+    }
+  }
 
   async function save(enabled: boolean, ids: number[]) {
     setPending(enabled);
     setError('');
     try {
       const result = await api.saveHighlights(event.id, { enabled, ids });
-      saved.set(result);
+      setPicks(result);
       onPublish(result.enabled && result.ids.length > 0);
       setDraft(null);
     } catch (e) {
@@ -34,11 +59,31 @@ export function HighlightsPicker({ event, onPublish }: { event: EventAdmin; onPu
     setDraft(next);
   }
 
+  const editor = draft && picks && (
+    <HighlightBrowser startInReview={adding} event={event} draft={draft} enabled={picks.enabled} busy={pending !== null} error={error}
+      toggle={toggle} save={() => void save(true, [...draft])} cancel={() => { setDraft(null); setError(''); }} />
+  );
+
+  if (shortcut) return (
+    <div class="highlight-shortcut">
+      <button type="button" class={adding ? 'btn small primary' : 'btn primary'} data-testid={adding ? 'add-highlights' : 'edit-highlights'}
+        aria-haspopup="dialog" aria-disabled={opening} onClick={e => {
+          if (opening) return;
+          e.currentTarget.focus();
+          void load(true);
+        }}>
+        <Icon name="star" />{opening ? 'Loading…' : adding ? 'Add to highlights' : 'Edit highlights'}
+      </button>
+      {editor}
+      {!draft && error && <p role="alert" class="error">{error}</p>}
+    </div>
+  );
+
   return (
-    <section class="card" aria-labelledby="highlights-title">
+    <section class="card highlight-settings" aria-labelledby="highlights-title">
       <h2 id="highlights-title">Highlights</h2>
       <p class="muted small">Guests can see your picks even when All photos is off.</p>
-      {saved.error && <button type="button" class="btn small" onClick={saved.reload}>Retry loading highlights</button>}
+      {!picks && error && <button type="button" class="btn small" onClick={() => load(false)}>Retry loading highlights</button>}
       {picks && (
         <fieldset disabled={pending !== null} class="highlight-controls">
           <label class="row">
@@ -49,21 +94,20 @@ export function HighlightsPicker({ event, onPublish }: { event: EventAdmin; onPu
               }} />
             Show highlights
           </label>
-          <button type="button" class="btn small" onClick={() => setDraft(new Set(picks.ids))}>
+          <button type="button" class="btn primary" aria-haspopup="dialog" onClick={() => setDraft(new Set(picks.ids))}>
+            <Icon name="star" />
             {picks.ids.length ? 'Edit highlights (' + picks.ids.length + ')' : 'Choose photos'}
           </button>
         </fieldset>
       )}
-      {draft && picks && (
-        <HighlightBrowser event={event} draft={draft} enabled={picks.enabled} busy={pending !== null} error={error}
-          toggle={toggle} save={() => void save(true, [...draft])} cancel={() => { setDraft(null); setError(''); }} />
-      )}
+      {editor}
       {!draft && error && <p role="alert" class="error">{error}</p>}
     </section>
   );
 }
 
 interface BrowserProps {
+  startInReview: boolean;
   event: EventAdmin;
   draft: Set<number>;
   enabled: boolean;
@@ -92,13 +136,13 @@ function photoTime(photo: HighlightPhoto) {
   return stamp + (photo.taken_exif ? ' · Camera' : ' · File');
 }
 
-function HighlightBrowser({ event, draft, enabled, busy, error, toggle, cancel, save }: BrowserProps) {
+function HighlightBrowser({ startInReview, event, draft, enabled, busy, error, toggle, cancel, save }: BrowserProps) {
   const api = useApi();
   const [filters, setFilters] = useState(emptyFilters);
   const [term, setTerm] = useState('');
   const [timeOpen, setTimeOpen] = useState(false);
   const [offset, setOffset] = useState(0);
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState(startInReview);
   const [index, setIndex] = useState<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);

@@ -22,6 +22,7 @@ describe('Google Drive folders', () => {
     const create = vi.spyOn(api, 'createEvent');
     const start = vi.spyOn(api, 'driveImport');
     render(<App api={api} />);
+    fireEvent.click(await screen.findByTestId('new-event'));
     const folder = await screen.findByTestId<HTMLInputElement>('event-create-folder');
     fireEvent.input(screen.getByTestId('event-create-name'), { target: { value: 'Wedding' } });
     fireEvent.input(folder, { target: { value: '/original' } });

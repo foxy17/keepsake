@@ -208,6 +208,9 @@ test('phase one: the event is indexed and a guest is in', async () => {
   }
 
   await admin.goto('/admin/#/events');
+  const create = admin.getByTestId('new-event');
+  await expect(create.or(admin.getByTestId('event-create-name').filter({ visible: true }))).toBeVisible();
+  if (await create.isVisible()) await create.click();
   await admin.getByTestId('event-create-name').fill(EVENT_NAME);
   await admin.getByTestId('event-create-folder').fill(photoDir);
   await admin.getByTestId('event-create-password').fill(EVENT_PASSWORD);
@@ -518,6 +521,7 @@ test('analysis: the extra models switch on and Analyse photos fills the panel', 
   await admin.getByTestId('tab-photos').click();
   await admin.getByTestId('photos-folder').selectOption(BURST_DIR);
   await expect(admin.getByTestId('admin-photo')).toHaveCount(3);
+  await admin.getByTestId('admin-photo').first().hover();
   await admin.getByTestId('admin-photo').first().getByTestId('photo-analysis').click();
   const panel = admin.getByTestId('analysis-panel');
   await expect(panel.getByTestId('analysis-photo')).toBeVisible();
@@ -557,6 +561,7 @@ test('analysis: a burst shows in the panel', async () => {
   await admin.getByTestId('photos-filter').selectOption('all');
   await admin.getByTestId('photos-folder').selectOption(BURST_DIR);
   await expect(admin.getByTestId('admin-photo')).toHaveCount(3);
+  await admin.getByTestId('admin-photo').first().hover();
   await admin.getByTestId('admin-photo').first().getByTestId('photo-analysis').click();
   const panel = admin.getByTestId('analysis-panel');
   const frames = panel.getByTestId('burst-frame');

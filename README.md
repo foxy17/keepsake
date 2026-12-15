@@ -18,7 +18,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**New in v0.4.5** · [Find your photos from the phone bar](docs/guide/guest.md), [share family albums by selfie](docs/guide/people-and-families.md#create-a-family-from-people) and [show the event cover in link previews](docs/guide/sharing-links.md#link-previews).
+**New in v0.4.6** · [Edit highlights](docs/guide/hosting-an-event.md#choose-highlights) from the event header, add picks directly from Photos and [jump to settings by task](docs/guide/hosting-an-event.md#find-event-settings).
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models
@@ -29,7 +29,8 @@ to non-commercial research under its published terms.
 1. Download the Windows x64 EXE from [Releases](https://github.com/foxy17/keepsake/releases).
    Open it and set a private admin password. The dashboard normally opens at
    <http://localhost:8470/admin/>.
-2. In **Events**, enter a name and choose a photo folder. Use a small test folder
+2. In **Events**, choose **New event**. The form opens automatically for your first event.
+   Enter a name and choose a photo folder. Use a small test folder
    first. Set a guest password if you want one, then choose **Create event**.
 3. Open the event and choose **Indexing → Start indexing**. On first use, the full
    app downloads about 280 MB of models. It reads JPEG, PNG and supported HEIC/HEIF files.

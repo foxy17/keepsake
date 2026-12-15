@@ -24,6 +24,7 @@ const CLEANUP: [CleanupMode, string][] = [
 ];
 
 export interface FeatureSettingsProps {
+  group: 'guest' | 'processing';
   event: EventAdmin;
   patch: Patch;
   fb: SaveFeedback | null;
@@ -32,7 +33,7 @@ export interface FeatureSettingsProps {
 type Save = (p: EventFeaturesPatch, key: string, ok: string) => Promise<boolean>;
 
 /** The event's settings for link expiry, photo analysis, people and guest uploads. */
-export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
+export function FeatureSettings({ event, patch, fb, group }: FeatureSettingsProps) {
   const galleryOnly = useContext(ModelsContext)?.state === 'gallery_only';
   // Values being saved, shown until the reply so a re-render meanwhile can't flip a control back.
   const [pending, setPending] = useState<EventFeaturesPatch>({});
@@ -49,10 +50,10 @@ export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
     return done;
   };
 
-  return (
+  if (group === 'guest') return (
     <>
       <section class="card" aria-labelledby="access-heading">
-        <h2 id="access-heading">Access</h2>
+        <h2 id="access-heading">Link and download deadlines</h2>
         <p class="muted small">Times are in this computer's time zone. A time in the past closes it at once.</p>
         <TimeField
           id="expires-at"
@@ -73,6 +74,51 @@ export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
         />
       </section>
 
+      <section class="card" aria-labelledby="uploads-heading">
+        <h2 id="uploads-heading">Guest uploads</h2>
+        <Switch
+          id="uploads-enabled"
+          label="Guests can add photos"
+          checked={f.uploads_enabled}
+          fb={fb}
+          onSave={(v) => save({ uploads_enabled: v }, 'uploads-enabled', v ? 'Guests can now add photos.' : 'Guest uploads are off.')}
+        />
+        {f.uploads_enabled && (
+          <>
+            <div class="two-col">
+              <NumberField
+                id="upload-max-count"
+                label="Uploads per guest"
+                value={f.upload_max_count}
+                fb={fb}
+                onSave={(n) => save({ upload_max_count: n }, 'upload-max-count', 'Upload limit saved.')}
+              />
+              <NumberField
+                id="upload-max-mb"
+                label="Max upload size (MB)"
+                value={f.upload_max_mb}
+                fb={fb}
+                onSave={(n) => save({ upload_max_mb: n }, 'upload-max-mb', 'Upload size limit saved.')}
+              />
+            </div>
+            <TimeField
+              id="uploads-until"
+              label="Uploads open until"
+              hint="Leave empty to keep them open as long as the link works."
+              value={f.uploads_until}
+              fb={fb}
+              onSave={(t) =>
+                save({ uploads_until: t }, 'uploads-until', t === null ? 'Uploads now stay open with the link.' : 'Upload end saved.')
+              }
+            />
+          </>
+        )}
+      </section>
+    </>
+  );
+
+  return (
+    <>
       <section class="card" aria-labelledby="analysis-heading">
         <h2 id="analysis-heading">Photo analysis</h2>
         {!galleryOnly && <RatioSlider value={f.bg_face_ratio} fb={fb} save={save} />}
@@ -168,47 +214,6 @@ export function FeatureSettings({ event, patch, fb }: FeatureSettingsProps) {
           />
         </section>
       )}
-
-      <section class="card" aria-labelledby="uploads-heading">
-        <h2 id="uploads-heading">Guest uploads</h2>
-        <Switch
-          id="uploads-enabled"
-          label="Guests can add photos"
-          checked={f.uploads_enabled}
-          fb={fb}
-          onSave={(v) => save({ uploads_enabled: v }, 'uploads-enabled', v ? 'Guests can now add photos.' : 'Guest uploads are off.')}
-        />
-        {f.uploads_enabled && (
-          <>
-            <div class="two-col">
-              <NumberField
-                id="upload-max-count"
-                label="Uploads per guest"
-                value={f.upload_max_count}
-                fb={fb}
-                onSave={(n) => save({ upload_max_count: n }, 'upload-max-count', 'Upload limit saved.')}
-              />
-              <NumberField
-                id="upload-max-mb"
-                label="Max upload size (MB)"
-                value={f.upload_max_mb}
-                fb={fb}
-                onSave={(n) => save({ upload_max_mb: n }, 'upload-max-mb', 'Upload size limit saved.')}
-              />
-            </div>
-            <TimeField
-              id="uploads-until"
-              label="Uploads open until"
-              hint="Leave empty to keep them open as long as the link works."
-              value={f.uploads_until}
-              fb={fb}
-              onSave={(t) =>
-                save({ uploads_until: t }, 'uploads-until', t === null ? 'Uploads now stay open with the link.' : 'Upload end saved.')
-              }
-            />
-          </>
-        )}
-      </section>
     </>
   );
 }

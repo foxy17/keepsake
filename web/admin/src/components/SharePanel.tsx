@@ -125,7 +125,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
     );
 
   return (
-    <div class="share">
+    <div class={origin ? 'share' : 'share local-sharing'}>
       <div class="card">
         <div class="row space">
           <div>
@@ -199,7 +199,6 @@ export function SharePanel({ event }: { event: EventAdmin }) {
       </div>
 
       {!origin && <div class="card"><GuestPreview event={event} kind="event" tunnel={t} href={guestLink('', event.slug)} /></div>}
-      <ShareFolders key={event.id} event={event} tunnel={t} />
       {origin && (
         <div class="share-grid">
           <div class="card">
@@ -246,6 +245,7 @@ export function SharePanel({ event }: { event: EventAdmin }) {
           </div>
         </div>
       )}
+      <ShareFolders key={event.id} event={event} tunnel={t} />
     </div>
   );
 }
