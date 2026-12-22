@@ -1,9 +1,44 @@
-"""MkDocs hook: the landing page is the site's home, and the guides index moves to /guide/."""
+"""MkDocs hook: the landing page is the site's home, and the guides index moves to /guide/.
+
+It also adds what search engines and assistants read: titles, descriptions, dates, structured data and llms-full.txt.
+"""
+import json
+import re
+import subprocess
+from datetime import date
+from html import unescape
 from pathlib import Path
 
+from mkdocs.exceptions import PluginError
 from mkdocs.structure.files import File
 
-LANDING = Path(__file__).parent / "landing"
+ROOT = Path(__file__).resolve().parents[1]
+LANDING = ROOT / "docs-site" / "landing"
+AUTHOR = {"@type": "Person", "name": "Arnav Chauhan", "url": "https://github.com/foxy17"}
+sources = {}  # Markdown by page, for llms-full.txt
+
+
+def git_dates():
+    """The first and latest commit day of each file, as {path: (first, latest)}."""
+    log = subprocess.run(
+        ["git", "-c", "core.quotepath=off", "log", "--format=@%cs", "--name-only", "--", "docs", "docs-site/landing"],
+        cwd=ROOT, capture_output=True, encoding="utf8",
+    ).stdout
+    dates, day = {}, None
+    for line in log.splitlines():
+        if line.startswith("@"):
+            day = line[1:]
+        elif line:
+            dates[line] = (day, dates[line][1] if line in dates else day)
+    return dates
+
+
+def on_config(config):
+    sources.clear()
+    config.extra["dates"] = dates = git_dates()
+    today = date.today().isoformat()
+    config.extra["home_updated"] = dates.get("docs-site/landing/index.html", (today, today))[1]
+    return config
 
 
 def on_files(files, config):
@@ -14,6 +49,67 @@ def on_files(files, config):
             name = path.relative_to(LANDING).as_posix()
             files.append(File(name, str(LANDING), config.site_dir, config.use_directory_urls))
     return files
+
+
+def on_page_markdown(markdown, page, config, files):
+    source = page.file.src_uri
+    title, description = config.extra["seo"].get(source, ("", ""))
+    if not title or not description:
+        raise PluginError(f"Add a search title and description for {source} under extra.seo in mkdocs.yml")
+    if len(title) > 60 or not 70 <= len(description) <= 160:
+        raise PluginError(f"{source}: the title is {len(title)} characters (60 at most), the description {len(description)} (70 to 160)")
+    today = date.today().isoformat()
+    page.meta["title_tag"], page.meta["description"] = title, description
+    page.meta["published"], page.update_date = config.extra["dates"].get(f"docs/{source}", (today, today))
+    sources[source] = (page.canonical_url, markdown)
+
+
+def questions(html):
+    """The question headings and their answers on the FAQ page."""
+    found = []
+    for heading, answer in re.findall(r"<h3[^>]*>(.*?)</h3>(.*?)(?=<h[23]|\Z)", html, re.S):
+        text = lambda part: " ".join(unescape(re.sub(r"<[^>]+>", " ", part)).split())
+        found.append({"@type": "Question", "name": text(heading), "acceptedAnswer": {"@type": "Answer", "text": re.sub(r" ([.,;:?])", r"\1", text(answer))}})
+    return found
+
+
+def on_page_context(context, page, config, nav):
+    home, url = config.site_url, page.canonical_url
+    crumbs = [("Keepsake", home), ("Guides", home + "guide/")]
+    if page.file.src_uri != "index.md":
+        crumbs.append((page.title, url))
+    faq = page.file.src_uri == "guide/faq.md"
+    article = {
+        "@type": "FAQPage" if faq else "TechArticle",
+        "@id": url,
+        "url": url,
+        "headline": page.meta["title_tag"],
+        "description": page.meta["description"],
+        "image": home + "img/share.jpg",
+        "inLanguage": "en",
+        "datePublished": page.meta["published"],
+        "dateModified": page.update_date,
+        "author": AUTHOR,
+        "isPartOf": {"@id": home + "#website"},
+        "about": {"@id": home + "#app"},
+    }
+    if faq:
+        article["mainEntity"] = questions(page.content)
+    trail = {"@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i, "name": name, "item": link} for i, (name, link) in enumerate(crumbs, 1)
+    ]}
+    data = json.dumps({"@context": "https://schema.org", "@graph": [article, trail]}, ensure_ascii=False)
+    context["structured_data"] = data.replace("<", "\\u003c")
+    day = date.fromisoformat(page.update_date)
+    context["updated"] = f"{day.day} {day:%B %Y}"
+    return context
+
+
+def on_post_build(config):
+    # The short index is docs/llms.txt. This is every guide in one file.
+    intro = (ROOT / "docs" / "llms.txt").read_text(encoding="utf8").split("\n## ")[0].strip()
+    guides = [f"<!-- {url} -->\n\n{text.strip()}" for url, text in sources.values()]
+    Path(config.site_dir, "llms-full.txt").write_text("\n\n---\n\n".join([intro, *guides]) + "\n", encoding="utf8")
 
 
 def on_serve(server, config, builder):

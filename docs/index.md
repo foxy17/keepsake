@@ -26,10 +26,14 @@
 | Move an indexed event to a small server | [Export for a VPS](guide/docker-and-vps.md#index-on-your-pc-serve-from-the-vps) |
 | Use one domain for the dashboard and gallery | [HTTPS setup](guide/docker-and-vps.md#one-domain-for-guests-and-the-dashboard) |
 
+## Still choosing?
+
+[How to share wedding photos with guests](guide/share-wedding-photos.md) · [Compare self-hosted apps](guide/compare.md) · [Kwikpic alternative](guide/kwikpic-alternative.md) · [Selfies and face data](guide/selfie-privacy.md)
+
 ## Project reference
 
 [Model terms](guide/model-licence.md) · [Commands](guide/command-line.md) · [Build and test](guide/building-from-source.md) · [Evaluation results](eval-baseline.md)
 
-[Product roadmap](roadmap.md) · [Community research](research.md) · [Plain-text index for agents](llms.txt)
+[Product roadmap](roadmap.md) · [Community research](research.md) · [Plain-text index for agents](llms.txt) · [Website privacy](privacy.md)
 
 The roadmap lists completed work and the remaining field tests.

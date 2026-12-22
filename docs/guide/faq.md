@@ -16,7 +16,7 @@ Ask the host for a [personal or family link](people-and-families.md#sharing-a-pe
 
 Your browser sends it to the server running Keepsake. Keepsake uses it for matching and does not save the selfie image to disk. It keeps the matching data in memory while you use the gallery. After about an hour of inactivity, or after a server restart, you may need to take another selfie.
 
-A photo submitted through **Add your photos** is different. The server saves it for the host to review.
+A photo submitted through **Add your photos** is different. The server saves it for the host to review. [See what face data is stored](selfie-privacy.md).
 
 ### Why do I see someone else in my matches?
 

@@ -23,6 +23,11 @@ nav:
       - Start on Windows: guide/windows.md
       - Guest instructions: guide/guest.md
       - FAQ: guide/faq.md
+  - Choosing a gallery:
+      - Share wedding photos: guide/share-wedding-photos.md
+      - Compare self-hosted options: guide/compare.md
+      - Kwikpic alternative: guide/kwikpic-alternative.md
+      - Selfies and face data: guide/selfie-privacy.md
   - Run an event:
       - Hosting: guide/hosting-an-event.md
       - Google Drive: guide/google-drive.md
@@ -43,3 +48,33 @@ nav:
   - Project:
       - Product roadmap: roadmap.md
       - Community research: research.md
+      - Website privacy: privacy.md
+# Search titles and descriptions. The build fails if a page has none or if one is too long.
+# They live here because front matter would show up on GitHub and in the wiki.
+extra:
+  seo:
+    index.md: ["Set up a self-hosted event photo gallery", "Start here to set up Keepsake: install it on Windows or Linux, choose what guests can see, pick a link that lasts and back up the album."]
+    guide/windows.md: ["Run a private photo gallery on a Windows PC", "Install Keepsake on Windows 10 or 11, set an admin password, create an event from a photo folder and share it with guests through a public link."]
+    guide/guest.md: ["Find and save your wedding photos as a guest", "Got a Keepsake link or QR code? Open the album in your browser, find your photos with a selfie, save full-size copies and send your own."]
+    guide/faq.md: ["Wedding photo gallery FAQ for guests and hosts", "Do guests need an app? Where does a selfie go? Can I print the QR code early? Short answers for guests and hosts using Keepsake."]
+    guide/share-wedding-photos.md: ["How to share wedding photos with guests", "Compare chat groups, cloud albums, face-search services and a self-hosted gallery, then follow a checklist for sharing wedding photos with guests."]
+    guide/compare.md: ["Immich, PhotoPrism, Memtly or Keepsake?", "A sourced comparison of self-hosted photo apps for weddings: which offer face recognition, guest uploads and selfie search, and when to pick each one."]
+    guide/kwikpic-alternative.md: ["A free, self-hosted Kwikpic alternative", "How Keepsake compares with Kwikpic on selfie search, guest access, photo limits, price and where photos are stored, and when Kwikpic suits you better."]
+    guide/selfie-privacy.md: ["How selfie photo matching works, and where faces go", "What happens to a guest's selfie, which face data Keepsake stores, how accurate matching was in our tests, and how to share photos without face search."]
+    guide/hosting-an-event.md: ["Host a wedding photo gallery: guest access and uploads", "Control what wedding guests see, ask for names, approve guest uploads, set download options and deadlines, and check the access log."]
+    guide/google-drive.md: ["Share event photos from a Google Drive folder", "Connect a Google Drive folder to a self-hosted gallery with Drive for desktop, rclone, a service account or Google sign-in. Access is read-only."]
+    guide/people-and-families.md: ["Send each guest or family their own photo link", "Group faces by person, fix mix-ups, and send one guest or a whole family a private link to their photos without asking for a selfie."]
+    guide/photo-cleanup.md: ["Find blurry and duplicate event photos", "Group burst shots, spot blur and closed eyes, and choose the best frame from an event before guests see the album."]
+    guide/sharing-links.md: ["Share a photo gallery by link or QR code", "Choose between a temporary public link and a permanent domain, make a QR code for your event, and share a folder without giving out the password."]
+    guide/backup.md: ["Back up or move a self-hosted photo gallery", "Which folders to copy to recover a gallery after a lost drive, move it to another PC, or keep just the photos your guests uploaded."]
+    guide/docker-and-vps.md: ["Host a photo gallery with Docker on a Linux VPS", "Run an event gallery on Linux with Docker, on AMD64 or ARM64. Index photos on your PC, serve them from a small server and add your own domain."]
+    guide/vps-diagnostics.md: ["Fix a gallery that won't load from your VPS", "Work through DNS, ports, TLS, Docker mounts and proxies when guests cannot open a self-hosted photo gallery on your server."]
+    guide/command-line.md: ["Keepsake command-line options", "Every Keepsake.exe command and flag: change ports and data folders, check photo formats, export to a VPS and evaluate face matching."]
+    guide/troubleshooting.md: ["Fix dashboard, camera and photo problems", "Fixes for a dashboard that will not open, selfie cameras that fail, missing photos, stuck indexing and guest links that stop working."]
+    guide/tuning-matching.md: ["Adjust selfie matching for your event", "Set matching strictness so guests find more of their photos with fewer wrong matches, and measure the results on a sample from your own event."]
+    eval-baseline.md: ["Face matching accuracy and speed results", "Test results for SCRFD and ArcFace in Keepsake: accuracy on 6,000 LFW pairs, indexing speed on GPU and CPU, search time, and the limits."]
+    guide/model-licence.md: ["Code and face model licences", "Keepsake's code is MIT licensed, but the InsightFace face models are limited to non-commercial research. Check which terms apply to your event."]
+    guide/building-from-source.md: ["Build Keepsake from source with Rust and Node", "Build and test Keepsake on Windows or Linux with stable Rust, Node.js and the HEIC libraries, including release packages and coverage."]
+    roadmap.md: ["Product roadmap", "What has shipped in Keepsake, which field checks are still open, and what is planned for private uploads, safe recovery and phone formats."]
+    research.md: ["What wedding hosts want from photo sharing tools", "Findings from 63 linked sources, including Reddit, GitHub and Hacker News, on how hosts and guests share, collect and download event photos."]
+    privacy.md: ["Website privacy", "What this website sends to Google Analytics, what changes if you allow cookies, how to change your mind, and why the Keepsake app has no analytics."]

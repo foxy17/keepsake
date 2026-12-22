@@ -58,6 +58,8 @@ Choose a [server setup](docs/guide/docker-and-vps.md) before copying your photos
 
 ## Documentation
 
+- [Compare Keepsake](docs/guide/compare.md) with Immich, PhotoPrism, Memtly and Google Photos, or [with Kwikpic](docs/guide/kwikpic-alternative.md)
+- [How selfie matching works and where face data goes](docs/guide/selfie-privacy.md)
 - [All guides](docs/index.md) and [plain-text index](docs/llms.txt)
 - [Photo quality and similar shots](docs/guide/photo-cleanup.md) and [people and families](docs/guide/people-and-families.md)
 - [Back up or move a gallery](docs/guide/backup.md) and [diagnose a VPS](docs/guide/vps-diagnostics.md)
