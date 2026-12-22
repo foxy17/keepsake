@@ -6,7 +6,7 @@ These results come from a 6 December 2026 test on one PC with the default SCRFD-
 
 ## Machine
 
-| | |
+| Setting | Value |
 |---|---|
 | OS | Windows 11 Home (build 26300) |
 | CPU | AMD Ryzen 9 9900X, 12 cores / 24 threads |
@@ -67,7 +67,7 @@ photos a real event gives (see "What these numbers do not show" below).
 
 One engine using all cores for ONNX Runtime, photos processed one at a time.
 
-| photos | provider | photos | faces | decode ms | detect ms | embed ms / face | photos/s |
+| dataset | provider | photos | faces | decode ms | detect ms | embed ms / face | photos/s |
 |---|---|---|---|---|---|---|---|
 | sample event (LFW, 250 px) | CPU | 100 | 124 | 1.3 | 6.8 | 24.9 | 25.7 |
 | sample event (LFW, 250 px) | DirectML | 100 | 124 | 0.4 | 4.9 | 7.6 | 67.5 |

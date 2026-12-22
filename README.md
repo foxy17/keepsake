@@ -18,7 +18,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Website](https://foxy17.github.io/keepsake/) · [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**New in v0.4.7** · [Choose what guests fill in](docs/guide/hosting-an-event.md#choose-what-guests-fill-in), get a name on every link and [look up a guest in the access log](docs/guide/hosting-an-event.md#access-log).
+**New in v0.4.8** · [Set up a Linux server with one line](docs/guide/docker-and-vps.md#quick-setup), [send it a gallery from your PC](docs/guide/docker-and-vps.md#send-a-gallery-from-your-pc) and let it update itself at night.
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models
@@ -46,15 +46,27 @@ The temporary URL expires when the connector stops.
 [Hosting checklist](docs/guide/hosting-an-event.md) ·
 [Control who sees a photo](docs/guide/hosting-an-event.md#choosing-what-guests-see)
 
-## Quick start with Docker
+## Quick start on a Linux server
 
-Choose a [server setup](docs/guide/docker-and-vps.md) before copying your photos.
+Sign in over SSH and run this line. It asks before installing Docker, and you can stop and run it again to continue.
+
+```sh
+curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh
+```
+
+If your photos are indexed on a Windows PC, open PowerShell in the extracted ZIP and send the gallery over.
+
+```powershell
+.\Keepsake.exe send user@server "D:\KeepsakeExport"
+```
+
+`keepsake update`, `keepsake backup` and `keepsake status` look after the server. [Read the server guide](docs/guide/docker-and-vps.md) for supported systems, all commands and the steps by hand.
 
 | If you want to… | Use |
 | --- | --- |
 | Index and search by selfie on the server | Full mode with enough memory for the models |
 | Index on a PC and serve from a small VM | [Gallery-only mode](docs/guide/docker-and-vps.md#index-on-your-pc-serve-from-the-vps) with personal links or album browsing |
-| Use one domain for guests and the dashboard | [HTTPS setup](docs/guide/docker-and-vps.md#one-domain-for-guests-and-the-dashboard) with the dashboard at `/admin/` |
+| Use one domain for guests and the dashboard | Enter it during setup, or run `keepsake domain photos.example.org` later. The dashboard is at `/admin/`. |
 
 ## Documentation
 

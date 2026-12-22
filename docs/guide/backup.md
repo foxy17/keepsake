@@ -13,6 +13,8 @@
 
 ## Make a backup
 
+On a Linux server set up with the `keepsake` command, run `keepsake backup --photos` and copy the file to another computer. `keepsake restore FILE` brings it back. The steps below are for Windows and installations made by hand.
+
 1. In **App settings**, note the data folder and version. Record each event's photo folder. If you use a custom model folder, note that too.
 2. Wait for Drive imports, uploads and indexing to finish. Choose **Quit Keepsake** in the tray or run `docker compose stop`. Closing a browser tab leaves the server running.
 3. Copy the entire data folder to a new, private backup location. Include the database and any files beside it, the cache and the uploads directory. On Docker, also keep your Compose files, protected `.env` and proxy configuration.

@@ -142,6 +142,11 @@ jobs:
           cache-to: type=gha,scope=keepsake-${{ matrix.arch }},mode=max,ignore-error=true
           load: true
 
+      - name: Test the server command
+        run: |
+          shellcheck scripts/keepsake scripts/test-keepsake.sh docs-site/landing/install.sh
+          scripts/test-keepsake.sh keepsake:ci
+
       - if: inputs.release_version
         run: docker save keepsake:ci -o keepsake.tar
 

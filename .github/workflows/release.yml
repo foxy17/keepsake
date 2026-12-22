@@ -111,9 +111,11 @@ jobs:
             docs/guide
       - name: Package server configuration
         run: |
-          tar -czf "assets/keepsake-$GITHUB_REF_NAME-server.tar.gz" -C source \
+          echo "${GITHUB_REF_NAME#v}" > source/VERSION
+          tar -czf "assets/keepsake-$GITHUB_REF_NAME-server.tar.gz" -C source VERSION \
             docker-compose.yml docker-compose.public.yml Caddyfile scripts/vps-doctor.py \
-            docs/index.md docs/llms.txt docs/guide docs/eval-baseline.md docs/roadmap.md docs/research.md
+            docs/index.md docs/llms.txt docs/guide docs/eval-baseline.md docs/roadmap.md docs/research.md \
+            -C scripts keepsake
 
       - name: Checksums
         working-directory: assets

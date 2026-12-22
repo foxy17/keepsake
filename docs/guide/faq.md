@@ -54,7 +54,7 @@ Yes. Choose **Event settings → Clear password → Clear guest password**. Curr
 
 ### Does the host have to leave the PC on?
 
-Yes, if that PC serves the gallery. Close the browser if you like, but leave Keepsake running and the PC awake. If you [move the gallery to a VPS](docker-and-vps.md), only the server needs to stay online.
+Yes, if that PC serves the gallery. Close the browser if you like, but leave Keepsake running and the PC awake. If you [move the gallery to a VPS](docker-and-vps.md), only the server needs to stay online. [One line sets it up](docker-and-vps.md#quick-setup), and it can install new versions at night.
 
 ### Where are my photos and settings?
 

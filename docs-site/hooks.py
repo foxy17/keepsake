@@ -73,6 +73,28 @@ def questions(html):
     return found
 
 
+def guide_body(html):
+    """Add scrolling frames to the rendered guide only, leaving search and FAQ data alone."""
+    def format_block(match):
+        if match[1]:
+            # Break prose paths at directory boundaries without changing the copy.
+            path = re.sub(r"([/\\])(?=\w)", r"\1<wbr>", match[1])
+            return f"<code>{path}</code>"
+
+        table = match[0]
+        if "<th>Feature</th>" in table:
+            table = re.sub(r"<tr>\n<td>(.*?)</td>", r'<tr>\n<th scope="row">\1</th>', table)
+        # Commands can wrap between arguments, never inside a flag or path.
+        table = re.sub(r"<code>([^<]+)</code>",
+                       lambda m: "<code>" + re.sub(r"\S+", r"<span>\g<0></span>", m[1]) + "</code>", table)
+        table = re.sub(r"<td>((?:<strong>)?\d[\d., –%]*(?:</strong>)?(?: ms| photos/s)?)</td>",
+                       r'<td class="number">\1</td>', table)
+        return '<div class="frame" tabindex="0" role="region" aria-label="Table">' + table + '</div>'
+
+    html = re.sub(r"<table>.*?</table>|(?<!<pre>)<code>([^<\n]{20,})</code>", format_block, html, flags=re.S)
+    return html.replace("<pre>", '<pre tabindex="0">')
+
+
 def on_page_context(context, page, config, nav):
     home, url = config.site_url, page.canonical_url
     crumbs = [("Keepsake", home), ("Guides", home + "guide/")]
@@ -102,6 +124,14 @@ def on_page_context(context, page, config, nav):
     context["structured_data"] = data.replace("<", "\\u003c")
     day = date.fromisoformat(page.update_date)
     context["updated"] = f"{day.day} {day:%B %Y}"
+    heading, _, body = page.content.partition("</h1>")
+    context["heading"] = heading + "</h1>"
+    if page.file.src_uri != "index.md" and body.lstrip().startswith("<p><a "):
+        intro, _, body = body.lstrip()[3:].partition("</p>")
+        links = intro.split(" · ")
+        context["related"] = [item for item in links if item.startswith("<a ")]
+        context["review"] = [item for item in links if not item.startswith("<a ")]
+    context["guide_body"] = guide_body(body)
     return context
 
 

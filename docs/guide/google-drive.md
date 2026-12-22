@@ -13,7 +13,7 @@ On the computer that indexes your photos, choose **New event → Google Drive**.
 
 Guests use the same Keepsake link. They do not need a Google account. Guest uploads stay in Keepsake. The connector never uploads to Drive.
 
-For a gallery-only VPS, connect and index on your PC first. Then [export the finished event](docker-and-vps.md#index-on-your-pc-serve-from-the-vps). The export includes indexed originals and leaves the Google credentials on your PC.
+For a gallery-only VPS, connect and index on your PC first. Then [send the finished event](docker-and-vps.md#send-a-gallery-from-your-pc). The export includes indexed originals and leaves the Google credentials on your PC.
 
 ## Drive for desktop
 

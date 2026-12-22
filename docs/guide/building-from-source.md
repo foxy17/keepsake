@@ -22,7 +22,8 @@ Both scripts build the web apps first. Add `-NoHeic` to skip HEIC support. Check
 The [Docker build](docker-and-vps.md#operations) installs its own dependencies. For a native Debian or Ubuntu build, install the HEIC libraries and build the web apps before compiling the server.
 
 ```sh
-sudo apt-get install --no-install-recommends libheif-dev libheif-plugin-libde265 pkg-config
+sudo apt-get install --no-install-recommends \
+  libheif-dev libheif-plugin-libde265 pkg-config
 npm --prefix web ci
 npm --prefix web run build
 cargo build --release --locked -p photofinder
@@ -81,6 +82,10 @@ reports. The README's CI badge tracks the main branch. Coverage badges are measu
 snapshots. Rust uses the default workspace tests and includes inline test modules in its line counts. Web coverage uses V8 and excludes
 generated types, mocks, test files and setup code. Browser runs are counted separately.
 Download coverage reports from the Tests workflow run.
+
+## Test the server command
+
+`scripts/test-keepsake.sh IMAGE` installs, updates, breaks, backs up and restores a throwaway installation. It needs Docker and runs in CI.
 
 ## Publish the guides on GitHub Pages
 

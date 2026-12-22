@@ -2,6 +2,8 @@
 //! `photofinder eval folder|lfw` measures matching accuracy and speed instead, and
 //! `photofinder formats` shows which photo formats the build can read.
 
+mod reset_password;
+mod send;
 mod transfer;
 
 use std::net::IpAddr;
@@ -89,6 +91,26 @@ enum Command {
     Formats,
     /// With Keepsake stopped, copy all indexed events into a new private Docker data/photos folder.
     ExportVps { destination: PathBuf },
+    /// Send all indexed events to a Keepsake server over SSH. Run the same command again to
+    /// continue after an interruption.
+    Send {
+        /// The server, as you would give it to ssh.
+        #[arg(value_name = "USER@HOST", value_parser = send::parse_host)]
+        host: String,
+        /// Export folder on this computer. If it does not exist, it is created from the library
+        /// first; quit Keepsake before that. It holds a private copy of every photo.
+        folder: PathBuf,
+        /// SSH port of the server. Default: the one ssh uses.
+        #[arg(short = 'p', value_name = "SSH_PORT",
+              value_parser = clap::value_parser!(u16).range(1..))]
+        ssh_port: Option<u16>,
+        /// Replace the library the server already has.
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Set a new dashboard password, read as one line from standard input, and sign out every
+    /// dashboard session. Keepsake may be running.
+    ResetPassword,
 }
 
 /// The `HEIC: ...` line of `photofinder formats` and of the startup log, and whether HEIC
@@ -190,6 +212,16 @@ fn main() -> anyhow::Result<()> {
         Some(Command::ExportVps { destination }) => {
             transfer::export(&cli.data_dir(&exe), &destination)?
         }
+        Some(Command::Send {
+            host,
+            folder,
+            ssh_port,
+            replace,
+        }) => {
+            let ssh = send::Ssh::new(host, ssh_port);
+            send::send(&cli.data_dir(&exe), &folder, &ssh, replace)?
+        }
+        Some(Command::ResetPassword) => reset_password::run(&cli.data_dir(&exe))?,
         Some(Command::Formats) => {
             if !print_formats() {
                 std::process::exit(1);

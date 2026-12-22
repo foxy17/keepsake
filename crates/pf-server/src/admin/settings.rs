@@ -6,10 +6,10 @@ use pf_core::api::{ChangePassword, GlobalSettings, GlobalSettingsPatch, ModelsSt
 use pf_inference::EngineConfig;
 
 use super::auth::{
-    attempt_lock, check_new_password, check_not_blocked, record_failure, wrong_password,
+    attempt_lock, check_not_blocked, hash_new_password, record_failure, wrong_password,
 };
 use super::{ApiJson, invalid};
-use crate::auth::{AdminSession, hash_password, verify_limited};
+use crate::auth::{AdminSession, verify_limited};
 use crate::client::ClientInfo;
 use crate::config::{StoredSettings, Surface, detector_setting, keys};
 use crate::error::{ApiError, ApiResult, db};
@@ -299,8 +299,7 @@ pub(crate) async fn change_password(
         record_failure(&state, &client);
         return Err(wrong_password());
     }
-    check_new_password(&body.new)?;
-    let new_hash = hash_password(body.new).await?;
+    let new_hash = hash_new_password(body.new).await?;
     let keep = session.token_hash;
     db(&state, move |s| {
         s.replace_admin_password(keys::ADMIN_PASSWORD_HASH, &new_hash, Some(&keep))

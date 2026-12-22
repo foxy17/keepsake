@@ -34,7 +34,7 @@ New jobs use the updated settings. During a switch, old and new models can brief
 
 ## The Indexing tab is missing
 
-Check the dashboard for **Gallery-only mode**. That mode serves already processed photos. To add more, use the [processing computer](docker-and-vps.md#index-on-your-pc-serve-from-the-vps). To process photos on a capable VPS instead, set `KEEPSAKE_GALLERY_ONLY=false` in `.env` and run `docker compose up -d --wait`.
+Check the dashboard for **Gallery-only mode**. That mode serves already processed photos. To add more, use the [processing computer](docker-and-vps.md#index-on-your-pc-serve-from-the-vps). To process photos on a capable VPS instead, set `KEEPSAKE_GALLERY_ONLY=false` in `.env` and run `keepsake restart`.
 
 ## iPhone HEIC photos
 
@@ -67,11 +67,24 @@ Open the HTTPS invitation in your phone's browser. Allow camera access if you wa
 
 If you are still signed in and know the current password, change it under **App settings**. A guest password cannot unlock the dashboard.
 
+On a Linux server, run `keepsake password`. For the sign-in the browser asks for before the dashboard, run `keepsake password outer`.
+
 On Windows, leave Keepsake running. Open PowerShell in the extracted Windows package and run `./reset-admin.ps1`. From a source checkout, run `./scripts/reset-admin.ps1`. Enter a new password of at least eight characters when prompted, then sign in again. This signs out all admins and keeps your events, guests and photos.
 
 If you changed the dashboard port or data folder, pass `-Port 8470` or `-DataDir 'D:\Keepsake'` with your own values. Older versions without the recovery endpoint need an update first. Keep the same data folder.
 
 The script writes a one-time code to the data folder and sends it in the `X-Keepsake-Reset` header with a JSON `password` field to `POST /admin/api/reset-password`. Recovery requires a loopback binding and a direct connection to the local dashboard. The public server has no reset route. Restrict write access to the data folder to trusted administrators.
+
+## Server setup or an update stopped
+
+| What you see | What to do |
+| --- | --- |
+| Setup was closed or the connection dropped | Run the install line again. It continues with your earlier answers. |
+| `keepsake: command not found` | Run `~/keepsake/keepsake setup`. It adds the command. |
+| Cannot use Docker | Log out of SSH and in again, then repeat the command. |
+| An update did not start | The previous version is running again. Nightly updates skip that release. The reason is in `~/keepsake/.keepsake/failed-<version>.log`. |
+| Sending a gallery stopped | Run the same `send` line again. Only the missing files are sent. |
+| Anything else | Run `keepsake doctor` and follow the [server checks](vps-diagnostics.md). |
 
 ## Report a problem
 

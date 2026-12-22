@@ -115,13 +115,31 @@
 
   /* Commands */
   const commands = {
-    docker: ['tar -xzf keepsake-*-server.tar.gz\ndocker compose up -d', 'Unpack the server download, set your options, then start it.'],
+    server: ['curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh', 'Paste this into your Linux server. Stop whenever you like and run it again to continue.'],
     build: ['git clone https://github.com/foxy17/keepsake\ncd keepsake\nnpm --prefix web ci\nnpm --prefix web run build\ncargo build --release --locked -p photofinder', 'On Linux, with Rust, Node.js and the HEIC libraries installed.'],
-    move: ['.\\Keepsake.exe export-vps "D:\\KeepsakeExport"', 'Index on your Windows PC, then copy the export to your server.'],
+    move: ['.\\Keepsake.exe send user@server "D:\\KeepsakeExport"', 'Index on your Windows PC, then send the gallery. If the connection drops, run it again.'],
   };
-  const tabs = $$('.shell button');
+  const pre = $('.shell pre');
+  const copy = $('.cmd-tools button');
+  const measure = () => { $('.cmd-tools span').hidden = pre.scrollWidth <= pre.clientWidth; };
+  new ResizeObserver(measure).observe(pre);
+  copy.hidden = !navigator.clipboard;
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(pre.textContent);
+      copy.textContent = 'Copied';
+    } catch {
+      window.getSelection().selectAllChildren(pre);
+      copy.textContent = 'Selected';
+    }
+    setTimeout(() => { copy.textContent = 'Copy code'; }, 2000);
+  });
+  const tabs = $$('.shell [data-cmd]');
   tabs.forEach((b) => b.addEventListener('click', () => {
     tabs.forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
     [$('#cmd').textContent, $('#cmd-note').textContent] = commands[b.dataset.cmd];
+    pre.scrollLeft = 0;
+    copy.textContent = 'Copy code';
+    measure();
   }));
 }

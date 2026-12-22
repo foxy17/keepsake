@@ -131,7 +131,10 @@ pub fn export(data: &Path, destination: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-fn seed_library(data: &Path, converted: bool) -> Result<(Store, pf_store::EventRow, i64)> {
+pub(crate) fn seed_library(
+    data: &Path,
+    converted: bool,
+) -> Result<(Store, pf_store::EventRow, i64)> {
     use pf_store::{NewEvent, NewPhoto};
     let source = Store::open(&data.join("photofinder.db"))?;
     source.set_setting("admin_password_hash", "private")?;

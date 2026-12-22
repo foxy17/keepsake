@@ -11,7 +11,7 @@
 .tool.night .choices { border-color: var(--cream); margin-top: 0; }
 .tool.night .choices label + label { border-color: var(--cream); }
 .tool.night .choices :checked + span { color: var(--night); }
-.tool.night .choices :focus-visible + span { outline-color: var(--butter); }
+.tool.night .choices :focus-visible:not(:checked) + span { outline-color: var(--butter); }
 
 .twins { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-block: 14px; }
 .twins figure { display: grid; justify-items: center; gap: 10px; text-align: center; transition: transform .45s cubic-bezier(.3, 1.2, .5, 1), opacity .3s; }
@@ -85,8 +85,9 @@
 .route .choices label + label { border-color: var(--cream); }
 .route .choices label > span:first-of-type { min-height: 52px; font-size: 17px; }
 .route .choices :checked + span { color: var(--night); }
-.route .choices :focus-visible + span { outline-color: var(--butter); }
-.map { width: 100%; max-width: 1000px; margin: 40px auto 12px; overflow: visible; }
+.route .choices :focus-visible:not(:checked) + span { outline-color: var(--butter); }
+.map { width: 100%; max-width: 1000px; margin: 40px auto 0; overflow: visible; }
+.captions { display: grid; grid-template-columns: repeat(3, 1fr); max-width: 1000px; margin: 6px auto 18px; text-align: center; text-wrap: balance; font-size: clamp(14px, 2vw, 20px); font-weight: 700; }
 .parcel { offset-path: path('M176 168C240 120 296 206 372 168'); offset-rotate: 0deg; opacity: 0; }
 [data-item=photos] .road { opacity: .3; }
 .route:not([data-item=photos]) .held { visibility: hidden; }
@@ -108,8 +109,10 @@
 .shell button + button { border-left: 2px solid #1c0f16; }
 .shell [aria-pressed=true] { background: var(--butter); }
 .shell :focus-visible { outline-offset: -5px; }
-.shell pre { margin: 0; padding: 22px; min-height: 150px; overflow-x: auto; font: 15px/1.75 ui-monospace, Consolas, Menlo, monospace; }
-.shell p { padding: 0 22px 20px; font-weight: 600; }
+.shell pre { margin: 0 0 14px; padding: 8px 16px; overflow-x: auto; font: 15px/1.75 ui-monospace, Consolas, Menlo, monospace; }
+#cmd-note { padding: 0 16px 18px; font-weight: 600; }
+.cmd-tools { display: flex; align-items: center; padding-inline: 16px; font-size: 15px; font-weight: 700; }
+.cmd-tools button { margin-left: auto; min-height: 42px; padding: 8px 0; text-decoration: underline; color: var(--red); }
 
 .under { margin-top: 88px; font-size: clamp(30px, 3.2vw, 42px); }
 .spec { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 34px; }
@@ -128,8 +131,8 @@
 
 @media (max-width: 1023px) {
   .reasons, .spec { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .open { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 1250px) { .open { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 639px) {
   .linked { grid-template-columns: minmax(0, 1fr); }
   .route .choices { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -138,15 +141,20 @@
   .route .choices label:nth-child(even) { border-left: 2px solid var(--cream); }
   .route .choices label:nth-child(n + 3) { border-top: 2px solid var(--cream); }
   .map { margin-top: 28px; }
-  .map text { font-size: 25px; }
   .reasons, .spec { gap: 26px 22px; }
   .spec { gap: 0 22px; }
-  .shell pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+@media (max-width: 420px) {
+  .reasons, .spec { grid-template-columns: 1fr; }
+  .door li { grid-template-columns: 52px 1fr; }
+  .door strong { grid-area: auto / 2; justify-self: start; margin-top: 6px; }
 }
 @media (max-width: 1023px) {
+  .swipe-help { display: block; margin-top: 14px; font-weight: 700; }
   /* Later groups swipe sideways, so the page stays a sensible length. */
-  .bench.swipe { display: flex; gap: 20px; align-items: flex-start; margin-inline: calc(-1 * var(--gutter)); padding: 4px var(--gutter) 22px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: var(--gutter); scrollbar-color: var(--night) transparent; }
+  .bench.swipe { margin-top: 12px; outline-offset: -4px; display: flex; gap: 20px; align-items: flex-start; margin-inline: calc(-1 * var(--gutter)); padding: 4px var(--gutter) 22px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: var(--gutter); scrollbar-color: var(--night) transparent; }
   .bench.swipe .tool { flex: 0 0 min(84vw, 380px); scroll-snap-align: start; }
   .bench.swipe .tool.big { flex-basis: min(84vw, 640px); }
+  .bench.swipe .tool:has(.starring) { align-self: stretch; }
 }
 #questions { scroll-margin-top: calc(var(--bar) + 24px); }
