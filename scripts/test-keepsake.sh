@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/keepsake and the installer against real containers:
 #   scripts/test-keepsake.sh [IMAGE]
-# Needs Docker, curl and Python 3. IMAGE (default keepsake:ci) stands in for releases 9.9.1 and
+# Run it as an ordinary user. Needs Docker, free ports 80 and 443, curl and Python 3. IMAGE (default keepsake:ci) stands in for releases 9.9.1 and
 # 9.9.2 and 9.9.4, and 9.9.3 is an image that never starts. Uses its own folder and ports 18470 and 18471.
 set -euo pipefail
 image=${1:-keepsake:ci}
@@ -133,8 +133,27 @@ check 'and its data' login first-password
 check 'the nightly update skips it' keepsake update --auto
 check 'still running' running 9.9.2
 
-# As in a power cut after the old version is back. Guests go on using it.
+# As in a power cut while the new files are written.
 rm "$home/.keepsake/skip"
+setsid "$home/keepsake" update >"$work/out" 2>&1 &
+updater=$!
+until_pending '^swap'
+kill -9 -- -$updater
+wait $updater 2>/dev/null || true
+truncate -s 400 "$home/docker-compose.yml"
+refuses 'an update with half a Compose file is undone' keepsake _recover
+check 'the old version runs' running 9.9.2
+rm "$home/.keepsake/skip"
+# Ctrl+C while the gallery is off. Python, because background jobs of a script ignore Ctrl+C.
+python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
+  "$home/keepsake" update >"$work/out" 2>&1 &
+updater=$!
+until_pending '^paused'
+kill -INT -- -$updater
+if wait $updater; then fail 'Ctrl+C did not stop the update'; fi
+check 'Ctrl+C brings the gallery back' running 9.9.2
+rm -f "$home/.keepsake/skip"
+# As in a power cut after the old version is back. Guests go on using it.
 setsid "$home/keepsake" update >"$work/out" 2>&1 &
 updater=$!
 until_pending '^rollback'
@@ -145,8 +164,32 @@ wait $updater 2>/dev/null || true
 printf 'newer-password' | keepsake password
 check 'an interrupted undo is finished' keepsake _recover
 check 'without going back in time again' login newer-password
-check 'the replaced database is kept' [ -n "$(find "$home/.keepsake/undone" -name photofinder.db)" ]
+check 'the replaced database is kept' docker run --rm --user 0 -v "$home/data:/data" --entrypoint sh "$image" -c 'ls /data/undone-*/photofinder.db >/dev/null'
 printf 'first-password' | keepsake password
+# A public address. Caddy signs .localhost names itself.
+KEEPSAKE_YES=true keepsake domain one.localhost >"$work/out" 2>&1 || true
+caddy() { docker inspect -f "$1" "$(cd "$home" && docker compose ps -q caddy)"; }
+serves() { [[ $(curl -sk --resolve "$1:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$1/admin/api/state") == 401 ]]; }
+check 'the public address' serves one.localhost
+cat >"$work/later.py" <<'PY'
+import os, pty, sys
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+seen = b""
+while True:
+    try: data = os.read(terminal, 1024)
+    except OSError: break
+    if not data: break
+    if b"finish later" not in seen and b"finish later" in seen + data: os.write(terminal, b"q\n")
+    seen += data
+sys.exit(b"finish later" not in seen)
+PY
+check 'another address can wait' python3 "$work/later.py" "$home/keepsake" domain two.localhost
+check 'restart' keepsake restart
+check 'and the working one stays' serves one.localhost
+cp "$home/.keepsake/releases/9.9.2/Caddyfile" "$home/Caddyfile"
+caddy_started=$(caddy '{{.State.StartedAt}}')
 release 9.9.4
 echo 'services: {helper: {image: "'$name:9.9.3'"}}' >"$home/compose.override.yaml"
 # The connection drops: the terminal hangs up and nobody reads the output any more.
@@ -159,6 +202,8 @@ for ((i = 0; i < 1200; i++)); do [[ -e $home/.keepsake/pending ]] || break; slee
 check 'an update goes on without its terminal, whatever other services do' running 9.9.4
 rm "$home/compose.override.yaml"
 check 'and nothing is undone' login first-password
+check 'Caddy reads its new file' [ "$(caddy '{{.State.StartedAt}}')" != "$caddy_started" ]
+check 'no public address' keepsake domain none
 
 echo paused >"$home/.keepsake/pending"
 check 'a new outer password' keepsake password outer >"$work/out" 2>&1
@@ -232,9 +277,18 @@ docker tag $name:9.9.3 $name:9.9.5
 refuses 'a broken update is undone here too' keepsake update
 check 'the old version runs' running 9.9.4
 check 'with its data' login first-password
+if sudo -n true 2>/dev/null; then
+  sudo mount -t tmpfs none "$home/photos"
+  refuses 'a disk is not replaced as a whole' keepsake receive list 1111111111111111 --replace
+  sudo umount "$home/photos"
+  check 'and it says why' grep -q 'a disk of its own' "$work/out"
+fi
+
 echo '== a data folder that only Compose can find'
 rm "$home/data"
-echo "KEEPSAKE_DATA_DIR='~/data'" >>"$home/.env"
+long="Zoë & Sam's photos of our whole family and all of our friends, with a name that is far too long"
+docker run --rm --user 0 -v "$work:/w" --entrypoint mv "$image" /w/disk/data "/w/disk/$long"
+printf 'KEEPSAKE_DATA_DIR="~/%s"\n' "$long" >>"$home/.env"
 export HOME=$work/disk
 check 'start' keepsake start
 check 'the same data' login first-password

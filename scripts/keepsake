@@ -65,16 +65,22 @@ env_set() { # env_set KEY VALUE [KEY VALUE...]: all at once, so no half of a cha
 DATA='' PHOTOS=''
 find_folders() {
   local config
-  config=$(compose config photofinder) || die 'Docker Compose cannot read the settings. See the message above.'
+  # An interrupted step may have left a Compose file that cannot be read. pending() noted the folders.
+  if [[ -f $STATE/pending && -f $STATE/folders ]]; then
+    { IFS= read -r DATA && IFS= read -r PHOTOS; } <"$STATE/folders"
+    return
+  fi
+  config=$(compose config --format json photofinder) || die 'Docker Compose cannot read the settings. See the message above.'
   DATA=$(mounted_at /data "$config")
   PHOTOS=$(mounted_at /photos "$config")
 }
 mounted_at() { # mounted_at TARGET CONFIG
   local source
-  source=$(awk -v target="$1" '
-    $1 == "source:" { sub(/^ *source: /, ""); source = $0 }
-    $1 == "target:" && $2 == target { print source }' <<<"$2" | tail -n 1)
-  source=${source#[\"\']} source=${source%[\"\']}
+  source=$(awk -v target="\"$1\"" '
+    $1 == "\"source\":" { sub(/^ *"source": "/, ""); sub(/",?$/, ""); source = $0 }
+    $1 == "\"target\":" { sub(/,$/, "", $2); if ($2 == target) print source }' <<<"$2" | tail -n 1)
+  source=${source//\\\"/\"}
+  printf -v source '%b' "$source" # \\ and \u0026
   [[ $source == /* ]] || die "The app's $1 must be a folder on this server, not a Docker volume."
   realpath -m -- "$source" # follows links, as Docker does
 }
@@ -156,16 +162,20 @@ lock() {
   mkdir -p "$STATE"
   exec 9>"$STATE/lock"
   flock -n 9 || die 'Another keepsake command is running. Wait for it to finish.'
-  recover
-  stoppable
+  if [[ -f $STATE/pending ]]; then
+    recover
+    stoppable
+    find_folders
+  fi
 }
 
 # From here on, a closed terminal or a dropped connection does not stop this command. The gallery
 # would stay off otherwise. Output goes through tee, which carries on when nobody can read it.
-OUTPUT=''
+OUTPUT='' INTERRUPTED=false
 unstoppable() {
   [[ -z $OUTPUT ]] || return 0
   trap '' HUP
+  trap 'INTERRUPTED=true' INT # Ctrl+C ends the running program. leave() then puts things right.
   exec 6>&1 7>&2
   exec > >(trap '' HUP INT; exec tee --output-error=warn "$STATE/last.log" 9>&-) 2>&1
   OUTPUT=$!
@@ -175,13 +185,21 @@ stoppable() { # Back to normal. Nothing after this is logged, such as a new pass
   exec >&6 2>&7 6>&- 7>&-
   wait "$OUTPUT" || true
   OUTPUT=''
-  trap - HUP
+  trap - HUP INT
 }
 AT_EXIT=: # a function that gets the exit code
 leave() {
   local code=$?
   trap - EXIT
   "$AT_EXIT" "$code" || true
+  if [[ -n $OUTPUT && -f $STATE/pending ]]; then
+    if $INTERRUPTED; then
+      warn 'Stopped. Bringing the gallery back.'
+      exec 9>&-
+      "$BASH" "$ROOT/keepsake" _recover || true
+    fi
+    [[ ! -f $STATE/pending ]] || warn 'This step is not finished. To try again, run: keepsake start'
+  fi
   stoppable
   exit "$code"
 }
@@ -191,9 +209,13 @@ trap leave EXIT
 # .keepsake/pending names the step in progress. It exists only while guests cannot reach a
 # half-changed installation, and the next command (or the timer after a reboot) finishes the job.
 
-pending() { printf '%s\n' "$*" >"$STATE/pending.new"; sync "$STATE/pending.new"; mv "$STATE/pending.new" "$STATE/pending"; }
+pending() {
+  [[ -f $STATE/pending ]] || printf '%s\n' "$DATA" "$PHOTOS" >"$STATE/folders"
+  printf '%s\n' "$*" >"$STATE/pending.new"
+  sync "$STATE/pending.new" "$STATE/folders"
+  mv "$STATE/pending.new" "$STATE/pending"
+}
 recover() {
-  [[ -f $STATE/pending ]] || return 0
   local phase a b c
   read -r phase a b c <"$STATE/pending"
   unstoppable
@@ -245,7 +267,8 @@ install_files() { # install_files FROM TO: files the owner edited stay, with the
   for f in "${CONFIG_FILES[@]}"; do
     [[ -f $dir/$f ]] || continue
     if [[ ! -f $ROOT/$f ]] || cmp -s "$ROOT/$f" "$old/$f"; then
-      cp "$dir/$f" "$ROOT/$f"
+      cp "$dir/$f" "$ROOT/$f.part"
+      mv "$ROOT/$f.part" "$ROOT/$f"
     elif ! cmp -s "$ROOT/$f" "$dir/$f"; then
       cp "$dir/$f" "$ROOT/$f.new"
       warn "You changed $f, so it stays as it is. Compare it with $f.new."
@@ -301,6 +324,12 @@ cmd_update() {
   # Everything slow happens while the gallery is still up.
   KEEPSAKE_VERSION=$to compose pull --quiet --policy missing || die "Could not download the Keepsake $to image. Nothing changed."
   ok 'Downloaded'
+  local need folder
+  need=$(as_root 'du -ck "$1"/photofinder.db* | tail -n 1 | cut -f 1' _ "/host$(data_dir)")
+  for folder in "$STATE" "$(data_dir)"; do
+    (($(df -Pk "$folder" | awk 'NR == 2 {print $4}') > need + 71680)) ||
+      die "The update needs $((need / 1024 + 70)) MB free for a copy of the database. Free some space first, for example with: keepsake cleanup. Nothing changed."
+  done
 
   as_root 'rm -rf "$1"' _ "/host$STATE/rollback"
   mkdir -p "$STATE/rollback/files"
@@ -308,6 +337,7 @@ cmd_update() {
   for f in .env keepsake VERSION "${CONFIG_FILES[@]}"; do
     [[ ! -f $ROOT/$f ]] || cp -p "$ROOT/$f" "$STATE/rollback/files/"
   done
+  head -c 20M /dev/zero >"$STATE/rollback/reserve" # room for going back if the disk fills up meanwhile
   unstoppable
   pending paused
   compose stop photofinder
@@ -316,27 +346,34 @@ cmd_update() {
   finish_update "$from" "$to"
 }
 
-# The database only. Photos and previews do not change in an update. `load` keeps the replaced one.
+# The database only. Photos and previews do not change in an update. `load` keeps the replaced one
+# in the data folder, by renaming and linking, because a full disk may be why the update failed.
 copy_database() { # copy_database save | copy_database load STAMP
   as_root '
     case $1 in save) from=$2 to=$3 ;; load) from=$3 to=$2; test -e "$from/saved" ;; esac
     if [ "$1" = load ] && [ ! -d "$4" ]; then
-      rm -rf "$4.new"; mkdir -p "$4.new"
-      for f in "$to"/photofinder.db*; do if [ -e "$f" ]; then cp -p "$f" "$4.new/"; fi; done
-      mv -T "$4.new" "$4"
+      mkdir -p "$4.part"
+      for f in "$to"/photofinder.db*; do if [ -e "$f" ]; then mv "$f" "$4.part/"; fi; done
+      mv -T "$4.part" "$4"
     fi
     mkdir -p "$to"
     rm -f "$to/saved" "$to"/photofinder.db*
-    for f in "$from"/photofinder.db*; do if [ -e "$f" ]; then cp -p "$f" "$to/"; fi; done
+    copy() { for f in "$from"/photofinder.db*; do if [ -e "$f" ]; then "$@" "$f" "$to/" || return 1; fi; done; }
+    if [ "$1" = save ]; then copy cp -p
+    elif ! copy cp -pfl 2>/dev/null && ! copy cp -pf; then
+      echo "There is no room to keep the replaced database." >&2
+      rm -rf "$4"; copy cp -pf
+    fi
     test -s "$to/photofinder.db"
     if [ "$1" = save ]; then touch "$to/saved"; fi
-    sync' _ "$1" "/host$(data_dir)" "/host$STATE/rollback/database" "/host$STATE/undone/${2:-}"
+    sync' _ "$1" "/host$(data_dir)" "/host$STATE/rollback/database" "/host$(data_dir)/undone-${2:-}"
 }
 
 finish_update() {
   local from=$1 to=$2
   # A process of its own, so that any error in it counts, such as a full disk.
   if ! "$BASH" "$ROOT/keepsake" _files "$from" "$to" || ! start_app; then
+    rm -f "$STATE/rollback/reserve" # before anything is written
     warn "Keepsake $to did not start. Going back to $from."
     compose logs --no-color --tail 40 photofinder >"$STATE/failed-$to.log" 2>&1 || true
     local stamp
@@ -346,7 +383,7 @@ finish_update() {
     die "Still on Keepsake $from, with your data as it was before the update. The log is in $STATE/failed-$to.log"
   fi
   cmp -s "$ROOT/Caddyfile" "$STATE/rollback/files/Caddyfile" || restart_caddy
-  rm -f "$STATE/pending" "$STATE/skip" "$STATE/stopped"
+  rm -f "$STATE/pending" "$STATE/skip" "$STATE/stopped" "$STATE/rollback/reserve"
   # Keep the previous version for comparison and remove older ones.
   local dir v
   for dir in "$STATE"/releases/*/; do
@@ -358,11 +395,12 @@ finish_update() {
 
 roll_back() {
   local from=$1 to=$2 f
-  compose stop photofinder || true
-  HELPER_VERSION=$from copy_database load "$3" # the new image may be the broken part
+  # The files first, because Compose needs them to stop the app.
   for f in "$STATE"/rollback/files/* "$STATE/rollback/files/.env"; do
     [[ ! -f $f ]] || { cp -p "$f" "$ROOT/.restoring"; mv "$ROOT/.restoring" "$ROOT/$(basename "$f")"; }
   done
+  compose stop photofinder || true
+  HELPER_VERSION=$from copy_database load "$3" # the new image may be the broken part
   printf '%s\n' "$to" >"$STATE/skip"
   # The old database is back. From here guests may change it, so it must not be loaded again.
   pending paused
@@ -370,6 +408,7 @@ roll_back() {
   restart_caddy
   rm -f "$STATE/pending"
   ok "Keepsake $from is running again."
+  info "The database it had after the update is kept in $(data_dir)/undone-$3"
 }
 
 UNIT=/etc/systemd/system/keepsake-update
@@ -557,7 +596,7 @@ cmd_backup() {
   local folders=(data) paths need have f
   paths=("/host$(data_dir)")
   if $photos; then folders+=(photos); paths+=("/host$(photos_dir)"); fi
-  need=$(as_root 'du -sk --exclude=models "$@" | awk "{n+=\$1} END {print n}"' _ "${paths[@]}")
+  need=$(as_root 'du -sk --exclude=models --exclude="undone-*" "$@" | awk "{n+=\$1} END {print n}"' _ "${paths[@]}")
   have=$(df -Pk "$dest" | awk 'NR==2 {print $4}')
   ((need + 102400 < have)) || die "The backup needs $((need / 1024)) MB and $dest has $((have / 1024)) MB free."
   file=$dest/keepsake-$(date +%Y%m%d-%H%M%S).tar
@@ -574,7 +613,7 @@ cmd_backup() {
   compose stop photofinder
   docker run --rm --network none --user 0 --entrypoint tar \
     -v "$(data_dir):/b/data:ro" -v "$(photos_dir):/b/photos:ro" -v "$STATE/config:/b/config:ro" \
-    "$IMAGE:$(version)" -C /b -cf - --exclude=data/models --exclude=data/admin-reset.code config "${folders[@]}" >"$file.part"
+    "$IMAGE:$(version)" -C /b -cf - --exclude=data/models --exclude='data/undone-*' --exclude=data/admin-reset.code config "${folders[@]}" >"$file.part"
   AT_EXIT=:
   [[ -f $STATE/stopped ]] || start_app
   rm -f "$STATE/pending"
@@ -596,7 +635,8 @@ backup_failed() {
 
 cmd_restore() {
   local file=${1:-} new=$ROOT/incoming/restore v list
-  [[ -f $file ]] || die 'Usage: keepsake restore BACKUP.tar'
+  [[ -n $file ]] || die 'Usage: keepsake restore BACKUP.tar'
+  [[ -f $file && -r $file ]] || die "$(id -un) cannot read $file."
   file=$(realpath "$file")
   need_setup
   list=$(tar -tf "$file") || die 'Cannot read that backup.'
@@ -857,7 +897,7 @@ cmd_setup() {
   step '3/5 Address'
   # Installations made by hand have a domain but no KEEPSAKE_ADDRESS.
   if [[ -z $domain && -z $(env_get KEEPSAKE_ADDRESS) && -n $(env_get KEEPSAKE_DOMAIN) ]]; then env_set KEEPSAKE_ADDRESS public; fi
-  if [[ -z $domain && -n $(env_get KEEPSAKE_DOMAIN_NEXT) ]]; then domain=$(env_get KEEPSAKE_DOMAIN_NEXT); fi
+  if [[ -z $domain && -n $(env_get KEEPSAKE_DOMAIN_NEXT) ]] && ! { $YES && [[ $(env_get KEEPSAKE_ADDRESS) == public ]]; }; then domain=$(env_get KEEPSAKE_DOMAIN_NEXT); fi
   if [[ -z $domain && -z $(env_get KEEPSAKE_ADDRESS) ]]; then
     info 'A domain such as photos.example.org gives guests a link that keeps working.'
     info 'free    A free sslip.io address made from the server IP. Fine for trying it out. It changes with the IP.'
@@ -941,7 +981,7 @@ cmd_status() {
     Address "$([[ -n $(env_get KEEPSAKE_DOMAIN) && $(env_get KEEPSAKE_ADDRESS) =~ ^(public)?$ ]] && echo "https://$(env_get KEEPSAKE_DOMAIN)" || echo private)" \
     'Auto-update' "$(env_get KEEPSAKE_AUTO_UPDATE no)" \
     'Free space' "$(df -Ph "$(data_dir)" | awk 'NR==2 {print $4}')" \
-    'Last backup' "$(find "$ROOT/backups" -name 'keepsake-*.tar' -printf '%f\n' 2>/dev/null | sort | tail -n 1 | grep . || echo none)"
+    'Last backup' "$({ find "$ROOT/backups" -name 'keepsake-*.tar' -printf '%f\n' 2>/dev/null || true; } | sort | tail -n 1 | grep . || echo none)"
   latest=$(latest_version 2>/dev/null) || true
   if [[ -n $latest ]] && newer "$latest" "$(version)"; then info "Keepsake $latest is available. Run: keepsake update"; fi
   [[ ! -f $STATE/pending ]] || warn 'A step was interrupted. Run "keepsake start" to finish it.'
@@ -994,11 +1034,12 @@ cmd_cleanup() {
   lock
   local found
   # shellcheck disable=SC2016 # expanded in the container
-  local list='set -- "$1".before-* "$1".undone-* "$2".before-* "$2".undone-* "$3"/incoming/* "$3"/.keepsake/undone/* "$3"/backups/*.tar.part'
+  local list='set -- "$1".before-* "$1".undone-* "$2".before-* "$2".undone-* "$3"/incoming/* "$1"/undone-* "$3"/backups/*.tar.part'
   found=$(as_root "$list"'; for f in "$@"; do if [ -e "$f" ] && [ "${f%.lock}" = "$f" ]; then du -sh "$f"; fi; done' \
     _ "/host$(data_dir)" "/host$(photos_dir)" "/host$ROOT" | sed 's|/host||')
   if [[ -z $found ]]; then ok 'Nothing to clean up.'; return; fi
   printf '%s\n' "$found"
+  info 'before: what was there before a new gallery or a restore. undone: what a failed update or gallery left.'
   confirm 'Delete these for good? The gallery that is running now is not touched.' n || die 'Nothing deleted.'
   as_root "$list"'; rm -rf "$@"' _ "/host$(data_dir)" "/host$(photos_dir)" "/host$ROOT"
   ok 'Deleted'
