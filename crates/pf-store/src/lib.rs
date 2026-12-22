@@ -13,6 +13,7 @@ mod photos;
 mod rows;
 mod settings;
 mod share_folders;
+mod text;
 mod transfer;
 mod uploads;
 
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::{Mutex, MutexGuard};
-use pf_core::api::{CleanupMode, DownloadMode, EventStatus, LogKind, Strictness};
+use pf_core::api::{CleanupMode, DownloadMode, EventStatus, FieldRule, LogKind, Strictness};
 use pf_core::{Error, Result};
 use rusqlite::Connection;
 
@@ -56,6 +57,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/014_upload_retries.sql"),
     include_str!("../migrations/015_preserve_highlight_privacy.sql"),
     include_str!("../migrations/016_family_selfie_access.sql"),
+    include_str!("../migrations/017_entry_fields.sql"),
 ];
 
 /// Run when a database made before migration 2 is upgraded. Ids freed before the upgrade were
@@ -111,6 +113,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "OFF").db()?;
         migrate(&mut conn)?;
         conn.pragma_update(None, "foreign_keys", "ON").db()?;
+        text::register(&conn).db()?;
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -203,6 +206,23 @@ pub(crate) fn parse_download_mode(s: &str) -> Option<DownloadMode> {
         "originals" => DownloadMode::Originals,
         "previews" => DownloadMode::Previews,
         "none" => DownloadMode::None,
+        _ => return None,
+    })
+}
+
+pub(crate) fn field_rule_str(r: FieldRule) -> &'static str {
+    match r {
+        FieldRule::Hidden => "hidden",
+        FieldRule::Optional => "optional",
+        FieldRule::Required => "required",
+    }
+}
+
+pub(crate) fn parse_field_rule(s: &str) -> Option<FieldRule> {
+    Some(match s {
+        "hidden" => FieldRule::Hidden,
+        "optional" => FieldRule::Optional,
+        "required" => FieldRule::Required,
         _ => return None,
     })
 }
@@ -454,6 +474,55 @@ mod tests {
         conn.execute("DELETE FROM events WHERE id = 1", []).unwrap();
         assert_eq!(count(&conn, "faces"), 0);
         assert_eq!(count(&conn, "access_log"), 0);
+    }
+
+    /// Migration 17: the old contact box becomes two fields, and folder visitors who were never
+    /// asked for a name lose their session but not their history.
+    #[test]
+    fn v16_database_gains_entry_fields() {
+        use pf_core::api::{EntryFields, FieldRule};
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..16] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 16).unwrap();
+        conn.execute_batch(
+            "INSERT INTO events (id, slug, name, photo_dir, password_hash, require_contact, created_at)
+                 VALUES (1, 'asks', 'Asks', 'C:/a', 'h', 1, 1), (2, 'open', 'Open', 'C:/o', 'h', 0, 1);
+             INSERT INTO guests (id, event_id, name, contact, token_hash, password_version,
+                                 created_at, last_seen)
+                 VALUES (1, 1, 'Asha', 'a@b.in', zeroblob(32), 1, 1, 1),
+                        (2, 1, 'Ravi', '98765 43210', x'02', 1, 1, 1),
+                        (3, 1, 'Folder: Friends', NULL, x'03', 1, 1, 1),
+                        (4, 1, 'Folder: my nickname', NULL, x'04', 1, 1, 1);
+             INSERT INTO access_log (ts, event_id, guest_id, kind, detail)
+                 VALUES (1, 1, 3, 'enter', '{\"folder_id\":9}'), (1, 1, 4, 'enter', '{}');",
+        )
+        .unwrap();
+        let s = Store::init(conn).unwrap();
+        let fields = |id| s.get_event(id).unwrap().unwrap().entry_fields;
+        let asks = |phone| EntryFields {
+            phone,
+            email: FieldRule::Optional,
+        };
+        assert_eq!(fields(1), asks(FieldRule::Required));
+        assert_eq!(fields(2), asks(FieldRule::Optional));
+        let contact = |id| s.get_guest(id).unwrap().unwrap().contact;
+        assert_eq!(contact(1).email.as_deref(), Some("a@b.in"));
+        assert_eq!(contact(1).phone, None);
+        assert_eq!(contact(2).phone.as_deref(), Some("98765 43210"));
+        assert_eq!(contact(2).email, None);
+        assert!(s.find_guest_by_token(&[0; 32]).unwrap().is_some());
+        let token = |id: i64| -> Vec<u8> {
+            s.conn()
+                .query_row("SELECT token_hash FROM guests WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(token(3).len(), 32, "the anonymous folder session ended");
+        assert_eq!(token(4), [4], "a guest who typed such a name stays in");
+        assert_eq!(count(&s.conn(), "access_log"), 2);
     }
 
     /// A data folder from before migration 3 gains the exclusion table; its rows and id

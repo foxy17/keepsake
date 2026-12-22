@@ -16,7 +16,7 @@ const baseEvent: EventPublic = {
   name: 'Asha & Rohan',
   has_cover: false,
   status: 'open',
-  require_contact: false,
+  entry_fields: { phone: 'hidden', email: 'hidden' },
   theme: 'ledger',
   allow_all_photos: true,
   download_mode: 'originals',
@@ -227,23 +227,30 @@ describe('landing', () => {
     expect(mark.getAttribute('alt')).toBe('');
   });
 
-  it('requires contact only when the event requires it', async () => {
+  it('shows only the contact boxes the event asks for', async () => {
     const enter = vi.fn(async () => ({ name: 'Mia', has_selfie: false }));
-    const first = render(<App api={mockGuestApi({ ...withEvent({ require_contact: true }), enter })} />);
-    expect(await screen.findByLabelText('Phone or email')).toBeTruthy();
+    const first = render(<App api={mockGuestApi({ ...withEvent({ entry_fields: { phone: 'required', email: 'optional' } }), enter })} />);
+    expect(await screen.findByLabelText('Phone number')).toBeTruthy();
+    expect(screen.getByLabelText('Email address (optional)')).toBeTruthy();
     fill('enter-name', 'Mia');
     fill('enter-password', 'rose');
     fireEvent.click(screen.getByTestId('enter-submit'));
     expect(enter).not.toHaveBeenCalled();
-    expect(screen.getByTestId('enter-contact').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByTestId('enter-phone').getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByTestId('enter-phone'));
+    fill('enter-phone', '+91 98765 43210');
+    fireEvent.click(screen.getByTestId('enter-submit'));
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', phone: '+91 98765 43210', password: 'rose' }));
     first.unmount();
 
     render(<App api={mockGuestApi({ ...withEvent(), enter })} />);
-    expect(await screen.findByLabelText('Phone or email (optional)')).toBeTruthy();
+    await screen.findByTestId('enter-name');
+    expect(screen.queryByTestId('enter-phone')).toBeNull();
+    expect(screen.queryByTestId('enter-email')).toBeNull();
     fill('enter-name', 'Mia');
     fill('enter-password', 'rose');
     fireEvent.click(screen.getByTestId('enter-submit'));
-    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: 'rose' }));
+    await waitFor(() => expect(enter).toHaveBeenLastCalledWith({ name: 'Mia', password: 'rose' }));
   });
 
   it('prefills the password from #pw=', async () => {
@@ -422,11 +429,30 @@ describe('closed view recovers when the host reopens', () => {
   });
 });
 
-it('opens a shared folder directly and offers selfie search from the phone dock', async () => {
+it('asks a folder visitor for their name, also after their session ends', async () => {
+  const enter = vi.fn(async () => ({ name: 'Mia', has_selfie: false, link_label: 'Family' }));
+  const photos = vi.fn(async (): Promise<PhotoPage> => page([1]));
+  render(<App api={mockGuestApi({
+    folder: true, ...withEvent({ passwordless: true, allow_all_photos: false, gallery_only: true }), enter, photos,
+  })} />);
+  await screen.findByTestId('enter-name');
+  expect(screen.queryByTestId('enter-password')).toBeNull();
+  fireEvent.click(screen.getByTestId('enter-submit'));
+  expect(enter).not.toHaveBeenCalled();
+  fill('enter-name', 'Mia');
+  photos.mockRejectedValueOnce(new ApiError(401, 'signed_out', 'The host signed you out.'));
+  fireEvent.click(screen.getByTestId('enter-submit'));
+  expect(await screen.findByTestId('signed-out')).toBeTruthy();
+  fireEvent.click(screen.getByTestId('enter-submit'));
+  expect(await screen.findByTestId('photo-tile')).toBeTruthy();
+  expect(enter).toHaveBeenLastCalledWith({ name: 'Mia', password: '' });
+});
+
+it('opens a shared folder directly for a returning guest and offers selfie search from the phone dock', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   useFakeClock();
   const photos = vi.fn(async ({ scope }: { scope: string }) => page(scope === 'link' ? [1, 2] : [2]));
-  const session = { name: 'Folder: Family', has_selfie: false, link_label: 'Family' };
+  const session = { name: 'Mia', has_selfie: false, link_label: 'Family' };
   render(<App api={mockGuestApi({
     folder: true, ...withEvent({ session, allow_all_photos: false, uploads_open: true }), photos,
     uploadSelfie: async () => ({ ticket: 't' }),
@@ -805,27 +831,28 @@ describe('gallery', () => {
 describe('fix round 1: no dead ends', () => {
   const RETAKE = 'Something interrupted the search. Please take your selfie again.';
 
-  async function enterWith(enter: GuestApi['enter'], name: string, contact = '') {
-    render(<App api={mockGuestApi({ ...withEvent(), enter })} />);
+  async function enterWith(enter: GuestApi['enter'], name: string, phone = '') {
+    const event = withEvent({ entry_fields: { phone: 'optional', email: 'optional' } });
+    render(<App api={mockGuestApi({ ...event, enter })} />);
     await screen.findByTestId('enter-name');
     fill('enter-name', name);
-    if (contact) fill('enter-contact', contact);
+    if (phone) fill('enter-phone', phone);
     fill('enter-password', 'rose');
     fireEvent.click(screen.getByTestId('enter-submit'));
   }
 
-  it('limits name to 80 and contact to 120 characters', async () => {
-    render(<App api={mockGuestApi(withEvent())} />);
+  it('limits name to 80, phone and email to 120 characters', async () => {
+    render(<App api={mockGuestApi(withEvent({ entry_fields: { phone: 'optional', email: 'optional' } }))} />);
     expect((await screen.findByTestId('enter-name')).getAttribute('maxlength')).toBe('80');
-    expect(screen.getByTestId('enter-contact').getAttribute('maxlength')).toBe('120');
+    for (const id of ['enter-phone', 'enter-email']) expect(screen.getByTestId(id).getAttribute('maxlength')).toBe('120');
   });
 
-  it('blocks a too-long name or contact before calling enter', async () => {
+  it('blocks a too-long name or phone before calling enter', async () => {
     const enter = vi.fn(async () => ({ name: 'x', has_selfie: false }));
-    await enterWith(enter, 'n'.repeat(81), 'c'.repeat(121));
+    await enterWith(enter, 'n'.repeat(81), '1'.repeat(121));
     expect(enter).not.toHaveBeenCalled();
     expect(screen.getByText('That name is too long.')).toBeTruthy();
-    expect(screen.getByText('That phone number or email is too long.')).toBeTruthy();
+    expect(screen.getByText('Please enter a valid phone number.')).toBeTruthy();
     expect(screen.getByTestId('enter-name').getAttribute('aria-invalid')).toBe('true');
   });
 
@@ -843,7 +870,7 @@ describe('fix round 1: no dead ends', () => {
     });
     await enterWith(enter, 'Mia');
     expect((await screen.findByTestId('enter-error')).textContent).toBe(
-      'Please check your name and phone or email, then try again.',
+      'Please check your details, then try again.',
     );
   });
 
@@ -1299,7 +1326,7 @@ describe('person links', () => {
     // The token read when the page opened is the one used, whatever the address says later.
     window.history.replaceState(null, '', '/e/asha-rohan/');
     await signIn();
-    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: 'rose', link: 'tok-1' }));
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', password: 'rose', link: 'tok-1' }));
   });
 
   it('a dead link shows its message', async () => {
@@ -1314,7 +1341,7 @@ describe('person links', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue to the album' }));
     // The usual sign-in, password and all, with the link forgotten.
     await signIn('demo');
-    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: 'demo' }));
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', password: 'demo' }));
     expect(window.location.search).toBe('');
     first.unmount();
 

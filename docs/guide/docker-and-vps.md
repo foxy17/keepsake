@@ -104,7 +104,7 @@ Guest uploads and exports go under `/data`.
 ## One domain for guests and the dashboard
 
 Point one hostname you control, such as `photos.example.org`, at the server.
-Route both `/e/<event>/` and `/s/<token>/` to the guest listener. Folder URLs grant access directly, so keep them out of public logs. The dashboard uses `/admin/` on that same hostname.
+Route both `/e/<event>/` and `/s/<token>/` to the guest listener. Folder URLs grant access without a password, so keep them out of public logs. The dashboard uses `/admin/` on that same hostname.
 Allow inbound TCP 80 and 443 through the cloud and host firewalls.
 Keep SSH limited to your own addresses. Leave **Allow opening this dashboard through the public link** off.
 Caddy handles certificates and redirects. The dashboard requires a separate outer password.

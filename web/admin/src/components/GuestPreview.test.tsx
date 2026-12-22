@@ -33,11 +33,20 @@ it('describes the restricted folder and blocks the preview after expiry', async 
   const view = render(<GuestPreview kind="folder" event={event} href="/s/sample/" />);
   fireEvent.click(screen.getByText(/Share folder/));
   expect(screen.getByText(/Selected photos.*Event-wide selfie matches/)).toBeTruthy();
-  expect(screen.getByText('Anyone with the link')).toBeTruthy();
+  expect(screen.getByText('Entry').nextElementSibling?.textContent).toBe('Name');
   expect(screen.getByText('Uploads').nextElementSibling?.textContent).toBe(event.features.uploads_enabled ? 'On' : 'Off');
   view.rerender(<GuestPreview kind="folder" event={{ ...event, features: { ...event.features, expires_at: 1 } }} href="/s/sample/" />);
   expect(screen.queryByText('Try as a guest')).toBeNull();
   expect(screen.getByText(/has expired/)).toBeTruthy();
+});
+
+it('says what guests fill in, and that folders need no password', async () => {
+  const event = { ...await mockAdminApi().event(1), entry_fields: { phone: 'required', email: 'optional' } as const, passwordless: false };
+  const view = render(<GuestPreview kind="folder" event={event} href="/s/sample/" />);
+  const entry = () => screen.getByText('Entry').nextElementSibling?.textContent;
+  expect(entry()).toBe('Name, phone, email (optional)');
+  view.rerender(<GuestPreview kind="family" event={event} href="/e/sample/?k=t" />);
+  expect(entry()).toBe('Name, phone, email (optional), guest password');
 });
 
 it('previews a highlights-only gallery without promising access to other photos', async () => {

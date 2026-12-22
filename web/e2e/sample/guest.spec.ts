@@ -222,6 +222,8 @@ test('folder guests see event highlights and can upload without browsing other p
   expect(response.ok()).toBe(true);
   const folder = (await response.json())[0].path;
   await page.goto(folder);
+  await page.getByTestId('enter-name').fill('Folder guest');
+  await page.getByTestId('enter-submit').tap();
   const tiles = page.getByTestId('photo-tile');
   await expect(tiles).toHaveCount(1);
   await expect(tiles.first()).toHaveAttribute('data-photo-id', '1');

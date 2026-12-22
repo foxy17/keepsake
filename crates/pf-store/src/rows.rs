@@ -1,6 +1,8 @@
 //! Row and parameter types returned by and passed to [`crate::Store`].
 
-use pf_core::api::{DownloadMode, EventFeatures, EventFeaturesPatch, EventStatus, LogKind, Theme};
+use pf_core::api::{
+    DownloadMode, EntryFields, EventFeatures, EventFeaturesPatch, EventStatus, LogKind, Theme,
+};
 use pf_core::types::{BBox, EventId, FaceId, FaceSignals, GuestId, PhotoId, PhotoSignals};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,7 +18,7 @@ pub struct EventRow {
     pub match_threshold: f32,
     pub allow_all_photos: bool,
     pub download_mode: DownloadMode,
-    pub require_contact: bool,
+    pub entry_fields: EntryFields,
     pub theme: Theme,
     pub created_at: i64,
     /// Goes up by one each time the event's thumbnails and previews are rebuilt.
@@ -48,7 +50,7 @@ pub struct EventUpdate {
     pub match_threshold: Option<f32>,
     pub allow_all_photos: Option<bool>,
     pub download_mode: Option<DownloadMode>,
-    pub require_contact: Option<bool>,
+    pub entry_fields: Option<EntryFields>,
     pub theme: Option<Theme>,
     /// Its `Some` fields change; a time set to `Some(None)` is cleared.
     pub features: Option<EventFeaturesPatch>,
@@ -155,11 +157,18 @@ pub struct IndexErrorRow {
     pub ts: i64,
 }
 
+/// How a guest can be reached, as they typed it. Unverified.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contact {
+    pub phone: Option<String>,
+    pub email: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewGuest {
     pub event_id: EventId,
     pub name: String,
-    pub contact: Option<String>,
+    pub contact: Contact,
     pub token_hash: [u8; 32],
     pub password_version: i64,
     pub ip: Option<String>,
@@ -175,7 +184,7 @@ pub struct GuestRow {
     pub id: GuestId,
     pub event_id: EventId,
     pub name: String,
-    pub contact: Option<String>,
+    pub contact: Contact,
     pub password_version: i64,
     pub ip: Option<String>,
     pub country: Option<String>,
@@ -216,7 +225,7 @@ pub struct LogRow {
     pub event_name: String,
     pub guest_id: Option<GuestId>,
     pub guest_name: Option<String>,
-    pub contact: Option<String>,
+    pub contact: Contact,
     pub kind: LogKind,
     pub detail: serde_json::Value,
     pub ip: Option<String>,
@@ -224,11 +233,29 @@ pub struct LogRow {
     pub user_agent: Option<String>,
 }
 
-/// `limit == 0` means no limit.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// One person of the access log; see [`pf_core::api::LogPerson`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogPersonRow {
+    pub event_id: EventId,
+    pub event_name: String,
+    pub guest_id: Option<GuestId>,
+    pub name: Option<String>,
+    pub contact: Contact,
+    pub last_ts: i64,
+    pub entries: u32,
+}
+
+/// Which log entries to read; `None` and `false` do not filter. `limit == 0` means no limit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogFilter {
     pub event_id: Option<EventId>,
     pub guest_id: Option<GuestId>,
+    /// Any guest of a person: matches every guest with the same event, name, phone and email.
+    pub person: Option<GuestId>,
+    pub kind: Option<LogKind>,
+    pub hide_failed: bool,
+    /// Part of a guest's name, phone or email, or of the name typed with a wrong password.
+    pub search: Option<String>,
     pub offset: u32,
     pub limit: u32,
 }

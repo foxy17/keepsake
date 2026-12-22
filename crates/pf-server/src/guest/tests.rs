@@ -133,7 +133,7 @@ async fn enter(router: &Router, slug: &str, name: &str, password: &str) -> Respo
         router,
         &format!("/e/{slug}/api/enter"),
         None,
-        json!({"name": name, "contact": null, "password": password}),
+        json!({"name": name, "password": password}),
     )
     .await
 }
@@ -294,7 +294,7 @@ async fn event_info_public_and_unknown_slug_404() {
     assert_eq!(ev.name, "Alpha");
     assert_eq!(ev.status, EventStatus::Open);
     assert!(!ev.has_cover);
-    assert!(!ev.require_contact);
+    assert_eq!(ev.entry_fields, Default::default());
     assert_eq!(ev.theme, pf_core::api::Theme::Ledger);
     fx.update(
         &fx.a,
@@ -448,7 +448,7 @@ async fn enter_wrong_password_401_and_logged() {
 }
 
 #[tokio::test]
-async fn enter_validates_name_and_required_contact() {
+async fn enter_asks_for_what_the_event_requires() {
     let fx = fixture().await;
     let resp = enter(&fx.app.local, "alpha", "   ", "alpha").await;
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -461,27 +461,30 @@ async fn enter_validates_name_and_required_contact() {
     fx.update(
         &fx.a,
         EventUpdate {
-            require_contact: Some(true),
+            entry_fields: Some(pf_core::api::EntryFields {
+                phone: pf_core::api::FieldRule::Required,
+                email: pf_core::api::FieldRule::Optional,
+            }),
             ..Default::default()
         },
     );
     let resp = enter(&fx.app.local, "alpha", "Asha", "alpha").await;
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(error_code(resp).await, "contact_required");
+    assert_eq!(error_code(resp).await, "phone_required");
     let resp = post_json(
         &fx.app.local,
         "/e/alpha/api/enter",
         None,
-        json!({"name": "Asha", "contact": "  ", "password": "alpha"}),
+        json!({"name": "Asha", "phone": "  ", "password": "alpha"}),
     )
     .await;
-    assert_eq!(error_code(resp).await, "contact_required");
+    assert_eq!(error_code(resp).await, "phone_required");
 
     let resp = post_json(
         &fx.app.local,
         "/e/alpha/api/enter",
         None,
-        json!({"name": "Asha", "contact": "y".repeat(121), "password": "alpha"}),
+        json!({"name": "Asha", "phone": "1".repeat(121), "password": "alpha"}),
     )
     .await;
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -490,13 +493,15 @@ async fn enter_validates_name_and_required_contact() {
         &fx.app.local,
         "/e/alpha/api/enter",
         None,
-        json!({"name": "Asha", "contact": " asha@example.com ", "password": "alpha"}),
+        json!({"name": "Asha", "phone": " +91 98765 43210 ", "email": "asha@example.com", "password": "alpha"}),
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let guests = fx.app.state.store.list_guests(Some(fx.a.id)).unwrap();
     assert_eq!(guests.len(), 1);
-    assert_eq!(guests[0].guest.contact.as_deref(), Some("asha@example.com"));
+    let contact = &guests[0].guest.contact;
+    assert_eq!(contact.phone.as_deref(), Some("+91 98765 43210"));
+    assert_eq!(contact.email.as_deref(), Some("asha@example.com"));
 }
 
 #[tokio::test]
@@ -569,8 +574,7 @@ async fn enter_from(router: &Router, slug: &str, ip: &str, password: &str, n: us
         .header(header::CONTENT_TYPE, "application/json")
         .header("cf-connecting-ip", ip)
         .body(Body::from(
-            json!({"name": format!("Guest {n}"), "contact": null, "password": password})
-                .to_string(),
+            json!({"name": format!("Guest {n}"), "password": password}).to_string(),
         ))
         .unwrap();
     call(router, req).await

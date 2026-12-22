@@ -3,11 +3,16 @@ import { APP_NAME } from '@photofinder/shared';
 import type { EventPublic, GuestSessionInfo } from '@photofinder/shared';
 // The Keepsake mark (stacked photos), shared with the admin app.
 import markUrl from '@photofinder/shared/keepsake-mark.svg';
+import type { JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import './Landing.css';
 import { ApiError, enterErrorMessage, type GuestApi } from '../api';
 import { RetryImg } from '../components/RetryImg';
 import { closedErrorMessage } from '../lib/closed';
+import {
+  CONTACT_MAX, ENTRY_FIELDS, NAME_MAX, entryProblems, entryRequest, entryRules,
+  type EntryField, type EntryProblems, type EntryValues,
+} from '../lib/entryForm';
 import { passwordFromHash } from '../lib/password';
 
 interface Props {
@@ -25,11 +30,6 @@ interface Props {
   onLinkGone?(): void;
 }
 
-type Field = 'name' | 'contact' | 'password';
-
-// Same limits the server enforces (it answers 422 invalid beyond them).
-export const NAME_MAX = 80;
-export const CONTACT_MAX = 120;
 export const LINK_REQUIRED = 'Selfie search is off for this album. Ask the host for a personal or family link.';
 
 const BLOCKED: Partial<Record<EventPublic['status'], string>> = {
@@ -37,18 +37,22 @@ const BLOCKED: Partial<Record<EventPublic['status'], string>> = {
   closed: 'This event is closed.',
 };
 
+/** The boxes of the entry form; which ones show is up to the event. */
+const INPUTS: Record<EntryField, { label: string } & JSX.IntrinsicElements['input']> = {
+  name: { label: 'Your name', type: 'text', autoComplete: 'name', maxLength: NAME_MAX, autoCapitalize: 'words' },
+  phone: { label: 'Phone number', type: 'tel', autoComplete: 'tel', maxLength: CONTACT_MAX },
+  email: { label: 'Email address', type: 'email', autoComplete: 'email', maxLength: CONTACT_MAX, autoCapitalize: 'off' },
+  password: { label: 'Event password', type: 'password', autoComplete: 'current-password' },
+};
+
 export function Landing({ api, event, initialName, notice, onEntered, onExpired, link, onLinkGone }: Props) {
-  const [name, setName] = useState(initialName);
-  const [contact, setContact] = useState('');
-  const [password, setPassword] = useState(() => passwordFromHash(location.hash) ?? '');
-  const [invalid, setInvalid] = useState<Partial<Record<Field, string>>>({});
+  const [values, setValues] = useState<EntryValues>(() => ({
+    name: initialName, phone: '', email: '', password: passwordFromHash(location.hash) ?? '',
+  }));
+  const [invalid, setInvalid] = useState<EntryProblems>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const refs = {
-    name: useRef<HTMLInputElement>(null),
-    contact: useRef<HTMLInputElement>(null),
-    password: useRef<HTMLInputElement>(null),
-  };
+  const form = useRef<HTMLFormElement>(null);
   const [coverFailed, setCoverFailed] = useState(false);
   // Natural width of a cover narrower than the screen: shown inset at up to that width instead
   // of being enlarged edge to edge. Null until it loads, or when it is wide enough.
@@ -67,28 +71,26 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
     const viewport = typeof window !== 'undefined' ? window.innerWidth : 0;
     setInsetWidth(width > 0 && viewport > 0 && width < viewport ? width : null);
   }
-  const blocked = BLOCKED[event.status] ?? (event.gallery_only && !event.allow_all_photos && !event.highlights && !link ? LINK_REQUIRED : null);
+  const rules = entryRules(event);
+  const fields = ENTRY_FIELDS.filter((f) => rules[f] !== 'hidden');
+  // A folder link shows its own photos, so it works where the album itself has nothing to browse.
+  const blocked = BLOCKED[event.status] ?? (!api.folder && event.gallery_only && !event.allow_all_photos && !event.highlights && !link ? LINK_REQUIRED : null);
 
   async function submit(e: Event) {
     e.preventDefault();
     if (busy) return;
-    const problems: Partial<Record<Field, string>> = {};
-    if (!name.trim()) problems.name = 'Please enter your name.';
-    else if (name.trim().length > NAME_MAX) problems.name = 'That name is too long.';
-    if (event.require_contact && !contact.trim()) problems.contact = 'Please enter a phone number or email.';
-    else if (contact.trim().length > CONTACT_MAX) problems.contact = 'That phone number or email is too long.';
-    if (!event.passwordless && !password) problems.password = 'Please enter the event password.';
+    const problems = entryProblems(values, rules);
     setInvalid(problems);
-    const first = (['name', 'contact', 'password'] as Field[]).find((f) => problems[f]);
+    const first = fields.find((f) => problems[f]);
     if (first) {
-      refs[first].current?.focus();
+      form.current?.querySelector<HTMLInputElement>(`#f-${first}`)?.focus();
       return;
     }
     setError(null);
     setBusy(true);
     try {
       // A link visitor fills in the same form; the link only rides along.
-      const session = await api.enter({ name: name.trim(), contact: contact.trim() || null, password: event.passwordless ? '' : password, ...(link ? { link } : {}) });
+      const session = await api.enter(entryRequest(values, rules, link));
       onEntered(session);
     } catch (err) {
       setBusy(false);
@@ -104,29 +106,33 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
     }
   }
 
-  function input(field: Field, set: (v: string) => void) {
-    return (e: Event) => {
-      set((e.currentTarget as HTMLInputElement).value);
-      if (invalid[field]) setInvalid({ ...invalid, [field]: undefined });
-    };
-  }
-
-  function fieldProps(field: Field) {
-    return {
-      id: `f-${field}`,
-      ref: refs[field],
-      'data-testid': `enter-${field}`,
-      'aria-invalid': invalid[field] ? ('true' as const) : undefined,
-      'aria-describedby': invalid[field] ? `f-${field}-err` : undefined,
-    };
-  }
-
-  function fieldError(field: Field) {
-    return invalid[field] ? (
-      <p class="field-error" id={`f-${field}-err`}>
-        {invalid[field]}
-      </p>
-    ) : null;
+  function entryInput(field: EntryField) {
+    const { label, ...attrs } = INPUTS[field];
+    const problem = invalid[field];
+    return (
+      <div class="field" key={field}>
+        <label for={`f-${field}`}>{rules[field] === 'optional' ? `${label} (optional)` : label}</label>
+        <input
+          {...attrs}
+          id={`f-${field}`}
+          data-testid={`enter-${field}`}
+          aria-invalid={problem ? 'true' : undefined}
+          aria-describedby={problem ? `f-${field}-err` : undefined}
+          enterKeyHint={field === fields[fields.length - 1] ? 'go' : 'next'}
+          value={values[field]}
+          onInput={(e) => {
+            const value = e.currentTarget.value;
+            setValues((v) => ({ ...v, [field]: value }));
+            if (problem) setInvalid((all) => ({ ...all, [field]: undefined }));
+          }}
+        />
+        {problem && (
+          <p class="field-error" id={`f-${field}-err`}>
+            {problem}
+          </p>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -152,8 +158,8 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
         </header>
         <section class="landing-body">
           <h2 class="album-welcome">{blocked ? 'Guest access' : 'Open the album'}</h2>
-          {!blocked && <p class="tagline">{event.gallery_only
-            ? 'Browse the photos shared with you. Selfie search is off for this album.'
+          {!blocked && <p class="tagline">{api.folder || event.gallery_only
+            ? `Browse the photos shared with you.${event.gallery_only ? ' Selfie search is off for this album.' : ''}`
             : 'See the photos from the celebration. Yours are picked out for you.'}</p>}
 
           {blocked ? (
@@ -168,52 +174,13 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
               </p>
             </>
           ) : (
-            <form class="enter-form" onSubmit={submit} noValidate>
+            <form ref={form} class="enter-form" onSubmit={submit} noValidate>
               {notice && (
                 <p class="alert" role="status" data-testid="signed-out">
                   {notice}
                 </p>
               )}
-              <div class="field">
-                <label for="f-name">Your name</label>
-                <input
-                  {...fieldProps('name')}
-                  type="text"
-                  autoComplete="name"
-                  maxLength={NAME_MAX}
-                  autoCapitalize="words"
-                  enterKeyHint="next"
-                  value={name}
-                  onInput={input('name', setName)}
-                />
-                {fieldError('name')}
-              </div>
-              <div class="field">
-                <label for="f-contact">{event.require_contact ? 'Phone or email' : 'Phone or email (optional)'}</label>
-                <input
-                  {...fieldProps('contact')}
-                  type="text"
-                  autoComplete="email"
-                  maxLength={CONTACT_MAX}
-                  autoCapitalize="off"
-                  enterKeyHint="next"
-                  value={contact}
-                  onInput={input('contact', setContact)}
-                />
-                {fieldError('contact')}
-              </div>
-              {!event.passwordless && <div class="field">
-                <label for="f-password">Event password</label>
-                <input
-                  {...fieldProps('password')}
-                  type="password"
-                  autoComplete="current-password"
-                  enterKeyHint="go"
-                  value={password}
-                  onInput={input('password', setPassword)}
-                />
-                {fieldError('password')}
-              </div>}
+              {fields.map(entryInput)}
               {error && (
                 <p class="alert" role="alert" data-testid="enter-error">
                   {error}

@@ -238,9 +238,9 @@ export function App({ api }: { api: GuestApi | null }) {
 
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
-    if (e.code === 'folder_gone' || (api?.folder && e.status === 401)) {
+    if (e.code === 'folder_gone') {
       clearThumbs();
-      setView({ kind: 'message', text: e.status === 401 ? 'Reopen the folder link to continue.' : errorMessage(e) });
+      setView({ kind: 'message', text: errorMessage(e) });
       return true;
     }
     if (e.status === 401) {

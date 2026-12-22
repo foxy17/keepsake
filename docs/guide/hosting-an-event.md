@@ -96,6 +96,14 @@ In **Uploads**, set **Show** to **Approved**. Choose an existing folder under **
 
 Uploads live in the data folder, separate from your originals. Full-size originals may include the camera's GPS coordinates and other metadata. Check what guests can download before sharing.
 
-## Access log storage
+## Choose what guests fill in
 
-Open **Access log** to filter activity by event or guest. **Export CSV** uses the current filters. Keepsake reuses repeated browser details to save space. There is no automatic history cutoff. Treat exported logs as private.
+Every link asks for a name: the album, personal, family and share folder links. In **Event settings → Guest access**, set **Phone number** and **Email address** to **Don't ask**, **Optional** or **Required**. Changes apply to new guests. Keepsake does not verify what guests type.
+
+## Access log
+
+Open **Access log** to see who visited. Choose a name to see what that person did and on which device. **Timeline** shows every action in order. Search by name, phone or email, or filter by event or action. **Hide failed passwords** leaves out wrong password attempts. **Export CSV** uses the current filters.
+
+Keepsake lists guests of an event together when their name, phone and email match. Two people who give the same name and nothing else appear as one.
+
+Keepsake reuses repeated browser details to save space. There is no automatic history cutoff. Treat exported logs as private.

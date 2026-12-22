@@ -205,7 +205,7 @@ fn optional_fields_are_omitted_when_absent() {
         passwordless: None,
         gallery_only: None,
         status: EventStatus::Open,
-        require_contact: false,
+        entry_fields: Default::default(),
         allow_all_photos: true,
         highlights: None,
         download_mode: DownloadMode::Originals,
@@ -325,7 +325,7 @@ fn new_optional_fields_are_omitted() {
         passwordless: None,
         gallery_only: None,
         status: EventStatus::Open,
-        require_contact: false,
+        entry_fields: Default::default(),
         allow_all_photos: true,
         highlights: None,
         download_mode: DownloadMode::Originals,
@@ -484,7 +484,7 @@ fn new_guest_fields_are_omitted_when_absent() {
         passwordless: None,
         gallery_only: None,
         status: EventStatus::Open,
-        require_contact: false,
+        entry_fields: Default::default(),
         allow_all_photos: true,
         highlights: None,
         download_mode: DownloadMode::Originals,
@@ -502,12 +502,10 @@ fn new_guest_fields_are_omitted_when_absent() {
     for key in ["guest_family", "cleanup", "link_ok"] {
         assert!(v.get(key).is_none(), "{key} in {v}");
     }
-    let enter: EnterRequest =
-        serde_json::from_str(r#"{"name":"A","contact":null,"password":"pw"}"#).unwrap();
+    let enter: EnterRequest = serde_json::from_str(r#"{"name":"A","password":"pw"}"#).unwrap();
     assert_eq!(enter.link, None);
     let enter: EnterRequest =
-        serde_json::from_str(r#"{"name":"A","contact":null,"password":"pw","link":"tok"}"#)
-            .unwrap();
+        serde_json::from_str(r#"{"name":"A","password":"pw","link":"tok"}"#).unwrap();
     assert_eq!(enter.link.as_deref(), Some("tok"));
     let not_me: NotMeRequest = serde_json::from_str(r#"{"photo_id":4,"not_me":true}"#).unwrap();
     assert_eq!((not_me.photo_id, not_me.not_me), (4, true));

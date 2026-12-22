@@ -253,7 +253,7 @@ async fn real_models_end_to_end() {
     let info = json_of(
         guest
             .post(format!("{guest_base}/enter"))
-            .json(&json!({"name": "George", "contact": null, "password": GUEST_PASSWORD}))
+            .json(&json!({"name": "George", "password": GUEST_PASSWORD}))
             .send()
             .await
             .unwrap(),

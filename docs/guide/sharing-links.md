@@ -26,7 +26,7 @@ An invitation has two parts. In `https://photos.example.org/e/weekend/`, the fir
 2. Choose **Add to share folder**. Name a new folder or pick an existing one. You can add more photos from either page later.
 3. Choose **Preview** to check the guest view. Use **Copy folder link** to send the address. **Copy local link** uses the dashboard’s address. Set up a public address in **Sharing** before sending the link to guests outside your network.
 
-Anyone with this link can open the folder without the event password or a selfie. They can forward the link. **Shared photos** lists only your folder picks. **Highlights** shows every published event highlight, including photos outside this folder. When face search is available, **My photos** on phones (**Your photos** on desktop) matches a selfie against the whole event. Photos marked **Not shared** stay private. Guests cannot browse **All photos** through this link.
+Guests enter their name and any [contact details you ask for](hosting-an-event.md#choose-what-guests-fill-in). Anyone with this link can open the folder without the event password or a selfie. They can forward the link. **Shared photos** lists only your folder picks. **Highlights** shows every published event highlight, including photos outside this folder. When face search is available, **My photos** on phones (**Your photos** on desktop) matches a selfie against the whole event. Photos marked **Not shared** stay private. Guests cannot browse **All photos** through this link.
 
 If you enable guest uploads, anyone with the link can use **Upload** until the event’s upload deadline. Photos go to the event’s approval queue. Approving one does not add it to the folder. Event expiry and download settings still apply.
 

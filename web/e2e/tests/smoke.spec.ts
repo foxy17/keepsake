@@ -388,7 +388,14 @@ test('admin: live shows the guest and the log has entries', async () => {
   await expect(admin.getByTestId('live-row').filter({ hasText: GUEST_NAME })).toBeVisible();
 
   await admin.goto('/admin/#/log');
-  await expect(admin.getByTestId('log-row').first()).toBeVisible();
+  const person = admin.getByTestId('log-person').filter({ hasText: GUEST_NAME }).first();
+  await expect(person).toBeVisible();
+  await expect(admin.getByTestId('log-row')).toHaveCount(0);
+  await admin.getByTestId('log-search').fill(GUEST_NAME.toUpperCase());
+  await person.getByRole('button').click();
+  await expect(person.getByTestId('log-row').first()).toBeVisible();
+  await admin.getByTestId('log-search').fill('');
+  await admin.getByTestId('log-view-timeline').click();
   for (const kind of ['enter_failed', 'enter', 'search', 'view', 'download', 'zip']) {
     await expect(admin.locator(`[data-testid="log-row"][data-kind="${kind}"]`).first(), `a ${kind} entry`).toBeVisible();
   }
@@ -666,7 +673,10 @@ test('admin: phone destinations and event sections fit at 320 and 390 px', async
       await link.click();
       await expect(link).toHaveAttribute('aria-current', 'page');
       await expect(phone.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-      if (id === 'log') await expect(phone.getByTestId('log-row').first()).toBeVisible();
+      if (id === 'log') {
+        await phone.getByTestId('log-person').first().getByRole('button').click();
+        await expect(phone.getByTestId('log-row').first()).toBeVisible();
+      }
       await fits(heading);
     }
     await phone.getByRole('button', { name: 'More' }).click();
@@ -896,7 +906,7 @@ test('admin: rebuilding thumbnails keeps the gallery up and refreshes phones', a
   await expect(viewer).toHaveCount(0);
 });
 
-test('share folder opens without the event password and only shows picks from Photos and People', async () => {
+test('share folder asks for a name but not the event password, and only shows picks from Photos and People', async () => {
   await admin.goto(eventUrl(eventId!));
   await admin.getByTestId('tab-photos').click();
   const tile = admin.getByTestId('admin-photo').first();
@@ -930,6 +940,9 @@ test('share folder opens without the event password and only shows picks from Ph
   const visitor = await guestCtx.newPage();
   try {
     await visitor.goto(path!);
+    await visitor.getByTestId('enter-name').fill('Folder Visitor');
+    await expect(visitor.getByTestId('enter-password')).toHaveCount(0);
+    await visitor.getByTestId('enter-submit').click();
     await expect(visitor.getByRole('heading', { name: 'Family portraits' })).toBeVisible();
     await expect(loadedThumbs(visitor)).toHaveCount(2);
     await expect(visitor.locator('[data-photo-id="' + firstId + '"]')).toBeVisible();

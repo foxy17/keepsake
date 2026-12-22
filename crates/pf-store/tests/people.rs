@@ -232,7 +232,7 @@ fn guest(s: &Store, ev: EventId, token: u8, link_id: Option<i64>) -> GuestId {
     s.create_guest(NewGuest {
         event_id: ev,
         name: format!("g{token}"),
-        contact: None,
+        contact: Default::default(),
         token_hash: [token; 32],
         password_version: 1,
         ip: None,

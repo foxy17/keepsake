@@ -46,6 +46,7 @@ mod family;
 mod folder;
 pub(crate) use folder::{FolderRoute, folder_router, folder_unavailable};
 mod heartbeat;
+mod identity;
 mod images;
 mod link;
 mod not_me;
@@ -856,7 +857,7 @@ pub(super) mod people_fx {
 
         /// `POST /enter` as `name` with the event password (or `password`) and `link`.
         pub async fn enter_with(&self, name: &str, password: &str, link: Option<&str>) -> Response {
-            let mut body = json!({"name": name, "contact": null, "password": password});
+            let mut body = json!({"name": name, "password": password});
             if let Some(link) = link {
                 body["link"] = json!(link);
             }

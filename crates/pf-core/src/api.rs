@@ -76,6 +76,27 @@ pub struct GuestSessionInfo {
     pub link_label: Option<String>,
 }
 
+/// Whether the entry form shows a field, and whether a guest may leave it empty.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum FieldRule {
+    /// Not shown; a value sent anyway is dropped.
+    #[default]
+    Hidden,
+    Optional,
+    Required,
+}
+
+/// What an event asks of new guests besides their name, which is always required. The same rules
+/// apply to the album, person, family and folder links.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, TS)]
+#[ts(export)]
+pub struct EntryFields {
+    pub phone: FieldRule,
+    pub email: FieldRule,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
 pub struct EventPublic {
@@ -84,7 +105,7 @@ pub struct EventPublic {
     pub has_cover: bool,
     pub theme: Theme,
     pub status: EventStatus,
-    pub require_contact: bool,
+    pub entry_fields: EntryFields,
     pub allow_all_photos: bool,
     pub download_mode: DownloadMode,
     pub session: Option<GuestSessionInfo>,
@@ -135,7 +156,13 @@ pub struct EventPublic {
 #[ts(export)]
 pub struct EnterRequest {
     pub name: String,
-    pub contact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub phone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub email: Option<String>,
+    /// Ignored by folder links and by events without a password.
     pub password: String,
     /// The token of the person or family link the guest opened (`?k=`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,7 +450,7 @@ pub struct EventAdmin {
     pub match_threshold: f32,
     pub allow_all_photos: bool,
     pub download_mode: DownloadMode,
-    pub require_contact: bool,
+    pub entry_fields: EntryFields,
     #[ts(type = "number")]
     pub created_at: i64,
     pub theme: Theme,
@@ -609,7 +636,7 @@ pub struct EventPatch {
     #[ts(optional)]
     pub download_mode: Option<DownloadMode>,
     #[ts(optional)]
-    pub require_contact: Option<bool>,
+    pub entry_fields: Option<EntryFields>,
     #[ts(optional)]
     pub theme: Option<Theme>,
     #[ts(optional)]
@@ -1307,7 +1334,8 @@ pub struct GuestAdmin {
     #[ts(type = "number")]
     pub event_id: i64,
     pub name: String,
-    pub contact: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
     #[ts(type = "number")]
     pub first_seen: i64,
     #[ts(type = "number")]
@@ -1334,7 +1362,7 @@ pub enum LogKind {
     Upload,
 }
 
-/// `detail` by kind: `enter` `{}` · `enter_failed` `{"name": "..."}` · `search` `{"matches": n}` ·
+/// `detail` by kind: `enter` `{}`, `{"link_id": n}` or `{"folder_id": n, "folder": "..."}` · `enter_failed` `{"name": "..."}` · `search` `{"matches": n}` ·
 /// `view` `{"photo_id": n}` · `download` `{"photo_id": n, "mode": "originals"}` ·
 /// `zip` `{"count": n, "mode": "originals"}` ·
 /// `upload` `{"upload_id": n, "name": "IMG_1.jpg", "bytes": n}`.
@@ -1351,7 +1379,8 @@ pub struct LogEntry {
     #[ts(type = "number | null")]
     pub guest_id: Option<i64>,
     pub guest_name: Option<String>,
-    pub contact: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
     pub kind: LogKind,
     pub detail: serde_json::Value,
     pub ip: Option<String>,
@@ -1363,6 +1392,32 @@ pub struct LogEntry {
 #[ts(export)]
 pub struct LogPage {
     pub items: Vec<LogEntry>,
+    pub next_offset: Option<u32>,
+}
+
+/// One person in the access log: every guest of an event with the same name, phone and email, or
+/// (`guest_id` and `name` null) the event's failed passwords. Counts cover the matching entries.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct LogPerson {
+    #[ts(type = "number")]
+    pub event_id: i64,
+    pub event_name: String,
+    /// Any one of the person's guests; `GET /log?person=` lists the entries of all of them.
+    #[ts(type = "number | null")]
+    pub guest_id: Option<i64>,
+    pub name: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    #[ts(type = "number")]
+    pub last_ts: i64,
+    pub entries: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
+#[ts(export)]
+pub struct LogPeoplePage {
+    pub items: Vec<LogPerson>,
     pub next_offset: Option<u32>,
 }
 

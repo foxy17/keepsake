@@ -69,7 +69,7 @@ mod tests {
             match_threshold: 0.5,
             allow_all_photos: true,
             download_mode: DownloadMode::Originals,
-            require_contact: false,
+            entry_fields: Default::default(),
             theme: Theme::Ledger,
             created_at: 0,
             derivative_rev: 0,

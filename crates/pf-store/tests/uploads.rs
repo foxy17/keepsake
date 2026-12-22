@@ -24,7 +24,7 @@ fn guest(s: &Store, event_id: EventId, name: &str, token: u8) -> GuestId {
     s.create_guest(NewGuest {
         event_id,
         name: name.into(),
-        contact: None,
+        contact: Default::default(),
         token_hash: [token; 32],
         password_version: 1,
         ip: None,

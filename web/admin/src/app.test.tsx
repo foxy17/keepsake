@@ -784,8 +784,10 @@ describe('event settings', () => {
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { status: 'locked' }));
     fireEvent.click(screen.getByTestId('setting-allow-all'));
     await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { allow_all_photos: false }));
-    fireEvent.click(screen.getByTestId('setting-require-contact'));
-    await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { require_contact: true }));
+    fireEvent.change(screen.getByTestId('setting-entry-phone'), { target: { value: 'required' } });
+    await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { entry_fields: { phone: 'required', email: 'hidden' } }));
+    fireEvent.change(screen.getByTestId('setting-entry-email'), { target: { value: 'optional' } });
+    await waitFor(() => expect(patch).toHaveBeenLastCalledWith(1, { entry_fields: { phone: 'required', email: 'optional' } }));
   });
 
   it('keeps a toggled checkbox as clicked while it saves, even with an earlier saved note showing', async () => {
@@ -902,33 +904,55 @@ describe('guests, live, log, settings', () => {
     expect(screen.getByTestId('bandwidth').textContent).toContain('1.5 MB/s');
   });
 
-  it('filters the log and points Export at log.csv with the same filters', async () => {
+  it('lists only names until a person is opened', async () => {
     const api = mockAdminApi();
     const log = vi.spyOn(api, 'log');
     show(api, '#/log');
-    await screen.findAllByTestId('log-row');
-    expect(screen.getByTestId('log-export').getAttribute('href')).toBe('/admin/api/log.csv');
+    const people = await screen.findAllByTestId('log-person');
+    expect(people.map((p) => p.querySelector('strong')!.textContent)).toContain('Failed passwords');
+    expect(screen.queryByTestId('log-row')).toBeNull();
+    expect(log).not.toHaveBeenCalled();
+
+    const priya = people.find((p) => p.textContent!.includes('Priya'))!;
+    fireEvent.click(within(priya).getByRole('button'));
+    const rows = await within(priya).findAllByTestId('log-row');
+    expect(rows.every((r) => r.getAttribute('data-guest-id') === '2')).toBe(true);
+    expect(within(priya).getByRole('button', { expanded: true })).toBeTruthy();
+
+    const failed = people.find((p) => p.textContent!.includes('Failed passwords'))!;
+    fireEvent.click(within(failed).getByRole('button'));
+    const attempts = await within(failed).findAllByTestId('log-row');
+    expect(attempts.every((r) => r.getAttribute('data-kind') === 'enter_failed')).toBe(true);
+  });
+
+  it('filters the log and points Export at log.csv with the same filters', async () => {
+    const api = mockAdminApi();
+    const people = vi.spyOn(api, 'logPeople');
+    show(api, '#/log');
+    await screen.findAllByTestId('log-person');
+    const href = () => screen.getByTestId('log-export').getAttribute('href');
+    expect(href()).toBe('/admin/api/log.csv');
 
     fireEvent.change(screen.getByTestId('log-filter-event'), { target: { value: '1' } });
-    await waitFor(() => expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ event_id: 1, guest_id: undefined })));
-    expect(screen.getByTestId('log-export').getAttribute('href')).toBe('/admin/api/log.csv?event_id=1');
+    await waitFor(() => expect(people).toHaveBeenLastCalledWith(expect.objectContaining({ event_id: 1 })));
+    fireEvent.click(screen.getByTestId('log-hide-failed'));
+    await waitFor(() => expect(screen.queryByText('Failed passwords')).toBeNull());
+    expect(href()).toBe('/admin/api/log.csv?event_id=1&hide_failed=true');
 
-    const guestSelect = screen.getByTestId('log-filter-guest') as HTMLSelectElement;
-    await waitFor(() => expect(guestSelect.options.length).toBeGreaterThan(1));
-    const guestId = guestSelect.options[1].value;
-    fireEvent.change(guestSelect, { target: { value: guestId } });
-    await waitFor(() =>
-      expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ event_id: 1, guest_id: Number(guestId) })),
-    );
-    expect(screen.getByTestId('log-export').getAttribute('href')).toBe(`/admin/api/log.csv?event_id=1&guest_id=${guestId}`);
-    await waitFor(() => {
-      const rows = screen.getAllByTestId('log-row');
-      expect(rows.every((r) => r.getAttribute('data-guest-id') === guestId)).toBe(true);
-    });
+    fireEvent.input(screen.getByTestId('log-search'), { target: { value: ' priya ' } });
+    await waitFor(() => expect(screen.getAllByTestId('log-person')).toHaveLength(1));
+    expect(people).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'priya' }));
+
+    fireEvent.change(screen.getByTestId('log-filter-kind'), { target: { value: 'view' } });
+    await waitFor(() => expect(href()).toBe('/admin/api/log.csv?event_id=1&q=priya&kind=view'));
+    fireEvent.click(screen.getByTestId('log-view-timeline'));
+    const rows = await screen.findAllByTestId('log-row');
+    expect(rows.every((r) => r.getAttribute('data-kind') === 'view')).toBe(true);
   });
 
   it('names the photo in view and download log rows', async () => {
     show(mockAdminApi(), '#/log');
+    fireEvent.click(await screen.findByTestId('log-view-timeline'));
     const rows = await screen.findAllByTestId('log-row');
     const text = rows.map((r) => r.textContent ?? '');
     expect(text.some((t) => t.includes('Viewed IMG_1011.jpg'))).toBe(true);

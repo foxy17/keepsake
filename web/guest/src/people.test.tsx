@@ -40,7 +40,7 @@ function quickSelfies(api: GuestApi): GuestApi {
 /** A guest already in, with a selfie and `members` family members. */
 async function guest({ members = 0, settings = {}, link }: { members?: number; settings?: Partial<EventPublic>; link?: string } = {}) {
   const api = quickSelfies(mockGuestApi({}, settings));
-  await api.enter({ name: 'Mia', contact: null, password: 'demo', ...(link ? { link } : {}) });
+  await api.enter({ name: 'Mia', password: 'demo', ...(link ? { link } : {}) });
   if (!link) {
     await api.uploadSelfie(new Blob(['me']));
     await api.selfieStatus('t');

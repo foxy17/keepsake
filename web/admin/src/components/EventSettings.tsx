@@ -9,6 +9,7 @@ import { CoverPicker } from './CoverPicker';
 import { HighlightsPicker } from './HighlightsPicker';
 import { Dialog } from '@photofinder/shared/navigation';
 import { SettingsNav } from './SettingsNav';
+import { EntryFieldsSettings } from './EntryFieldsSettings';
 import { FeatureSettings } from './FeatureSettings';
 import './EventSettings.css';
 
@@ -144,22 +145,11 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
               <SaveNote fb={fb} k="status" />
             </div>
             <div class="field">
-              <label class="check">
-                <input
-                  type="checkbox"
-                  data-testid="setting-require-contact"
-                  checked={event.require_contact}
-                  onChange={(e) => {
-                    const el = e.currentTarget;
-                    void saveOrRestore({ require_contact: el.checked }, 'contact', 'Contact setting saved.', () => (el.checked = event.require_contact));
-                  }}
-                />
-                <span>
-                  Require a phone number or email to enter
-                  <small class="hint">Shown next to their name in the guest list and access log.</small>
-                </span>
-              </label>
-              <SaveNote fb={fb} k="contact" />
+              <EntryFieldsSettings
+                value={event.entry_fields}
+                onChange={(entry_fields, restore) => void saveOrRestore({ entry_fields }, 'entry', 'Entry form saved.', restore)}
+              />
+              <SaveNote fb={fb} k="entry" />
             </div>
             <div class="field">
               <label class="check">

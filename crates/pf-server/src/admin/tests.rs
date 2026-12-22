@@ -167,7 +167,7 @@ async fn guest_enter(app: &TestApp, slug: &str, name: &str, password: &str) -> R
     let req = Request::post(format!("/e/{slug}/api/enter"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            json!({"name": name, "contact": null, "password": password}).to_string(),
+            json!({"name": name, "password": password}).to_string(),
         ))
         .unwrap();
     call(&app.public, req).await
@@ -383,13 +383,16 @@ fn log(store: &Store, ts: i64, event_id: i64, guest_id: Option<i64>, kind: LogKi
 
 const IPHONE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
-fn add_guest(store: &Store, event_id: i64, name: &str, contact: Option<&str>) -> i64 {
+fn add_guest(store: &Store, event_id: i64, name: &str, email: Option<&str>) -> i64 {
     let (_, hash) = new_token();
     store
         .create_guest(NewGuest {
             event_id,
             name: name.into(),
-            contact: contact.map(Into::into),
+            contact: pf_store::Contact {
+                phone: None,
+                email: email.map(Into::into),
+            },
             token_hash: hash,
             password_version: 1,
             ip: Some("203.0.113.9".into()),
@@ -975,7 +978,7 @@ async fn every_route_requires_admin_session() {
             .create_guest(NewGuest {
                 event_id: id,
                 name: "Sneaky".into(),
-                contact: None,
+                contact: Default::default(),
                 token_hash: hash,
                 password_version: 1,
                 ip: None,
@@ -1399,16 +1402,20 @@ async fn patch_clamps_threshold_and_validates_cover() {
     )
     .await;
     // Absent = unchanged; null = cleared.
-    let e = expect_json(patch(json!({"allow_all_photos": false, "download_mode": "previews", "require_contact": true})).await, StatusCode::OK).await;
+    let e = expect_json(patch(json!({"allow_all_photos": false, "download_mode": "previews", "entry_fields": {"phone": "required", "email": "hidden"}})).await, StatusCode::OK).await;
     assert_eq!(e["cover_photo_id"], a_photo);
     assert_eq!(e["theme"], "blush");
     assert_eq!(
         (
             e["allow_all_photos"].clone(),
             e["download_mode"].clone(),
-            e["require_contact"].clone()
+            e["entry_fields"].clone()
         ),
-        (json!(false), json!("previews"), json!(true))
+        (
+            json!(false),
+            json!("previews"),
+            json!({"phone": "required", "email": "hidden"})
+        )
     );
     let e = expect_json(patch(json!({"cover_photo_id": null})).await, StatusCode::OK).await;
     assert_eq!(e["cover_photo_id"], Value::Null);
@@ -2570,7 +2577,7 @@ async fn guests_list_has_counts_and_device() {
     assert_eq!(g["id"], ann);
     assert_eq!(g["event_id"], a.id);
     assert_eq!(g["name"], "Ann");
-    assert_eq!(g["contact"], "ann@example.com");
+    assert_eq!(g["email"], "ann@example.com");
     assert_eq!(g["device"], pf_services::device_label(IPHONE_UA));
     assert_ne!(g["device"], "");
     assert_eq!(g["ip"], "203.0.113.9");
@@ -2759,7 +2766,7 @@ async fn log_filters_and_pages() {
     );
     let annq = get(format!("?event_id={a}&guest_id={ann}")).await;
     assert_eq!(annq["items"].as_array().unwrap().len(), 5);
-    assert_eq!(annq["items"][0]["contact"], "ann@example.com");
+    assert_eq!(annq["items"][0]["email"], "ann@example.com");
     assert_eq!(annq["items"][0]["detail"], json!({"photo_id": 7}));
     assert_eq!(
         get(format!("?guest_id={ann}")).await["items"]
@@ -2820,6 +2827,84 @@ async fn log_filters_and_pages() {
 }
 
 #[tokio::test]
+async fn log_people_page_expand_and_export_with_the_same_filters() {
+    let app = test_app().await;
+    let cookie = app.admin_cookie().await;
+    let (a, b, ann, _) = seed_log(&app).await;
+    log(
+        &app.state.store,
+        2_000,
+        a,
+        None,
+        LogKind::EnterFailed,
+        json!({"name": "Mallory"}),
+    );
+    let get = |path: &'static str, q: String| {
+        let (app, cookie) = (&app, cookie.clone());
+        async move {
+            let resp = api(app, "GET", &format!("{path}{q}"), Some(&cookie), None).await;
+            expect_json(resp, StatusCode::OK).await
+        }
+    };
+    let people = get("/log/people", String::new()).await;
+    let names: Vec<_> = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            Value::Null,
+            json!("Cat"),
+            json!("Bob, \"Jr\""),
+            json!("=HYPERLINK(\"http://evil\")")
+        ]
+    );
+    assert_eq!(people["items"][3]["entries"], 5);
+    assert_eq!(people["items"][3]["email"], "ann@example.com");
+
+    let first = get("/log/people", "?limit=3".into()).await;
+    assert_eq!(first["next_offset"], 3);
+    let last = get("/log/people", "?limit=3&offset=3".into()).await;
+    assert_eq!(
+        (
+            last["items"].as_array().unwrap().len(),
+            &last["next_offset"]
+        ),
+        (1, &Value::Null)
+    );
+
+    let mine = get("/log", format!("?person={ann}")).await;
+    assert_eq!(mine["items"].as_array().unwrap().len(), 5);
+    let shown = get(
+        "/log/people",
+        format!("?hide_failed=true&kind=enter&event_id={b}"),
+    )
+    .await;
+    assert_eq!(shown["items"].as_array().unwrap().len(), 1);
+    expect_error(
+        api(&app, "GET", "/log/people?kind=nope", Some(&cookie), None).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid",
+    )
+    .await;
+    assert_eq!(
+        api(&app, "GET", "/log/people", None, None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let csv = api(&app, "GET", "/log.csv?q=mallory", Some(&cookie), None).await;
+    let text = String::from_utf8(body_bytes(csv).await.to_vec()).unwrap();
+    assert_eq!(
+        text.lines().count(),
+        2,
+        "the header and the matching row: {text}"
+    );
+}
+
+#[tokio::test]
 async fn log_csv_has_header_and_rows() {
     let app = test_app().await;
     let cookie = app.admin_cookie().await;
@@ -2852,7 +2937,7 @@ async fn log_csv_has_header_and_rows() {
         .to_string();
     assert_eq!(
         text.lines().next().unwrap(),
-        "time,event,guest,contact,kind,detail,ip,country,device"
+        "time,event,guest,phone,email,kind,detail,ip,country,device"
     );
 
     let mut rdr = csv::Reader::from_reader(text.as_bytes());
@@ -2863,19 +2948,19 @@ async fn log_csv_has_header_and_rows() {
     assert_eq!(&rows[0][1], "Alpha");
     assert_eq!(&rows[0][2], "Bob, \"Jr\"");
     assert_eq!(&rows[0][3], "");
-    assert_eq!(&rows[0][4], "search");
+    assert_eq!(&rows[0][5], "search");
     assert_eq!(
-        serde_json::from_str::<Value>(&rows[0][5]).unwrap(),
+        serde_json::from_str::<Value>(&rows[0][6]).unwrap(),
         json!({"matches": 2})
     );
-    assert_eq!(&rows[0][6], "203.0.113.9");
-    assert_eq!(&rows[0][7], "IN");
-    assert_eq!(&rows[0][8], pf_services::device_label(IPHONE_UA));
+    assert_eq!(&rows[0][7], "203.0.113.9");
+    assert_eq!(&rows[0][8], "IN");
+    assert_eq!(&rows[0][9], pf_services::device_label(IPHONE_UA));
     // A guest-chosen name cannot become a spreadsheet formula.
     let ann_row = &rows[2];
     assert_eq!(&ann_row[2], "'=HYPERLINK(\"http://evil\")");
-    assert_eq!(&ann_row[3], "ann@example.com");
-    assert_eq!(&ann_row[4], "view");
+    assert_eq!(&ann_row[4], "ann@example.com");
+    assert_eq!(&ann_row[5], "view");
 
     // No filter: every row.
     let resp = api(&app, "GET", "/log.csv", Some(&cookie), None).await;
@@ -2922,14 +3007,14 @@ async fn log_csv_keeps_photo_names_with_commas_and_quotes() {
         .map(Result::unwrap)
         .collect();
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].len(), 9, "the comma stays inside the detail cell");
-    assert_eq!(&rows[0][4], "download");
+    assert_eq!(rows[0].len(), 10, "the comma stays inside the detail cell");
+    assert_eq!(&rows[0][5], "download");
     assert_eq!(
-        serde_json::from_str::<Value>(&rows[0][5]).unwrap(),
+        serde_json::from_str::<Value>(&rows[0][6]).unwrap(),
         download
     );
-    assert_eq!(&rows[1][4], "view");
-    assert_eq!(serde_json::from_str::<Value>(&rows[1][5]).unwrap(), view);
+    assert_eq!(&rows[1][5], "view");
+    assert_eq!(serde_json::from_str::<Value>(&rows[1][6]).unwrap(), view);
 }
 
 // ---------------------------------------------------------------------------------------------

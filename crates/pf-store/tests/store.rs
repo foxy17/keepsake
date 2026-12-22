@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use pf_core::Error;
-use pf_core::api::{DownloadMode, EventStatus, LogKind, PhotoFilter};
+use pf_core::api::{DownloadMode, EntryFields, EventStatus, FieldRule, LogKind, PhotoFilter};
 use pf_core::types::{BBox, EventId, GuestId, PhotoId};
 use pf_store::*;
 use serde_json::json;
@@ -60,7 +60,10 @@ fn new_guest(event_id: EventId, name: &str, token: u8, now: i64) -> NewGuest {
     NewGuest {
         event_id,
         name: name.to_string(),
-        contact: Some(format!("{name}@example.com")),
+        contact: Contact {
+            phone: None,
+            email: Some(format!("{name}@example.com")),
+        },
         token_hash: [token; 32],
         password_version: 1,
         ip: Some("203.0.113.7".to_string()),
@@ -113,7 +116,7 @@ fn open_twice_is_idempotent_and_wal() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
 }
 
 #[test]
@@ -139,7 +142,7 @@ fn create_event_uses_defaults_and_lists_newest_first() {
     assert_eq!(a.match_threshold, pf_core::config::DEFAULT_MATCH_THRESHOLD);
     assert!(a.allow_all_photos);
     assert_eq!(a.download_mode, DownloadMode::Originals);
-    assert!(!a.require_contact);
+    assert_eq!(a.entry_fields, EntryFields::default());
     assert_eq!(a.theme, pf_core::api::Theme::Ledger);
     assert_eq!(a.created_at, 100);
 
@@ -210,6 +213,10 @@ fn password_change_bumps_version() {
 fn update_event_sets_every_field() {
     let s = store();
     let e = s.create_event(new_event("party", 1)).unwrap();
+    let asks_phone = EntryFields {
+        phone: FieldRule::Required,
+        email: FieldRule::Optional,
+    };
     let u = s
         .update_event(
             e.id,
@@ -222,7 +229,7 @@ fn update_event_sets_every_field() {
                 match_threshold: Some(0.33),
                 allow_all_photos: Some(false),
                 download_mode: Some(DownloadMode::Previews),
-                require_contact: Some(true),
+                entry_fields: Some(asks_phone),
                 theme: Some(pf_core::api::Theme::Nocturne),
                 features: None,
             },
@@ -233,7 +240,7 @@ fn update_event_sets_every_field() {
     assert_eq!(u.match_threshold, 0.33);
     assert!(!u.allow_all_photos);
     assert_eq!(u.download_mode, DownloadMode::Previews);
-    assert!(u.require_contact);
+    assert_eq!(u.entry_fields, asks_phone);
     assert_eq!(u.theme, pf_core::api::Theme::Nocturne);
     assert_eq!(s.get_event(e.id).unwrap(), Some(u));
 
@@ -520,7 +527,7 @@ fn guest_token_lookup_and_revoke() {
     let e = s.create_event(new_event("party", 1)).unwrap();
     let g = s.create_guest(new_guest(e.id, "ann", 7, 100)).unwrap();
     assert_eq!(g.name, "ann");
-    assert_eq!(g.contact.as_deref(), Some("ann@example.com"));
+    assert_eq!(g.contact.email.as_deref(), Some("ann@example.com"));
     assert_eq!(g.password_version, 1);
     assert_eq!((g.created_at, g.last_seen, g.revoked_at), (100, 100, None));
     assert_eq!(g.ip.as_deref(), Some("203.0.113.7"));
@@ -605,7 +612,7 @@ fn log_filters_by_event_and_guest_newest_first() {
     assert_eq!(all[0].guest_name, None);
     assert_eq!(all[1].kind, LogKind::View);
     assert_eq!(all[1].guest_name.as_deref(), Some("ann"));
-    assert_eq!(all[1].contact.as_deref(), Some("ann@example.com"));
+    assert_eq!(all[1].contact.email.as_deref(), Some("ann@example.com"));
     assert_eq!(all[1].event_name, "Event one");
     assert_eq!(all[1].detail, json!({ "ts": 300 }));
     assert_eq!(all[1].ip.as_deref(), Some("203.0.113.7"));
@@ -640,6 +647,121 @@ fn log_filters_by_event_and_guest_newest_first() {
         .unwrap();
     let ts: Vec<i64> = page.iter().map(|r| r.ts).collect();
     assert_eq!(ts, vec![300, 200]);
+}
+
+#[test]
+fn log_people_groups_guests_by_who_they_say_they_are() {
+    let s = store();
+    let e1 = s.create_event(new_event("one", 1)).unwrap();
+    let e2 = s.create_event(new_event("two", 2)).unwrap();
+    let mut token = 0;
+    let mut enter = |event: EventId, name: &str, phone: Option<&str>, email: Option<&str>, ts| {
+        token += 1;
+        let guest = s
+            .create_guest(NewGuest {
+                contact: Contact {
+                    phone: phone.map(Into::into),
+                    email: email.map(Into::into),
+                },
+                ..new_guest(event, name, token, ts)
+            })
+            .unwrap();
+        log(&s, ts, event, Some(guest.id), LogKind::Enter);
+        guest.id
+    };
+    let phone = enter(
+        e1.id,
+        "José García",
+        Some("+91 98765-43210"),
+        Some("J@x.in"),
+        10,
+    );
+    let laptop = enter(
+        e1.id,
+        " JOSÉ  garcía",
+        Some("919876543210"),
+        Some("j@x.in"),
+        20,
+    );
+    let namesake = enter(e1.id, "José García", None, None, 30);
+    let other_event = enter(
+        e2.id,
+        "José García",
+        Some("+91 98765-43210"),
+        Some("j@x.in"),
+        40,
+    );
+    log(&s, 50, e1.id, Some(phone), LogKind::View);
+    for (ts, name) in [(5, "100% me"), (6, "Mallory")] {
+        s.log_access(NewLogEntry {
+            ts,
+            event_id: e1.id,
+            guest_id: None,
+            kind: LogKind::EnterFailed,
+            detail: json!({ "name": name }),
+            ip: None,
+            country: None,
+            user_agent: None,
+        })
+        .unwrap();
+    }
+    let people = |f: LogFilter| -> Vec<(Option<GuestId>, u32)> {
+        let rows = s.query_log_people(&f).unwrap();
+        rows.iter().map(|p| (p.guest_id, p.entries)).collect()
+    };
+    let search = |text: &str| LogFilter {
+        search: Some(text.into()),
+        ..Default::default()
+    };
+    let all = [
+        (Some(phone), 3),
+        (Some(other_event), 1),
+        (Some(namesake), 1),
+        (None, 2),
+    ];
+    assert_eq!(people(LogFilter::default()), all);
+    assert_eq!(people(search("  ")), all, "a blank search is no search");
+    assert_eq!(people(search("JOSÉ g")).len(), 3);
+    assert_eq!(people(search("98765 43")).len(), 2);
+    assert_eq!(people(search("J@X.IN")).len(), 2);
+    assert_eq!(people(search("mallory")), [(None, 1)]);
+    assert_eq!(people(search("%")), [(None, 1)], "no wildcards");
+    assert!(people(search("Table 5")).is_empty());
+    let shown = LogFilter {
+        hide_failed: true,
+        event_id: Some(e1.id),
+        ..Default::default()
+    };
+    assert_eq!(people(shown), [(Some(phone), 3), (Some(namesake), 1)]);
+    let viewers = LogFilter {
+        kind: Some(LogKind::View),
+        ..Default::default()
+    };
+    assert_eq!(people(viewers), [(Some(phone), 1)]);
+    let second = LogFilter {
+        offset: 1,
+        limit: 1,
+        ..Default::default()
+    };
+    assert_eq!(people(second), [(Some(other_event), 1)]);
+
+    // Any guest of the person expands to all of their entries.
+    for id in [phone, laptop] {
+        let rows = s
+            .query_log(&LogFilter {
+                person: Some(id),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(rows.iter().map(|r| r.ts).collect::<Vec<_>>(), [50, 20, 10]);
+    }
+    let rows = s
+        .query_log(&LogFilter {
+            person: Some(namesake),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1, "no contact details is not the same person");
 }
 
 #[test]
@@ -1067,7 +1189,7 @@ fn migration_4_adds_converted_and_clears_index_errors() {
     let version: i64 = raw(&path)
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
     assert!(!s.get_photo(1, 5).unwrap().unwrap().converted);
     assert_eq!(s.list_photo_files(1).unwrap().len(), 1);
     assert!(s.list_index_errors(1).unwrap().is_empty());
@@ -1413,7 +1535,7 @@ fn migration_010_keeps_existing_rows() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
     for (table, n) in [("events", 1), ("photos", 1), ("faces", 1), ("guests", 1)] {
         assert_eq!(count(&conn, table), n, "{table}");
     }

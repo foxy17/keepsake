@@ -9,7 +9,7 @@ const event: EventPublic = {
   name: 'Asha & Rohan',
   has_cover: true,
   status: 'open',
-  require_contact: false,
+  entry_fields: { phone: 'hidden', email: 'hidden' },
   theme: 'ledger',
   allow_all_photos: true,
   download_mode: 'originals',
@@ -38,7 +38,7 @@ it('accepts a name without a password after the host clears it', async () => {
   render(<Landing api={mockGuestApi({ enter })} event={{ ...event, passwordless: true }} initialName="Mia" onEntered={vi.fn()} />);
   expect(screen.queryByTestId('enter-password')).toBeNull();
   fireEvent.click(screen.getByTestId('enter-submit'));
-  await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: '' }));
+  await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', password: '' }));
 });
 
 describe('Landing cover', () => {
@@ -98,7 +98,7 @@ describe('Landing with a person link', () => {
     fireEvent.input(screen.getByTestId('enter-name'), { target: { value: 'Mia' } });
     fireEvent.input(screen.getByTestId('enter-password'), { target: { value: 'rose' } });
     fireEvent.click(screen.getByTestId('enter-submit'));
-    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', contact: null, password: 'rose', link: 'tok-1' }));
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ name: 'Mia', password: 'rose', link: 'tok-1' }));
     await waitFor(() => expect(onEntered).toHaveBeenCalledWith(expect.objectContaining({ link_label: 'Photos picked for you' })));
   });
 
