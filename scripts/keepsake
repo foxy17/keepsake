@@ -22,6 +22,50 @@ info() { printf '  %s\n' "$*"; }
 warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*" >&2; }
 die() { printf '%sError:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 
+# The logo, for people only: each character of the picture is a pixel, and a line shows two rows.
+logo() {
+  [[ -t 1 && -z ${NO_COLOR:-} && -z ${KEEPSAKE_LOGO:-} && ${TERM:-dumb} != dumb && ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} == *[Uu][Tt][Ff]* ]] || return 0
+  export KEEPSAKE_LOGO=shown # setup may start itself again
+  local -A color=([P]=217 [R]=167 [Y]=222 [K]=236 [C]=230)
+  local picture=(
+    ..PPPP........PPPP..
+    .PPPPPPP....PPPPPPP.
+    .PPPPPPPPKKPPPPPPPP.
+    ..PPPPPPPKKPPPPPPP..
+    ....PPPPPKKPPPPP....
+    .RRRRRRRRRRRRRRRRRR.
+    RRRRRRRRRRRRRRRRCCRR
+    RRRRRRRYYYYYYRRRRRRR
+    RRRRRRYYYKKYYYRRRRRR
+    RRRRRYYYKKKKYYYRRRRR
+    RRRRRYYKKKKKKYYRRRRR
+    RRRRRYYYKKKKYYYRRRRR
+    RRRRRRYYYKKYYYRRRRRR
+    RRRRRRRYYYYYYRRRRRRR
+    RRRRRRRRRRRRRRRRRRRR
+    .RRRRRRRRRRRRRRRRRR.
+  )
+  local y x top low line
+  echo
+  for ((y = 0; y < ${#picture[@]}; y += 2)); do
+    line='  '
+    for ((x = 0; x < ${#picture[y]}; x++)); do
+      top=${picture[y]:x:1} low=${picture[y + 1]:x:1}
+      case $top$low in
+        ..) line+=' ' ;;
+        .?) line+=$'\e[38;5;'"${color[$low]}m▄$N" ;;
+        ?.) line+=$'\e[38;5;'"${color[$top]}m▀$N" ;;
+        *) line+=$'\e[38;5;'"${color[$top]};48;5;${color[$low]}m▀$N" ;;
+      esac
+    done
+    case $y in
+      6) line+="   ${B}Keepsake${N} $(version)" ;;
+      8) line+='   Your photos, on your own server' ;;
+    esac
+    printf '%s\n' "$line"
+  done
+}
+
 # ask QUESTION DEFAULT: the answer goes to $REPLY.
 ask() {
   [[ -t 0 ]] || die "Cannot ask \"$1\" without a terminal. See keepsake help for the matching option."
@@ -862,6 +906,7 @@ cmd_setup() {
   trap 'echo; exit 130' INT
   AT_EXIT=how_to_continue
 
+  logo
   step '1/5 This server'
   case $(uname -s)/$(uname -m) in
     Linux/x86_64 | Linux/aarch64) ok "Linux $(uname -m)" ;;
@@ -1000,6 +1045,7 @@ cmd_doctor() {
 
 usage() {
   cat <<'HELP'
+
 Set up and look after Keepsake on this server.
 
   keepsake setup              Set up Keepsake. Run it again to continue or change nothing.
@@ -1064,7 +1110,7 @@ main() {
     stop) need_setup; lock; touch "$STATE/stopped"; compose stop; ok 'Stopped. It stays off until you run: keepsake start' ;;
     restart) need_setup; lock; unstoppable; rm -f "$STATE/stopped"; compose restart; start_app; ok 'Running' ;;
     version | --version) echo "Keepsake $(version)" ;;
-    help | --help | -h) usage ;;
+    help | --help | -h) logo; usage ;;
     *) usage >&2; die "Unknown command: $command" ;;
   esac
 }
