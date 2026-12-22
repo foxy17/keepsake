@@ -60,7 +60,7 @@ The rest of this page explains the modes and the steps by hand.
 
 ## Pick a mode
 
-| | Gallery-only | Full server |
+| Feature | Gallery-only | Full server |
 |---|---|---|
 | Suitable for | Small Oracle Cloud or EC2 VMs | Hosts with room for inference |
 | Indexing, face grouping and analysis | Prepare on a PC | Run on the server or import |
@@ -105,25 +105,23 @@ set `KEEPSAKE_GALLERY_ONLY=false` in `.env`, then continue at [Start](#start).
 
 1. Finish indexing and photo analysis. Review sharing, covers and people. Rescan changed photos.
    Quit Keepsake from the tray. Use the Windows ZIP build in PowerShell for command output.
-2. Export to a **new** directory on a private disk outside the library and the data folder.
+2.  Export to a **new** directory on a private disk outside the library and the data folder.
 
-```powershell
-.\Keepsake.exe export-vps "D:\KeepsakeExport"
-```
+        .\Keepsake.exe export-vps "D:\KeepsakeExport"
 
-If using a custom data folder, add `--data-dir "D:\KeepsakeData"` before `export-vps`.
-The export includes **every event**, indexed originals (even hidden ones), thumbnails, previews,
-analysis, face data, guest password hashes and existing person and family links. Indexed uploads
-can include guest names in paths. Keep the whole export private. The export excludes model files,
-admin credentials, global settings, guest sessions, access logs and the pending upload queue.
+    If using a custom data folder, add `--data-dir "D:\KeepsakeData"` before `export-vps`.
+    The export includes **every event**, indexed originals (even hidden ones), thumbnails, previews,
+    analysis, face data, guest password hashes and existing person and family links. Indexed uploads
+    can include guest names in paths. Keep the whole export private. The export excludes model files,
+    admin credentials, global settings, guest sessions, access logs and the pending upload queue.
 
-3. [`Keepsake.exe send`](#send-a-gallery-from-your-pc) does steps 2 and 3 and can continue after a dropped connection.
+3.  [`Keepsake.exe send`](#send-a-gallery-from-your-pc) does steps 2 and 3 and can continue after a dropped connection.
    By hand, copy the two directories over SSH. Replace the user and hostname. Check the destination is
    empty. An export is a new installation, not a merge with a live server.
 
-```powershell
-scp -pr "D:\KeepsakeExport\photos" "D:\KeepsakeExport\data" user@server:keepsake/
-```
+        scp -pr "D:\KeepsakeExport\photos" `
+            "D:\KeepsakeExport\data" `
+            user@server:keepsake/
 
 Some versions of scp round modification times to seconds. The gallery still works, but
 a later full-server rescan may reprocess files. Use `rsync -a` from a compatible shell
@@ -170,14 +168,12 @@ Caddy handles certificates and redirects. The dashboard requires a separate oute
 
 1. Run `docker run --rm -it caddy:2-alpine caddy hash-password` and enter a strong password
    different from the app password. Copy the resulting bcrypt hash.
-2. Append these lines to `.env`, replacing the hostname and hash. Keep the single
+2.  Append these lines to `.env`, replacing the hostname and hash. Keep the single
    quotes around the hash so Compose does not expand its dollar signs.
 
-```dotenv
-COMPOSE_FILE=docker-compose.yml:docker-compose.public.yml
-KEEPSAKE_DOMAIN=photos.example.org
-KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
-```
+        COMPOSE_FILE=docker-compose.yml:docker-compose.public.yml
+        KEEPSAKE_DOMAIN=photos.example.org
+        KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
 
 3. Run `docker compose config -q && docker compose up -d --wait`.
    Open `https://photos.example.org/admin/`. Use **owner** and the outer password,
@@ -193,11 +189,9 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
 With the `keepsake` command, run `keepsake update`. These are the steps by hand.
 
 1. Stop Keepsake and back up the data and photo directories, your Compose files, Caddy configuration and private environment file. Keep the Caddy volumes.
-2. Extract the new server archive into a separate directory and compare it with your existing configuration. If you use the bundled Caddy setup, update the guest matcher to include share folders.
+2.  Extract the new server archive into a separate directory and compare it with your existing configuration. If you use the bundled Caddy setup, update the guest matcher to include share folders.
 
-    ```caddyfile
-    @gallery path /e/* /s/* /_g/*
-    ```
+        @gallery path /e/* /s/* /_g/*
 
 3. Set `KEEPSAKE_VERSION=0.4.8` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
 4. Check an existing invitation and a folder link. Albums with All photos turned off keep their saved highlights hidden until you explicitly enable them. To roll back, restore the database backup along with the previous image.

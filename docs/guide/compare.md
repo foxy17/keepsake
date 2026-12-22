@@ -8,7 +8,7 @@ I make Keepsake, so check the linked sources. I read them on 22 December 2026, a
 
 ## At a glance
 
-| | Keepsake | Immich | PhotoPrism | Memtly | Google Photos |
+| Feature | Keepsake | Immich | PhotoPrism | Memtly | Google Photos |
 | --- | --- | --- | --- | --- | --- |
 | Made for | One event and its guests | Your photo library | Your photo library | Collecting event photos | Your photo library |
 | You host it | Yes | Yes | Yes | Yes | No |

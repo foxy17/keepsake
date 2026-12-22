@@ -3,4 +3,9 @@
 {% block content %}
 <h1>This one didn't develop</h1>
 <p>There's no page at this address. Search the guides, or <a href="{{ 'guide/'|url }}">see them all</a>.</p>
+<nav class="related" aria-label="Popular guides">
+  <a href="{{ 'guide/guest/'|url }}">Guest instructions</a>
+  <a href="{{ 'guide/windows/'|url }}">Windows setup</a>
+  <a href="{{ 'guide/docker-and-vps/'|url }}">Linux and Docker</a>
+</nav>
 {% endblock %}

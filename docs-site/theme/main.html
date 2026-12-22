@@ -45,14 +45,27 @@
   {%- endif %}
 </div>
 
-<div class="page">
+{%- set heads = page.toc.items[0].children if page and page.toc.items else [] %}
+{%- macro contents() %}
+    <ul>
+    {%- for head in heads %}
+      <li><a href="{{ head.url }}">{{ head.title }}</a>
+        {%- if head.children %}
+        <ul>{% for child in head.children %}<li><a href="{{ child.url }}">{{ child.title }}</a></li>{% endfor %}</ul>
+        {%- endif %}
+      </li>
+    {%- endfor %}
+    </ul>
+{%- endmacro %}
+<div class="page{% if not page %} missing{% endif %}">
   <aside>
     <div class="search" role="search">
       <label for="mkdocs-search-query">Search the guides</label>
-      <input type="search" id="mkdocs-search-query" autocomplete="off">
+      <input type="search" id="mkdocs-search-query" autocomplete="off" placeholder="Search guides">
       <div id="mkdocs-search-results" aria-live="polite" data-no-results-text="Nothing found. Try another word." hidden></div>
     </div>
-    <button class="menu" type="button" aria-expanded="false" aria-controls="guides">All guides</button>
+    {%- if page %}
+    <button class="menu" type="button" aria-expanded="false" aria-controls="guides">Browse</button>
     <nav id="guides" aria-label="Guides">
       {%- macro entry(item) %}<li><a href="{{ item.url|url }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.title }}</a></li>{% endmacro %}
       {%- for item in nav %}
@@ -64,11 +77,25 @@
       {%- endif %}
       {%- endfor %}
     </nav>
+    {%- endif %}
   </aside>
 
   <main id="content">
     <article>
-{% block content %}{{ page.content }}{% endblock %}
+{% block content %}
+      {{ heading }}
+      {%- if related %}
+      <nav class="related" aria-label="Related guides">
+        <a href="{{ 'guide/'|url }}">All guides</a>
+        {%- for link in related if not link.endswith(('>Guides</a>', '>All guides</a>')) %}{{ link }}{% endfor %}
+      </nav>
+      {%- for note in review %}<p>{{ note }}</p>{% endfor %}
+      {%- endif %}
+      {%- if heads|length > 1 %}
+      <details class="contents"><summary>On this page</summary>{{ contents() }}</details>
+      {%- endif %}
+      {{ guide_body }}
+{% endblock %}
     </article>
     {%- if page %}
     <nav class="turn" aria-label="More guides">
@@ -79,11 +106,10 @@
     {%- endif %}
   </main>
 
-  {%- set heads = page.toc.items[0].children if page and page.toc.items else [] %}
   {%- if heads|length > 1 %}
   <nav class="toc" aria-label="On this page">
     <h2>On this page</h2>
-    <ul>{% for head in heads %}<li><a href="{{ head.url }}">{{ head.title }}</a></li>{% endfor %}</ul>
+    {{ contents() }}
   </nav>
   {%- endif %}
 </div>

@@ -253,6 +253,11 @@
     $$('.tabs button').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
   }));
 
+  const showLog = () => $('.tabs [data-view=host]').click();
+  $('nav a[href="#log"]').addEventListener('click', showLog);
+  if (location.hash === '#log') showLog();
+  window.addEventListener('hashchange', () => { if (location.hash === '#log') showLog(); });
+
   /* Each feature shows its own screen. On narrow screens it opens under the feature. */
   const taped = $('.taped');
   const home = taped.parentElement;

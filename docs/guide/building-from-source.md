@@ -22,7 +22,8 @@ Both scripts build the web apps first. Add `-NoHeic` to skip HEIC support. Check
 The [Docker build](docker-and-vps.md#operations) installs its own dependencies. For a native Debian or Ubuntu build, install the HEIC libraries and build the web apps before compiling the server.
 
 ```sh
-sudo apt-get install --no-install-recommends libheif-dev libheif-plugin-libde265 pkg-config
+sudo apt-get install --no-install-recommends \
+  libheif-dev libheif-plugin-libde265 pkg-config
 npm --prefix web ci
 npm --prefix web run build
 cargo build --release --locked -p photofinder

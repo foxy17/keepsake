@@ -208,7 +208,8 @@
     </div>
 
     <h3 class="more">It works out who's who</h3>
-    <div class="bench swipe">
+    <p class="swipe-help">Scroll sideways for more tools →</p>
+    <div class="bench swipe" tabindex="0">
       <article class="tool night">
         <h3>See who it spotted</h3>
         <p>It tells the main people from faces in the crowd.</p>
@@ -239,7 +240,8 @@
     </div>
 
     <h3 class="more">And the rest of the toolbox</h3>
-    <div class="bench swipe">
+    <p class="swipe-help">Scroll sideways for more tools →</p>
+    <div class="bench swipe" tabindex="0">
 
       <article class="tool big pink">
         <h3>Put the best shots first</h3>
@@ -387,13 +389,13 @@ You can add your photos until 20 Dec.</textarea></label>
 
 <section class="views" id="log" aria-label="Screenshots">
   <div class="wrap">
-    <div class="table" id="table" data-view="guest">
-      <figure class="mount host"><img src="img/log.webp" alt="The host's access log in Keepsake, grouped by guest, with Meera's visit opened" width="1650" height="1050" loading="lazy"></figure>
-      <figure class="mount phone"><img src="img/gallery.webp" alt="A guest's gallery on a phone, showing only the photos Meera is in" width="780" height="1560" loading="lazy"></figure>
-    </div>
     <div class="tabs" role="group" aria-label="Choose a view">
       <button type="button" data-view="guest" aria-pressed="true"><b>Guest view</b>They take a selfie and get their own photos.</button>
       <button type="button" data-view="host" aria-pressed="false"><b>Host view</b>You see who visited and what they opened.</button>
+    </div>
+    <div class="table" id="table" data-view="guest">
+      <a class="mount host" href="img/log.webp" title="Open full-size screenshot"><img src="img/log.webp" alt="The host's access log in Keepsake, grouped by guest, with Meera's visit opened" width="1650" height="1050" loading="lazy"></a>
+      <a class="mount phone" href="img/gallery.webp" title="Open full-size screenshot"><img src="img/gallery.webp" alt="A guest's gallery on a phone, showing only the photos Meera is in" width="780" height="1560" loading="lazy"></a>
     </div>
   </div>
 </section>
@@ -405,7 +407,7 @@ You can add your photos until 20 Dec.</textarea></label>
 
     <div class="route" data-item="photos">
       <fieldset><legend>Where does it go?</legend><div class="choices"><label><input type="radio" name="route" value="photos" checked><span>My photos</span></label><label><input type="radio" name="route" value="selfie"><span>A selfie</span></label><label><input type="radio" name="route" value="uploads"><span>Guest uploads</span></label><label><input type="radio" name="route" value="visits"><span>Names and visits</span></label></div></fieldset>
-      <svg class="map" viewBox="0 0 900 270" aria-hidden="true">
+      <svg class="map" viewBox="0 0 900 232" aria-hidden="true">
         <g fill="none" stroke="#fff2d7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
           <path class="road" d="M176 168C240 120 296 206 372 168" stroke-dasharray="2 13"/>
           <path d="M570 168C620 130 660 200 706 168" stroke-dasharray="2 13" opacity=".35"/>
@@ -418,8 +420,8 @@ You can add your photos until 20 Dec.</textarea></label>
         <g fill="none" stroke="#fff2d7" stroke-width="4" stroke-linecap="round" opacity=".45"><path d="M738 206c-34 0-40-46-4-50 2-42 62-46 70-10 38-8 52 58 6 60Z" stroke-dasharray="9 11"/><path d="m752 128 50 92"/></g>
         <g class="held" transform="translate(471 161)" stroke="#1c0f16" stroke-width="3"><rect x="-18" y="-20" width="36" height="40" rx="2" fill="#fff2d7"/><rect x="-12" y="-14" width="24" height="21" fill="#ac333c"/></g>
         <g class="parcel" stroke="#1c0f16" stroke-width="3"><rect x="-18" y="-20" width="36" height="40" rx="2" fill="#fff2d7"/><rect x="-12" y="-14" width="24" height="21" fill="#ac333c"/></g>
-        <g fill="#fff2d7" font-family="DM Sans, system-ui, sans-serif" font-size="19" font-weight="700" text-anchor="middle"><text x="132" y="264">Guest's phone</text><text x="471" y="264">Your machine</text><text x="768" y="264" opacity=".7">No Keepsake cloud</text></g>
       </svg>
+      <div class="captions"><span>Guest's phone</span><span>Your machine</span><span>No Keepsake cloud</span></div>
       <p id="route-note" aria-live="polite">They stay in the folder you chose. Keepsake makes an index and previews next to its own data.</p>
     </div>
 
@@ -433,6 +435,7 @@ You can add your photos until 20 Dec.</textarea></label>
     <div class="open">
       <div class="shell">
         <div role="group" aria-label="Choose commands"><button type="button" data-cmd="server" aria-pressed="true">Set up a server</button><button type="button" data-cmd="build" aria-pressed="false">Build it</button><button type="button" data-cmd="move" aria-pressed="false">Send your gallery</button></div>
+        <p class="cmd-tools"><span>Scroll sideways →</span><button type="button" hidden>Copy code</button></p>
         <pre tabindex="0" aria-label="Commands"><code id="cmd">curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh</code></pre>
         <p id="cmd-note">Paste this into your Linux server. Stop whenever you like and run it again to continue.</p>
       </div>

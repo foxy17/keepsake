@@ -8,7 +8,7 @@ I make Keepsake and have no connection to Kwikpic. Its details come from its own
 
 ## Side by side
 
-| | Keepsake | Kwikpic |
+| Feature | Keepsake | Kwikpic |
 | --- | --- | --- |
 | Guests find photos by selfie | Yes | [Yes](https://www.kwikpic.in/llms.txt) |
 | Guests need an app | No | [No](https://www.kwikpic.in/llms.txt) |

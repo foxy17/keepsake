@@ -56,7 +56,7 @@
       bar.innerHTML = `<p><b>Can I count your visit?</b> This website uses Google Analytics to see which pages help. If you say no, it sets no cookies, but Google still gets a basic signal. <a href="${HOME}privacy/">Details</a></p>
         <p><button type="button" value="granted">Allow cookies</button><button type="button" value="denied">No thanks</button></p>`;
       bar.addEventListener('click', (e) => { if (e.target.value) close(e.target.value); });
-      document.body.append(bar);
+      document.querySelector('body > nav, .bar').before(bar);
     }
     if (focus) bar.querySelector('button').focus();
   }

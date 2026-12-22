@@ -36,7 +36,9 @@ Save the labels in this format. Use a slash between folders in a photo path. The
 After the first model download, open PowerShell in the extracted ZIP folder.
 
 ```powershell
-.\Keepsake.exe eval folder --photos "C:\KeepsakeEval\photos" --labels "C:\KeepsakeEval\labels.json"
+.\Keepsake.exe eval folder `
+  --photos "C:\KeepsakeEval\photos" `
+  --labels "C:\KeepsakeEval\labels.json"
 ```
 
 Use `--thresholds 0.20:0.60:0.02` to choose the range and step. Add `--provider cpu`, `--provider directml` or `--provider both` to select the engine. Save the results with `--out results.json`.
