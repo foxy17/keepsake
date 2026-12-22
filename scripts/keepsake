@@ -768,10 +768,20 @@ set_domain() {
     COMPOSE_FILE "$(compose_files_without_public):docker-compose.public.yml"
 }
 
+download_caddy() { # Docker Hub refuses a download now and then
+  local wait
+  docker image inspect caddy:2-alpine >/dev/null 2>&1 && return
+  for wait in 5 15 0; do
+    if docker pull -q caddy:2-alpine >/dev/null; then return; fi
+    sleep "$wait"
+  done
+  die 'Could not download the Caddy web server from Docker Hub. Wait a few minutes and run the same command again.'
+}
+
 new_outer_password() {
   local password hash
   password=$(head -c 600 /dev/urandom | LC_ALL=C tr -dc 'a-hjkmnp-z2-9' | cut -c1-20)
-  docker image inspect caddy:2-alpine >/dev/null 2>&1 || docker pull -q caddy:2-alpine >/dev/null
+  download_caddy
   hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2-alpine caddy hash-password)
   [[ $hash == \$2* ]] || die 'Could not prepare the dashboard sign-in.'
   env_set KEEPSAKE_ADMIN_HASH "$hash"

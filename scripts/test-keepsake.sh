@@ -167,9 +167,10 @@ check 'without going back in time again' login newer-password
 check 'the replaced database is kept' docker run --rm --user 0 -v "$home/data:/data" --entrypoint sh "$image" -c 'ls /data/undone-*/photofinder.db >/dev/null'
 printf 'first-password' | keepsake password
 # A public address. Caddy signs .localhost names itself.
-KEEPSAKE_YES=true keepsake domain one.localhost >"$work/out" 2>&1 || true
+KEEPSAKE_YES=true keepsake domain one.localhost >"$work/out" 2>&1 || cat "$work/out"
 caddy() { docker inspect -f "$1" "$(cd "$home" && docker compose ps -q caddy)"; }
 serves() { [[ $(curl -sk --resolve "$1:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$1/admin/api/state") == 401 ]]; }
+serves one.localhost || cat "$work/out"
 check 'the public address' serves one.localhost
 cat >"$work/later.py" <<'PY'
 import os, pty, sys
