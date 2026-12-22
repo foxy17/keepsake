@@ -56,7 +56,12 @@ fn serve(command: &str, server: &Path, behavior: &str) -> Result<i32> {
             }
             ("list", "protocol 2") => println!("keepsake-receive 2"),
             ("list", _) => {
-                println!("Welcome!\r\nkeepsake-receive 1");
+                let free = if behavior == "small disk" {
+                    1 << 30
+                } else {
+                    1u64 << 40
+                };
+                println!("Welcome!\r\nkeepsake-receive 1 {free}");
                 for (path, size) in tree(&incoming)? {
                     println!("{size}\t{path}");
                 }
@@ -327,6 +332,7 @@ fn failures_say_what_to_do() -> Result<()> {
         ("not installed", "Set it up on the server first"),
         ("unreachable", "could not connect"),
         ("protocol 2", "same Keepsake version"),
+        ("small disk", "the server has 1073.7 MB free"),
         ("full disk", "Run the same command again"),
         ("bad library", "Run the same command again"),
     ] {

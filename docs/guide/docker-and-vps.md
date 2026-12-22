@@ -10,7 +10,7 @@ Sign in to the server over SSH and run:
 curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh
 ```
 
-It asks where you prepare the photos, which address to use and whether to update at night. It installs Docker if needed, after asking. Python is only needed for `keepsake doctor`. Stop at any point and run `keepsake setup` (or the same line again) to continue. It works on any 64-bit x86 or ARM Linux that Docker supports.
+It asks where you prepare the photos, which address to use and whether to update at night. It installs Docker if needed, after asking. Python is only needed for `keepsake doctor`. Stop at any point and run the same line again to continue. It needs 64-bit x86 or ARM Linux. Docker installs itself on Ubuntu, Debian, Fedora, CentOS, RHEL, Rocky, AlmaLinux and Oracle Linux. On others, such as Amazon Linux, install Docker with Compose first.
 
 | Address | What you get |
 | --- | --- |
@@ -41,10 +41,12 @@ This exports to a new folder, copies it over SSH and starts it on the server. If
 | `keepsake auto-update on` or `off` | Does that every night between 4:00 and 4:30 server time |
 | `keepsake backup [FOLDER]` | Saves data and settings to one file. Add `--photos` for the originals. The gallery is offline while it copies. |
 | `keepsake restore FILE` | Goes back to a backup. On a new server, run setup first. |
+| `keepsake cleanup` | Deletes replaced galleries and unfinished uploads, after showing them and asking |
+| `keepsake stop` or `start` | Turns the gallery off or on. Nightly updates leave a stopped gallery alone. |
 | `keepsake domain HOST` | Changes the public address |
 | `keepsake password` | Sets a new dashboard password and signs everyone out of the dashboard |
 
-An update keeps your changes to `docker-compose.yml`, `docker-compose.public.yml` and the `Caddyfile`, and puts the new version beside them as `*.new`. Put your own Compose settings in `docker-compose.override.yml`. Automatic updates trust the releases of this project on GitHub. The checksum catches a damaged download, not a compromised account.
+An update keeps your changes to `docker-compose.yml`, `docker-compose.public.yml` and the `Caddyfile`, and puts the new version beside them as `*.new`. Put your own Compose settings in `docker-compose.override.yml`. After a power cut or a dropped connection, the server finishes the interrupted step when it starts or at the next command. Automatic updates trust the releases of this project on GitHub. The checksum catches a damaged download, not a compromised account.
 
 If you installed by hand in `~/keepsake`, the same install line adds the command to that installation and leaves your data and files in place. Make a [backup](backup.md) first.
 

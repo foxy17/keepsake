@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 
 use super::RETRY;
 
-/// Each listing starts with this and the protocol number.
+/// Each listing starts with this, the protocol number and the free space in bytes.
 const HEADER: &str = "keepsake-receive ";
 const PROTOCOL: &str = "1";
 /// Ends the first listing, while the connection stays open for the files.
@@ -91,7 +91,7 @@ impl Receiver<'_> {
     /// `send` gets the first listing and the server's tar input. Returns the second listing.
     pub fn upload(
         &self,
-        send: impl FnOnce(&Received, &mut ChildStdin) -> Result<()>,
+        send: impl FnOnce(&Received, u64, &mut ChildStdin) -> Result<()>,
     ) -> Result<Received> {
         let list = self.verb("list", self.replace);
         let put = self.verb("put", false);
@@ -100,12 +100,13 @@ impl Receiver<'_> {
         let mut stdin = child.stdin.take().context("ssh has no input")?;
         let mut stdout = BufReader::new(child.stdout.take().context("ssh has no output")?);
 
-        let before = match read_listing(&mut stdout) {
+        let (before, free) = match read_listing(&mut stdout) {
             Ok(Listing {
                 files: Some(files),
+                free,
                 ended: true,
                 ..
-            }) => files,
+            }) => (files, free),
             Ok(listing) => {
                 drop(stdin);
                 io::copy(&mut stdout, &mut io::sink())?;
@@ -117,7 +118,7 @@ impl Receiver<'_> {
             }
         };
 
-        let delivered = match send(&before, &mut stdin) {
+        let delivered = match send(&before, free, &mut stdin) {
             Ok(()) => true,
             Err(e) if closed_by_server(&e) => false,
             Err(e) => {
@@ -186,6 +187,8 @@ fn closed_by_server(error: &anyhow::Error) -> bool {
 struct Listing {
     /// `None` when the header never came.
     files: Option<Received>,
+    /// Bytes the server can still store.
+    free: u64,
     /// Whether [`LISTED`] ended it, not the end of the output.
     ended: bool,
     /// What came before the header, for example from a login script.
@@ -210,8 +213,13 @@ fn read_listing(output: &mut impl BufRead) -> Result<Listing> {
                     .with_context(|| format!("Unexpected line from the server: {line}"))?;
                 files.insert(path.to_owned(), size);
             }
-            None => match line.strip_prefix(HEADER) {
-                Some(PROTOCOL) => listing.files = Some(Received::new()),
+            None => match line.strip_prefix(HEADER).map(|h| h.split_once(' ')) {
+                Some(Some((PROTOCOL, free))) => {
+                    listing.files = Some(Received::new());
+                    listing.free = free
+                        .parse()
+                        .with_context(|| format!("Unexpected line from the server: {line}"))?;
+                }
                 Some(_) => bail!(
                     "The server and this computer use different transfer versions. Install the \
                      same Keepsake version on both."

@@ -34,8 +34,8 @@ main() {
     mv "$tmp/files/keepsake" "$tmp/keepsake"
     mkdir -p "$dir"
     # An installation made by hand keeps its files. `keepsake update` brings them up to date.
-    if [ -f "$dir/docker-compose.yml" ]; then
-      grep -q '^KEEPSAKE_VERSION=' "$dir/.env" 2>/dev/null ||
+    if [ -f "$dir/.env" ]; then
+      grep -q '^KEEPSAKE_VERSION=' "$dir/.env" ||
         fail "Set KEEPSAKE_VERSION in $dir/.env to the version you run now, then try again."
     else
       cp -R "$tmp/files/." "$dir/"

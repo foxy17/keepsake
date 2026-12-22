@@ -9,7 +9,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 name=ghcr.io/foxy17/keepsake
 work=$(mktemp -d)
 home=$work/keepsake-test
-export KEEPSAKE_DIR=$home KEEPSAKE_RELEASES=http://127.0.0.1:18080 KEEPSAKE_START_TIMEOUT=60
+export KEEPSAKE_SYSTEM=no KEEPSAKE_DIR=$home KEEPSAKE_RELEASES=http://127.0.0.1:18080 KEEPSAKE_START_TIMEOUT=60
 api=http://127.0.0.1:18470/admin/api
 
 for v in 9.9.1 9.9.2; do docker tag "$image" $name:$v; done
@@ -103,6 +103,11 @@ check 'an edited file is kept' grep -q '^# mine' "$home/Caddyfile"
 check 'with the new one beside it' grep -q '^# 9.9.2' "$home/Caddyfile.new"
 check 'other files are new' grep -q '^# 9.9.2' "$home/docker-compose.yml"
 release 9.9.3
+truncate -s 3000 "$work"/web/download/v9.9.3/*.gz
+(cd "$work/web/download/v9.9.3" && sha256sum ./*.gz | sed 's| \./| |' >SHA256SUMS.txt)
+refuses 'a cut-off archive is refused' keepsake update
+check 'without touching the gallery' running 9.9.2
+release 9.9.3
 refuses 'a version that does not start is undone' keepsake update
 check 'because it did not start' grep -q '9.9.3 did not start. Going back to 9.9.2' "$work/out"
 check 'the old version runs again' running 9.9.2
@@ -131,12 +136,23 @@ tar -xOf "$backup" data/photofinder.db >"$library/data/photofinder.db"
 echo photo >"$library/photos/1/Zoë's photo.jpg"
 echo preview >"$library/data/cache/1/preview.jpg"
 put() { tar -cf - -C "$1" data photos | keepsake receive put "$2"; }
-check 'empty at first' [ "$(keepsake receive list $id)" = 'keepsake-receive 1' ]
+check 'empty at first' grep -qxE 'keepsake-receive 1 [0-9]+' <(keepsake receive list $id)
 tar -cf - -C "$library" photos | keepsake receive put $id
 check 'lists what arrived' grep -qP "^6\tphotos/1/Zoë's photo.jpg$" <(keepsake receive list $id)
 refuses 'half a library is refused' keepsake receive finish $id
 put "$library" $id
-check 'finish' keepsake receive finish $id
+# The connection drops while the new library starts: kept, not undone.
+setsid "$home/keepsake" receive finish $id >"$work/out" 2>&1 &
+finisher=$!
+for ((i = 0; i < 600; i++)); do
+  if grep -q '^library' "$home/.keepsake/pending" 2>/dev/null; then break; fi
+  sleep 0.05
+done
+sleep 1
+kill -9 -- -$finisher
+wait $finisher 2>/dev/null || true
+grep -q '^library' "$home/.keepsake/pending" || { cat "$work/out"; fail 'finish was not interrupted'; }
+check 'an interrupted finish is completed' keepsake _recover
 check 'running with it' running 9.9.2
 check 'the app can read the photos' docker exec "$(cd "$home" && docker compose ps -q photofinder)" cat "/photos/1/Zoë's photo.jpg"
 refuses 'sending the same one again' keepsake receive list $id
@@ -145,9 +161,25 @@ refuses 'a second library needs --replace' keepsake receive list abcdef012345678
 refuses 'odd names are refused' keepsake receive list ../../etc
 echo broken >"$library/data/photofinder.db"
 put "$library" abcdef0123456789
+echo 'services: {photofinder: {labels: {mine: "yes"}}}' >"$home/docker-compose.override.yml"
 refuses 'a library that does not open is undone' keepsake receive finish abcdef0123456789 --replace
 check 'because it did not open' grep -q 'did not start' "$work/out"
 check 'the previous one runs again' running 9.9.2
 check 'with its password' login first-password
 check 'and sending can continue' put "$library" abcdef0123456789
+check 'my override file is used' [ "$(docker inspect -f '{{.Config.Labels.mine}}' "$(cd "$home" && docker compose ps -q photofinder)")" = yes ]
+check 'cleanup' env KEEPSAKE_YES=true "$home/keepsake" cleanup
+[[ -z $(find "$home" -maxdepth 2 -name '*.before-*' -o -path '*/incoming/*') ]] || fail 'cleanup left something'
+
+echo '== a data folder elsewhere, reached through a link'
+keepsake stop
+check 'the nightly update leaves a stopped gallery alone' keepsake update --auto
+mkdir "$work/disk"
+docker run --rm --user 0 -v "$work:/w" --entrypoint mv "$image" /w/keepsake-test/data /w/disk/data
+ln -s "$work/disk/data" "$home/data"
+rm -f "$home/.keepsake/skip"
+check 'start' keepsake start
+refuses 'a broken update is undone here too' keepsake update
+check 'the old version runs' running 9.9.2
+check 'with its data' login first-password
 echo 'All passed'
