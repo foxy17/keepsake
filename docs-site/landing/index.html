@@ -23,7 +23,7 @@
 <nav aria-label="Main">
   <a class="brand" href="#top"><img src="img/mark.svg" alt="" width="40" height="40">Keepsake</a>
   <span class="links"><a href="#host">Features</a><a href="#guests">For guests</a><a href="#log">Access log</a><a href="#own">Open source</a><a href="#setup">Set up</a><a href="guide/">Guides</a><a href="https://github.com/foxy17/keepsake">GitHub</a></span>
-  <a class="btn small" href="https://github.com/foxy17/keepsake/releases/latest">Download</a>
+  <a class="btn small get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download</a>
 </nav>
 <header class="hero" id="top">
   <svg class="post" aria-hidden="true"><path class="pole"/></svg>
@@ -31,7 +31,8 @@
   <div class="intro">
     <h1>The party's over. The&nbsp;photos <span class="home">stay&nbsp;home.<svg viewBox="0 0 300 18" preserveAspectRatio="none" aria-hidden="true"><path d="M4 11C52 3 88 15 140 9S236 4 296 10"/></svg></span></h1>
     <p>Keepsake is a self-hosted gallery for weddings and events. Guests find their own pictures with a selfie, and the album is served from your machine.</p>
-    <p class="actions"><a class="btn" href="https://github.com/foxy17/keepsake/releases/latest">Download for Windows</a><a class="btn line" href="https://github.com/foxy17/keepsake">View on GitHub</a></p>
+    <p class="actions"><a class="btn get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download for Windows</a><a class="btn line" href="https://github.com/foxy17/keepsake">View on GitHub</a></p>
+    <p class="runs-on">For Windows and Linux. macOS is coming soon.</p>
     <fieldset class="picker">
       <legend>Pick a guest to find their photos</legend>
       <div class="faces">
@@ -390,7 +391,7 @@ docker compose up -d</code></pre>
     <h3 class="under">Under the hood</h3>
     <ul class="spec">
         <li><b>One program</b>A Rust server with the web pages and SQLite database built in.</li>
-        <li><b>Windows or Linux</b>Windows x64, and Docker on AMD64 or ARM64.</li>
+        <li><b>Windows or Linux</b>Windows x64, and Docker on AMD64 or ARM64. macOS is coming soon.</li>
         <li><b>iPhone photos too</b>Reads JPEG, PNG and supported HEIC files.</li>
         <li><b>Uses your graphics card</b>Optional GPU face matching on Windows through DirectML.</li>
         <li><b>Fits a small server</b>Do the face work on your PC, then serve from a small VM.</li>
@@ -413,7 +414,7 @@ docker compose up -d</code></pre>
   <div class="wrap">
     <h2>Two ways to run it</h2>
     <div class="sheets">
-    <article class="sheet win"><h3>On your Windows PC</h3><p>One EXE. Keep the PC awake while guests visit.</p><ol><li>Open it and set an admin password</li><li>Create an event from a photo folder</li><li>Index the photos, then start a public link</li></ol><a class="btn red" href="https://github.com/foxy17/keepsake/releases/latest">Download the EXE</a></article>
+    <article class="sheet win"><h3>On your Windows PC</h3><p>One EXE. Keep the PC awake while guests visit.</p><ol><li>Open it and set an admin password</li><li>Create an event from a photo folder</li><li>Index the photos, then start a public link</li></ol><a class="btn red get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download the EXE</a><a class="btn red on-phone" href="guide/windows/">Read the Windows guide</a></article>
     <div class="booth"><button type="button" id="shutter" aria-label="Press the shutter to print a photo"><svg viewBox="1108 90 420 322" aria-hidden="true"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0v6" stroke="#39252e" stroke-width="2"/></pattern></defs><g transform="translate(1282 264) rotate(-9)">
 
 <g stroke="#39252e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">

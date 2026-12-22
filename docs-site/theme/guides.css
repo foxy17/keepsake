@@ -31,6 +31,8 @@ a:hover { text-decoration-thickness: 3px; }
 .bar nav a:not(:hover) { text-decoration: none; }
 .btn { padding: 9px 16px; border: 2px solid var(--night); border-radius: 6px; background: var(--butter); color: var(--night); font-weight: 700; text-decoration: none; box-shadow: 4px 4px 0 var(--red); transition: transform .12s, box-shadow .12s; }
 .btn:active { transform: translate(4px, 4px); box-shadow: none; }
+/* The app runs on a computer, so phones and tablets get no download button. */
+@media (max-width: 640px), (hover: none) and (pointer: coarse) { .get-app { display: none; } }
 
 /* String lights, with the paper edge below */
 .lights { position: relative; background: var(--night); padding-bottom: 26px; overflow: hidden; }

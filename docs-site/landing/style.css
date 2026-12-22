@@ -22,6 +22,12 @@ section { padding: clamp(72px, 9vw, 128px) var(--gutter); position: relative; ov
 .btn { display: inline-block; padding: 13px 22px; border: 2px solid var(--night); border-radius: 6px; background: var(--butter); color: var(--night); font-weight: 700; text-decoration: none; box-shadow: 4px 4px 0 var(--edge, #000); transition: transform .12s, box-shadow .12s; }
 .btn:hover { transform: translate(-1px, -1px); box-shadow: 6px 6px 0 var(--edge, #000); }
 .btn:active { transform: translate(4px, 4px); box-shadow: 0 0 0 var(--edge, #000); }
+.on-phone { display: none; }
+/* The app runs on a computer, so phones and tablets get no download button. */
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .get-app { display: none; }
+  .on-phone { display: inline-block; }
+}
 .btn.line { background: var(--night); color: var(--cream); border-color: var(--cream); }
 .btn.red { background: var(--red); color: #fff; --edge: var(--night); }
 .btn.small { padding: 9px 16px; }
@@ -44,7 +50,8 @@ h1 { font-size: clamp(50px, 6.1vw, 104px); line-height: .99; letter-spacing: -.0
 .home { position: relative; display: inline-block; }
 .home svg { position: absolute; left: -1%; bottom: -.16em; width: 102%; height: .2em; overflow: visible; }
 .home path, .ink path { fill: none; stroke: var(--pink); stroke-width: 7; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.intro > p { font-size: clamp(18px, 1.45vw, 21px); max-width: 38ch; }
+.intro > .runs-on { font-size: 17px; font-weight: 600; margin-top: -4px; }
+.intro > p:not(.runs-on) { font-size: clamp(18px, 1.45vw, 21px); max-width: 38ch; }
 .actions { display: flex; flex-wrap: wrap; gap: 14px; }
 
 .picker { border: 0; margin: 6px 0 0; padding: 0; }
