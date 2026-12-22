@@ -12,6 +12,8 @@ Run `.\Keepsake.exe --help` to see all options. Double-clicking uses the default
 | Use a data folder on another drive for this run | `.\Keepsake.exe --data-dir "D:\KeepsakeData"` |
 | Prepare a gallery for Linux | `.\Keepsake.exe export-vps "D:\KeepsakeExport"` |
 
+Send a gallery to a server with `.\Keepsake.exe send user@server "D:\KeepsakeExport"`. On the server itself, use the [`keepsake` command](docker-and-vps.md#everyday-commands).
+
 Quit the running app before exporting. The destination must be new. See [Backups](backup.md) for the difference between a backup and a server export.
 
 ## Options and environment variables
@@ -24,6 +26,8 @@ Quit the running app before exporting. The destination must be new. See [Backups
 | `--bind IP` (`PHOTOFINDER_BIND`) | Network address to listen on. Default `127.0.0.1` (this computer only). |
 | `--gallery-only` (`PHOTOFINDER_GALLERY_ONLY=true`) | Serve precomputed galleries headlessly without model loading, indexing, analysis or selfie search. Compose uses `KEEPSAKE_GALLERY_ONLY=true`. |
 | `export-vps DEST` | [Export an offline snapshot](docker-and-vps.md#index-on-your-pc-serve-from-the-vps) for Linux Docker. Stop the app first and use a new destination. |
+| `send USER@HOST FOLDER` | [Send a gallery to your server](docker-and-vps.md#send-a-gallery-from-your-pc). Run it again to continue. `-p` sets the SSH port and `--replace` replaces the gallery there. |
+| `reset-password` | Set a new dashboard password, read from standard input. On a server use `keepsake password`. |
 | `--trust-private-proxy` (`PHOTOFINDER_TRUST_PRIVATE_PROXY=1`) | Accept forwarded guest addresses from private network peers. [Check the proxy setup](sharing-links.md#existing-reverse-proxy) first. |
 | `--no-open` | Run without the browser or tray icon. Press Ctrl+C to stop. |
 | `--version`, `--help` | Show the version or all options. |

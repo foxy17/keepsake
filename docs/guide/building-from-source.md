@@ -82,6 +82,10 @@ snapshots. Rust uses the default workspace tests and includes inline test module
 generated types, mocks, test files and setup code. Browser runs are counted separately.
 Download coverage reports from the Tests workflow run.
 
+## Test the server command
+
+`scripts/test-keepsake.sh IMAGE` installs, updates, breaks, backs up and restores a throwaway installation. It needs Docker and runs in CI.
+
 ## Publish the guides on GitHub Pages
 
 1. As a repository maintainer, open **Settings → Pages** and choose

@@ -1,9 +1,13 @@
 //! Global key/value settings and admin sessions.
 
-use pf_core::Result;
-use rusqlite::{OptionalExtension, params};
+use std::path::Path;
+use std::sync::Arc;
 
-use crate::{DbResultExt, Store};
+use parking_lot::Mutex;
+use pf_core::{Error, Result};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+
+use crate::{BUSY_TIMEOUT, DbResultExt, Store, schema_version};
 
 const UPSERT: &str = "INSERT INTO settings (key, value) VALUES (?1, ?2)
                       ON CONFLICT(key) DO UPDATE SET value = excluded.value";
@@ -101,5 +105,21 @@ impl Store {
         .db()?;
         tx.commit().db()?;
         Ok(())
+    }
+
+    /// [`Self::replace_admin_password`] ending every session, in a database that a server may
+    /// have open. Never creates or migrates the file: that is the server's job, and the two
+    /// tables written here have not changed since the first schema. A newer schema is refused.
+    pub fn reset_admin_password(database: &Path, key: &str, hash: &str) -> Result<()> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(database, flags).db()?;
+        conn.busy_timeout(BUSY_TIMEOUT).db()?;
+        if schema_version(&conn)? == 0 {
+            return Err(Error::Db("this is not a Keepsake database".into()));
+        }
+        let store = Store {
+            conn: Arc::new(Mutex::new(conn)),
+        };
+        store.replace_admin_password(key, hash, None)
     }
 }

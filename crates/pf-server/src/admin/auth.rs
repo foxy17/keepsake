@@ -20,7 +20,7 @@ use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
 
 /// Shortest admin password accepted (setup and password change).
-pub(crate) const MIN_ADMIN_PASSWORD: usize = 8;
+pub const MIN_ADMIN_PASSWORD: usize = 8;
 
 /// Don't let a login using the previous password issue a session after recovery.
 pub(super) static PASSWORD_LOCK: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
@@ -33,14 +33,15 @@ pub(crate) fn wrong_password() -> ApiError {
     )
 }
 
-/// 422 `invalid` unless `pw` has at least [`MIN_ADMIN_PASSWORD`] characters.
-pub(crate) fn check_new_password(pw: &str) -> ApiResult<()> {
+/// The hash to store for a new admin password; 422 `invalid` unless it has at least
+/// [`MIN_ADMIN_PASSWORD`] characters.
+pub async fn hash_new_password(pw: String) -> ApiResult<String> {
     if pw.chars().count() < MIN_ADMIN_PASSWORD {
         return Err(invalid(format!(
             "Use at least {MIN_ADMIN_PASSWORD} characters."
         )));
     }
-    Ok(())
+    hash_password(pw).await
 }
 
 async fn admin_hash(state: &AppState) -> ApiResult<Option<String>> {
@@ -146,8 +147,7 @@ pub(crate) async fn setup(
             "The admin password is already set. Log in instead.",
         ));
     }
-    check_new_password(&body.password)?;
-    let hash = hash_password(body.password).await?;
+    let hash = hash_new_password(body.password).await?;
     db(&state, move |s| {
         s.set_setting(keys::ADMIN_PASSWORD_HASH, &hash)
     })
@@ -188,8 +188,7 @@ pub(crate) async fn reset_password(
     if tokio::fs::read(&path).await.as_deref().ok() != Some(code.as_bytes()) {
         return Err(ApiError::not_found());
     }
-    check_new_password(&body.password)?;
-    let hash = hash_password(body.password).await?;
+    let hash = hash_new_password(body.password).await?;
     tokio::fs::remove_file(path)
         .await
         .map_err(|_| ApiError::not_found())?;

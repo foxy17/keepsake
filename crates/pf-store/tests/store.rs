@@ -1643,3 +1643,39 @@ fn changing_cleanup_bumps_the_list_revision() {
     .unwrap();
     assert_eq!(s.exclusion_rev(ev.id).unwrap(), 3, "not a feature");
 }
+
+#[test]
+fn reset_admin_password_leaves_the_schema_alone() {
+    const KEY: &str = "admin_password_hash";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photofinder.db");
+    assert!(Store::reset_admin_password(&path, KEY, "h").is_err());
+    assert!(!path.exists());
+
+    // An older Keepsake's database: written, not migrated.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(include_str!("../migrations/001_init.sql"))
+        .unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    Store::reset_admin_password(&path, KEY, "old schema").unwrap();
+    let version = |c: &rusqlite::Connection| -> i64 {
+        c.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(version(&conn), 1);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.get_setting(KEY).unwrap().as_deref(), Some("old schema"));
+
+    // The server's own connection sees the change at once.
+    let session = [1u8; 32];
+    s.create_admin_session(&session, 100, 1000).unwrap();
+    Store::reset_admin_password(&path, KEY, "current").unwrap();
+    assert_eq!(s.get_setting(KEY).unwrap().as_deref(), Some("current"));
+    assert!(!s.admin_session_valid(&session, 150).unwrap());
+
+    // A newer Keepsake may store passwords differently.
+    conn.pragma_update(None, "user_version", 1000).unwrap();
+    let error = Store::reset_admin_password(&path, KEY, "h").unwrap_err();
+    assert!(error.to_string().contains("newer"), "{error}");
+    assert_eq!(s.get_setting(KEY).unwrap().as_deref(), Some("current"));
+}

@@ -124,11 +124,11 @@ impl Store {
     }
 }
 
-fn migrate(conn: &mut Connection) -> Result<()> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+/// How many [`MIGRATIONS`] the database has had. An error when it has more than this build knows.
+pub(crate) fn schema_version(conn: &Connection) -> Result<usize> {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
         .db()?;
-    let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0)).db()?;
     let current = usize::try_from(version).unwrap_or(0);
     if current > MIGRATIONS.len() {
         return Err(Error::Db(format!(
@@ -136,6 +136,14 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             MIGRATIONS.len()
         )));
     }
+    Ok(current)
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .db()?;
+    let current = schema_version(&tx)?;
     for sql in &MIGRATIONS[current..] {
         tx.execute_batch(sql).db()?;
     }

@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Tests scripts/keepsake and the installer against real containers:
+#   scripts/test-keepsake.sh [IMAGE]
+# Needs Docker, curl and Python 3. IMAGE (default keepsake:ci) stands in for releases 9.9.1 and
+# 9.9.2, and 9.9.3 is an image that never starts. Uses its own folder and ports 18470 and 18471.
+set -euo pipefail
+image=${1:-keepsake:ci}
+repo=$(cd "$(dirname "$0")/.." && pwd)
+name=ghcr.io/foxy17/keepsake
+work=$(mktemp -d)
+home=$work/keepsake-test
+export KEEPSAKE_DIR=$home KEEPSAKE_RELEASES=http://127.0.0.1:18080 KEEPSAKE_START_TIMEOUT=60
+api=http://127.0.0.1:18470/admin/api
+
+for v in 9.9.1 9.9.2; do docker tag "$image" $name:$v; done
+printf 'FROM %s\nENTRYPOINT ["false"]\n' "$image" | docker build -q -t $name:9.9.3 - >/dev/null
+
+mkdir "$work/web"
+release() { # release VERSION: publishes the working tree as that version
+  local dir=$work/web/download/v$1 files=$work/files
+  rm -rf "$files" && mkdir -p "$dir" "$files/scripts"
+  cp "$repo"/{docker-compose.yml,docker-compose.public.yml,Caddyfile,scripts/keepsake} "$files"
+  cp "$repo/scripts/vps-doctor.py" "$files/scripts"
+  echo "# $1" >>"$files/docker-compose.yml"
+  echo "# $1" >>"$files/Caddyfile"
+  echo "$1" >"$files/VERSION"
+  tar -czf "$dir/keepsake-v$1-server.tar.gz" -C "$files" .
+  (cd "$dir" && sha256sum ./*.gz | sed 's| \./| |' >SHA256SUMS.txt)
+  echo "$1" >"$work/web/LATEST"
+}
+cat >"$work/serve.py" <<'PY'
+import functools, http.server, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_HEAD(self):
+        latest = self.path == "/latest"
+        self.send_response(302 if latest else 200)
+        if latest:
+            self.send_header("Location", "/tag/v" + (root / "LATEST").read_text().strip())
+        self.end_headers()
+    def log_message(self, *args): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 18080), functools.partial(Handler, directory=root)).serve_forever()
+PY
+python3 "$work/serve.py" "$work/web" &
+server=$!
+cleanup() {
+  local code=$?
+  ((code == 0)) || (cd "$home" && docker compose logs --tail 30) || true
+  kill $server || true
+  (cd "$home" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
+  docker run --rm -v "$work:/w" --user 0 --entrypoint sh "$image" -c 'rm -rf /w/*' || true
+  rmdir "$work" || true
+  docker image rm $name:9.9.{1,2,3} >/dev/null 2>&1 || true
+  exit $code
+}
+trap cleanup EXIT
+
+keepsake() { "$home/keepsake" "$@"; }
+fail() { echo "FAILED: $*" >&2; exit 1; }
+check() { local what=$1; shift; "$@" || fail "$what"; echo "ok  $what"; }
+refuses() { local what=$1; shift; if "$@" >"$work/out" 2>&1; then cat "$work/out"; fail "$what"; fi; echo "ok  $what"; }
+login() { [[ $(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" "$api/login") == 204 ]]; }
+running() { [[ $(keepsake version) == "Keepsake $1" && $(docker inspect -f '{{.Config.Image}} {{.State.Health.Status}}' "$(cd "$home" && docker compose ps -q photofinder)") == "$name:$1 healthy" && ! -e $home/.keepsake/pending ]]; }
+sleep 1
+
+echo '== install'
+release 9.9.1
+sum=$work/web/download/v9.9.1/SHA256SUMS.txt
+cp "$sum" "$work/sum" && sed -i 's/^......../00000000/' "$sum"
+refuses 'a damaged download is not installed' sh "$repo/docs-site/landing/install.sh" --photos-on pc
+[[ ! -e $home/keepsake ]] || fail 'left files behind'
+cp "$work/sum" "$sum"
+refuses 'setup asks for what is missing' sh "$repo/docs-site/landing/install.sh" --photos-on pc --auto-update no </dev/null
+printf 'KEEPSAKE_ADMIN_PORT=18470\nKEEPSAKE_GUEST_PORT=18471\n' >>"$home/.env"
+check 'the same command continues' sh "$repo/docs-site/landing/install.sh" --domain none --auto-update no
+check 'running' running 9.9.1
+curl -fsS -H 'Content-Type: application/json' -d '{"password":"first-password"}' "$api/setup"
+check 'setup can be repeated' keepsake setup --auto-update no
+check 'and keeps the password' login first-password
+check 'status' keepsake status
+check 'doctor' keepsake doctor
+
+echo '== update'
+check 'nothing newer' keepsake update
+echo '# mine' >>"$home/Caddyfile"
+release 9.9.2
+check 'update --check' keepsake update --check
+check 'checking changes nothing' running 9.9.1
+# Killed right after the switch begins, as in a power cut.
+setsid "$home/keepsake" update >"$work/out" 2>&1 &
+updater=$!
+for ((i = 0; i < 600; i++)); do
+  if grep -q '^swap' "$home/.keepsake/pending" 2>/dev/null; then break; fi
+  sleep 0.05
+done
+kill -9 -- -$updater
+wait $updater 2>/dev/null || true
+grep -q '^swap' "$home/.keepsake/pending" || { cat "$work/out"; fail 'the update was not interrupted'; }
+check 'an interrupted update is finished' keepsake start
+check 'running the new version' running 9.9.2
+check 'password kept' login first-password
+check 'an edited file is kept' grep -q '^# mine' "$home/Caddyfile"
+check 'with the new one beside it' grep -q '^# 9.9.2' "$home/Caddyfile.new"
+check 'other files are new' grep -q '^# 9.9.2' "$home/docker-compose.yml"
+release 9.9.3
+refuses 'a version that does not start is undone' keepsake update
+check 'because it did not start' grep -q '9.9.3 did not start. Going back to 9.9.2' "$work/out"
+check 'the old version runs again' running 9.9.2
+check 'with its files' grep -q '^# 9.9.2' "$home/docker-compose.yml"
+check 'and its data' login first-password
+check 'the nightly update skips it' keepsake update --auto
+check 'still running' running 9.9.2
+
+echo '== backup and restore'
+check 'backup' keepsake backup --photos
+backup=$(echo "$home"/backups/*.tar)
+check 'running after the backup' running 9.9.2
+printf 'second-password\n' | keepsake password
+check 'password change' login second-password
+refuses 'the old password is gone' login first-password
+refuses 'restore asks first' keepsake restore "$backup" </dev/null
+echo no >"$work/not-a-backup.tar"
+refuses 'other files are refused' keepsake restore "$work/not-a-backup.tar"
+check 'restore' env KEEPSAKE_YES=true "$home/keepsake" restore "$backup"
+check 'the old password is back' login first-password
+
+echo '== receive a library from a PC'
+id=0123456789abcdef library=$work/library
+mkdir -p "$library/photos/1" "$library/data/cache/1"
+tar -xOf "$backup" data/photofinder.db >"$library/data/photofinder.db"
+echo photo >"$library/photos/1/Zoë's photo.jpg"
+echo preview >"$library/data/cache/1/preview.jpg"
+put() { tar -cf - -C "$1" data photos | keepsake receive put "$2"; }
+check 'empty at first' [ "$(keepsake receive list $id)" = 'keepsake-receive 1' ]
+tar -cf - -C "$library" photos | keepsake receive put $id
+check 'lists what arrived' grep -qP "^6\tphotos/1/Zoë's photo.jpg$" <(keepsake receive list $id)
+refuses 'half a library is refused' keepsake receive finish $id
+put "$library" $id
+check 'finish' keepsake receive finish $id
+check 'running with it' running 9.9.2
+check 'the app can read the photos' docker exec "$(cd "$home" && docker compose ps -q photofinder)" cat "/photos/1/Zoë's photo.jpg"
+refuses 'sending the same one again' keepsake receive list $id
+check 'says it is already there' grep -q 'already running' "$work/out"
+refuses 'a second library needs --replace' keepsake receive list abcdef0123456789
+refuses 'odd names are refused' keepsake receive list ../../etc
+echo broken >"$library/data/photofinder.db"
+put "$library" abcdef0123456789
+refuses 'a library that does not open is undone' keepsake receive finish abcdef0123456789 --replace
+check 'because it did not open' grep -q 'did not start' "$work/out"
+check 'the previous one runs again' running 9.9.2
+check 'with its password' login first-password
+check 'and sending can continue' put "$library" abcdef0123456789
+echo 'All passed'

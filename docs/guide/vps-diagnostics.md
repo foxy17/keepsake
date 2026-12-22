@@ -2,6 +2,8 @@
 
 [All guides](../index.md) · [Deployment guide](docker-and-vps.md) · [Guest links](sharing-links.md)
 
+With the `keepsake` command, start with `keepsake doctor`.
+
 Work from the container outwards. A healthy container proves the dashboard answered
 inside Docker. It says nothing about the public IP, DNS or TLS.
 

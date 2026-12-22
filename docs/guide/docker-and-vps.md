@@ -2,6 +2,54 @@
 
 [Guides](../index.md) · [Network checks](vps-diagnostics.md) · [Guest visibility](hosting-an-event.md#choosing-what-guests-see)
 
+## Quick setup
+
+Sign in to the server over SSH and run:
+
+```sh
+curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh
+```
+
+It asks where you prepare the photos, which address to use and whether to update at night. It installs Docker if needed, after asking. Python is only needed for `keepsake doctor`. Stop at any point and run `keepsake setup` (or the same line again) to continue. It works on any 64-bit x86 or ARM Linux that Docker supports.
+
+| Address | What you get |
+| --- | --- |
+| Your own domain | HTTPS links that keep working. Add an A record for the server and allow incoming TCP 80 and 443 in your provider's firewall. |
+| `free` | An HTTPS address made from the server's IP by [sslip.io](https://sslip.io), for trying it out. It stops working if the IP changes. |
+| `none` | No public address. Open the dashboard through SSH with the command setup prints. |
+
+With a public address, the dashboard sits behind a second sign-in. Setup shows its password once. Save it, or make a new one with `keepsake password outer`.
+
+### Send a gallery from your PC
+
+Finish indexing, quit Keepsake from the tray and open PowerShell in the folder of the Windows ZIP.
+
+```powershell
+.\Keepsake.exe send user@server "D:\KeepsakeExport"
+```
+
+This exports to a new folder, copies it over SSH and starts it on the server. If the connection drops, run the same line again and only the missing files are sent. The server needs a fresh installation. `--replace` puts the new gallery in place of the current one, including changes made on the server, and keeps the old one aside. Add `-p 2222` for another SSH port. See [what an export contains](#index-on-your-pc-serve-from-the-vps).
+
+### Everyday commands
+
+| Command | What it does |
+| --- | --- |
+| `keepsake status` | Version, health, address, free space and last backup |
+| `keepsake doctor` | Checks the container, folders, ports, DNS and HTTPS |
+| `keepsake logs` | Follows the log |
+| `keepsake update` | Installs the newest version. If it does not start, the previous version and database come back. |
+| `keepsake auto-update on` or `off` | Does that every night between 4:00 and 4:30 server time |
+| `keepsake backup [FOLDER]` | Saves data and settings to one file. Add `--photos` for the originals. The gallery is offline while it copies. |
+| `keepsake restore FILE` | Goes back to a backup. On a new server, run setup first. |
+| `keepsake domain HOST` | Changes the public address |
+| `keepsake password` | Sets a new dashboard password and signs everyone out of the dashboard |
+
+An update keeps your changes to `docker-compose.yml`, `docker-compose.public.yml` and the `Caddyfile`, and puts the new version beside them as `*.new`. Put your own Compose settings in `docker-compose.override.yml`. Automatic updates trust the releases of this project on GitHub. The checksum catches a damaged download, not a compromised account.
+
+If you installed by hand in `~/keepsake`, the same install line adds the command to that installation and leaves your data and files in place. Make a [backup](backup.md) first.
+
+The rest of this page explains the modes and the steps by hand.
+
 ## Pick a mode
 
 | | Gallery-only | Full server |
@@ -23,6 +71,8 @@ On a small VM start with gallery-only. On a larger CPU host start at one indexin
 size, downloads and concurrent guests all affect memory. Allow space for originals and cached images.
 
 ## Running on a VPS with Docker
+
+[Quick setup](#quick-setup) does the following for you.
 
 Install [Docker Engine with Compose](https://docs.docker.com/engine/install/) and Python 3.
 Download the server archive from [Releases](https://github.com/foxy17/keepsake/releases). Use a new private directory on the server.

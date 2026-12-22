@@ -1,0 +1,818 @@
+#!/usr/bin/env bash
+# Set up and look after Keepsake on a Linux server. Run `keepsake help`.
+#
+# This file sits beside docker-compose.yml. Settings are in .env and working files in .keepsake/.
+# Every step looks at what is already there, so running a command again continues where it stopped.
+# shellcheck disable=SC2015,SC2016,SC2317 # short tests, and scripts for the helper container
+set -euo pipefail
+umask 077
+
+ROOT=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+STATE=$ROOT/.keepsake
+RELEASES=${KEEPSAKE_RELEASES:-https://github.com/foxy17/keepsake/releases}
+IMAGE=ghcr.io/foxy17/keepsake
+CONFIG_FILES=(docker-compose.yml docker-compose.public.yml Caddyfile) # the owner may edit these
+
+# ---- Output and questions ----------------------------------------------------------------------
+
+if [[ -t 1 ]]; then B=$'\e[1m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' N=$'\e[0m'; else B='' G='' Y='' R='' N=''; fi
+step() { printf '\n%s%s%s\n' "$B" "$*" "$N"; }
+ok() { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
+info() { printf '  %s\n' "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*" >&2; }
+die() { printf '%sError:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+
+# ask QUESTION DEFAULT: the answer goes to $REPLY.
+ask() {
+  [[ -t 0 ]] || die "Cannot ask \"$1\" without a terminal. See keepsake help for the matching option."
+  local hint=''
+  [[ -z $2 ]] || hint=" [$2]"
+  read -r -p "  $1$hint: " REPLY || die "Stopped. Run the same command to continue."
+  REPLY=${REPLY:-$2}
+}
+YES=${KEEPSAKE_YES:-false}
+confirm() { # confirm QUESTION DEFAULT(y|n)
+  if $YES; then return 0; fi
+  ask "$1 (y/n)" "$2"
+  [[ $REPLY == [Yy]* ]]
+}
+
+# ---- Settings (.env) ---------------------------------------------------------------------------
+
+env_get() { # env_get KEY [DEFAULT]
+  local value=''
+  [[ ! -f $ROOT/.env ]] || value=$(sed -n "s/^$1=//p" "$ROOT/.env" | tail -n 1)
+  value=${value%$'\r'}
+  case $value in
+    \'*\') value=${value#\'} value=${value%\'} ;;
+    \"*\") value=${value#\"} value=${value%\"} ;;
+  esac
+  printf '%s' "${value:-${2:-}}"
+}
+env_set() { # env_set KEY VALUE. Single quotes stop Compose from expanding dollar signs.
+  local tmp=$ROOT/.env.new
+  { [[ ! -f $ROOT/.env ]] || grep -v "^$1=" "$ROOT/.env" || true; printf "%s='%s'\n" "$1" "$2"; } >"$tmp"
+  mv "$tmp" "$ROOT/.env"
+}
+host_path() { # An absolute form of a path from .env
+  case $1 in /*) printf '%s' "${1%/}" ;; *) printf '%s' "$ROOT/${1#./}" ;; esac
+}
+data_dir() { host_path "$(env_get KEEPSAKE_DATA_DIR ./data)"; }
+photos_dir() { host_path "$(env_get KEEPSAKE_PHOTOS_DIR ./photos)"; }
+version() {
+  local v
+  v=$(env_get KEEPSAKE_VERSION)
+  [[ -n $v || ! -f $ROOT/VERSION ]] || v=$(<"$ROOT/VERSION")
+  printf '%s' "$v"
+}
+
+# ---- Docker ------------------------------------------------------------------------------------
+
+compose() { (cd "$ROOT" && docker compose "$@"); }
+start_app() { compose up -d --no-build --remove-orphans --wait --wait-timeout "${KEEPSAKE_START_TIMEOUT:-300}"; }
+health() {
+  local id
+  id=$(compose ps -aq photofinder 2>/dev/null) || true
+  if [[ -z $id ]]; then echo 'not created'; return; fi
+  docker inspect -f '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}' "$id"
+}
+need_docker() {
+  command -v docker >/dev/null || die 'Docker is not installed. Run: keepsake setup'
+  docker info >/dev/null 2>&1 || die "Cannot use Docker. Check that it is running and that $(id -un) may use it, or run: keepsake setup"
+}
+need_setup() {
+  need_docker
+  [[ -f $ROOT/docker-compose.yml && -n $(version) ]] || die 'Keepsake is not set up here yet. Run: keepsake setup'
+}
+
+# Files in the data folder belong to the app's own user. A short-lived container handles them, so
+# these commands need no sudo. It sees only the folder that holds the installation and its data.
+as_root() { # as_root SCRIPT [ARG...]: paths inside are /host/<absolute path>
+  local common=$ROOT path
+  for path in "$(data_dir)" "$(photos_dir)"; do
+    while [[ $path/ != "${common%/}"/* ]]; do common=$(dirname "$common"); done
+  done
+  docker run --rm -i --network none --user 0 -v "$common:/host$common" --entrypoint bash \
+    "$IMAGE:${HELPER_VERSION:-$(version)}" -euc "$@"
+}
+
+# One command at a time. Commands that change the installation take this lock.
+lock() {
+  mkdir -p "$STATE"
+  exec 9>"$STATE/lock"
+  flock -n 9 || die 'Another keepsake command is running. Wait for it to finish.'
+  recover
+}
+
+# ---- Finishing interrupted work ----------------------------------------------------------------
+# .keepsake/pending names the step in progress. It exists only while guests cannot reach a
+# half-changed installation, and the next command (or the timer after a reboot) finishes the job.
+
+pending() { printf '%s\n' "$*" >"$STATE/pending.new"; sync "$STATE/pending.new"; mv "$STATE/pending.new" "$STATE/pending"; }
+recover() {
+  [[ -f $STATE/pending ]] || return 0
+  local phase a b
+  read -r phase a b <"$STATE/pending"
+  warn "Finishing an interrupted step ($phase)."
+  case $phase in
+    paused) start_app ;;
+    swap) finish_update "$a" "$b"; return ;;
+    rollback) roll_back "$a" "$b"; return ;;
+    library) undo_library "$a" "$b"; start_app ;;
+    *) die "Unknown step in $STATE/pending." ;;
+  esac
+  rm -f "$STATE/pending"
+}
+
+# ---- Releases ----------------------------------------------------------------------------------
+
+latest_version() {
+  local url
+  url=$(curl -fsSIL --retry 2 --max-time 30 -o /dev/null -w '%{url_effective}' "$RELEASES/latest") ||
+    die 'Cannot reach GitHub to look for a new version.'
+  url=${url##*/v}
+  [[ $url =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'GitHub did not name a latest version.'
+  printf '%s' "$url"
+}
+newer() { [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1) == "$1" ]]; }
+
+fetch_release() { # Downloads and checks the server files of VERSION into .keepsake/releases/
+  local v=$1 dir=$STATE/releases/$1 name=keepsake-v$1-server.tar.gz tmp
+  [[ ! -d $dir ]] || return 0
+  tmp=$(mktemp -d "$STATE/download.XXXXXX")
+  if ! curl -fsSL --retry 3 --max-time 300 -o "$tmp/$name" "$RELEASES/download/v$v/$name" ||
+    ! curl -fsSL --retry 3 --max-time 60 -o "$tmp/SHA256SUMS.txt" "$RELEASES/download/v$v/SHA256SUMS.txt" ||
+    ! (cd "$tmp" && grep -F " $name" SHA256SUMS.txt | sha256sum -c --quiet -); then
+    rm -rf "$tmp"
+    return 1
+  fi
+  mkdir "$tmp/files"
+  tar -xzf "$tmp/$name" --no-same-owner -C "$tmp/files"
+  mkdir -p "$STATE/releases"
+  mv "$tmp/files" "$dir"
+  rm -rf "$tmp"
+}
+
+install_files() { # install_files FROM TO: files the owner edited stay, with the new one beside them
+  local dir=$STATE/releases/$2 old=$STATE/releases/$1 f
+  for f in "${CONFIG_FILES[@]}"; do
+    if [[ ! -f $ROOT/$f ]] || cmp -s "$ROOT/$f" "$old/$f"; then
+      cp "$dir/$f" "$ROOT/$f"
+    elif ! cmp -s "$ROOT/$f" "$dir/$f"; then
+      cp "$dir/$f" "$ROOT/$f.new"
+      warn "You changed $f, so it stays as it is. Compare it with $f.new."
+    fi
+  done
+  mkdir -p "$ROOT/scripts"
+  rm -rf "$ROOT/docs"
+  [[ ! -d $dir/docs ]] || cp -r "$dir/docs" "$ROOT/docs"
+  [[ ! -d $dir/scripts ]] || cp -r "$dir/scripts/." "$ROOT/scripts/"
+  # Replaced by renaming, because this script may be the one that is running.
+  if [[ -f $dir/keepsake ]]; then
+    install -m 0755 "$dir/keepsake" "$ROOT/keepsake.new"
+    mv "$ROOT/keepsake.new" "$ROOT/keepsake"
+  fi
+}
+
+# ---- Update ------------------------------------------------------------------------------------
+
+cmd_update() {
+  local auto=false check=false to='' from
+  while (($#)); do
+    case $1 in
+      --auto) auto=true ;;
+      --check) check=true ;;
+      [0-9]* | v[0-9]*) to=${1#v} ;;
+      *) die "Unknown option $1. Usage: keepsake update [--check] [VERSION]" ;;
+    esac
+    shift
+  done
+  need_setup
+  lock
+  from=$(version)
+  [[ $from != latest ]] || from=$(compose exec -T photofinder photofinder --version | awk '{print $2}')
+  [[ -z $to || $to =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Give a version such as 0.4.8.'
+  [[ -n $to ]] || to=$(latest_version)
+  if ! newer "$to" "$from"; then
+    ok "Keepsake $from is up to date."
+    [[ $to == "$from" ]] || info 'To go back to an older version, restore a backup made with it.'
+    return 0
+  fi
+  if $check; then info "Keepsake $to is available. You have $from. Run: keepsake update"; return 0; fi
+  if $auto && [[ -f $STATE/skip && $(<"$STATE/skip") == "$to" ]]; then
+    info "Keepsake $to did not start here before. Waiting for the next version, or run: keepsake update"
+    return 0
+  fi
+
+  step "Updating Keepsake $from to $to"
+  fetch_release "$to" || die "Could not download Keepsake $to. Nothing changed."
+  fetch_release "$from" || warn "Could not download the original files of $from to compare your settings with."
+  # Everything slow happens while the gallery is still up.
+  KEEPSAKE_VERSION=$to compose pull --quiet --policy missing || die "Could not download the Keepsake $to image. Nothing changed."
+  ok 'Downloaded'
+
+  as_root 'rm -rf "$1"' _ "/host$STATE/rollback"
+  mkdir -p "$STATE/rollback/files"
+  local f
+  for f in .env keepsake VERSION "${CONFIG_FILES[@]}"; do
+    [[ ! -f $ROOT/$f ]] || cp -p "$ROOT/$f" "$STATE/rollback/files/"
+  done
+  pending paused
+  compose stop photofinder
+  copy_database save || { start_app; rm -f "$STATE/pending"; die 'Could not save the database. Nothing changed.'; }
+  pending swap "$from" "$to"
+  finish_update "$from" "$to"
+}
+
+copy_database() { # save | load: the database only. Photos and previews do not change in an update.
+  as_root '
+    case $1 in save) from=$2 to=$3 ;; load) from=$3 to=$2; test -e "$from/saved" ;; esac
+    mkdir -p "$to"
+    rm -f "$to/saved" "$to"/photofinder.db*
+    for f in "$from"/photofinder.db*; do if [ -e "$f" ]; then cp -p "$f" "$to/"; fi; done
+    if [ "$1" = save ]; then touch "$to/saved"; fi
+    sync' _ "$1" "/host$(data_dir)" "/host$STATE/rollback/database"
+}
+
+finish_update() {
+  local from=$1 to=$2
+  install_files "$from" "$to"
+  printf '%s\n' "$to" >"$ROOT/VERSION"
+  env_set KEEPSAKE_VERSION "$to"
+  if ! start_app; then
+    warn "Keepsake $to did not start. Going back to $from."
+    compose logs --no-color --tail 40 photofinder >"$STATE/failed-$to.log" 2>&1 || true
+    pending rollback "$from" "$to"
+    roll_back "$from" "$to"
+    die "Still on Keepsake $from, with your data as it was. The log is in $STATE/failed-$to.log"
+  fi
+  rm -f "$STATE/pending" "$STATE/skip"
+  # Keep the previous version for comparison and remove older ones.
+  local dir v
+  for dir in "$STATE"/releases/*/; do
+    v=$(basename "$dir")
+    [[ $v == "$from" || $v == "$to" ]] || { rm -rf "$dir"; docker image rm "$IMAGE:$v" >/dev/null 2>&1 || true; }
+  done
+  ok "Keepsake $to is running."
+}
+
+roll_back() {
+  local from=$1 to=$2 f
+  compose stop photofinder || true
+  HELPER_VERSION=$from copy_database load # the new image may be the broken part
+  for f in "$STATE"/rollback/files/* "$STATE/rollback/files/.env"; do
+    [[ ! -f $f ]] || { cp -p "$f" "$ROOT/.restoring"; mv "$ROOT/.restoring" "$ROOT/$(basename "$f")"; }
+  done
+  printf '%s\n' "$to" >"$STATE/skip"
+  start_app
+  rm -f "$STATE/pending"
+  ok "Keepsake $from is running again."
+}
+
+UNIT=/etc/systemd/system/keepsake-update
+own_timer() { grep -qF "\"$ROOT/keepsake\"" "$UNIT.service" 2>/dev/null; } # not another installation's
+cmd_auto_update() {
+  local sudo=''
+  ((EUID == 0)) || sudo=sudo
+  case ${1:-} in
+    on)
+      need_setup
+      command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] ||
+        die 'Automatic updates need systemd. Run "keepsake update" from your own scheduler instead.'
+      [[ ! -f $UNIT.service ]] || own_timer || die "$UNIT.service updates another installation. Turn it off there first."
+      $sudo tee "$UNIT.service" >/dev/null <<UNIT_FILE
+[Unit]
+Description=Update Keepsake
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=$(id -un)
+ExecStart=/usr/bin/env bash "$ROOT/keepsake" update --auto
+UNIT_FILE
+      # The run after a reboot also finishes an update that a power cut interrupted.
+      $sudo tee "$UNIT.timer" >/dev/null <<UNIT_FILE
+[Unit]
+Description=Look for a new Keepsake version every night
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+UNIT_FILE
+      $sudo chmod 0644 "$UNIT.service" "$UNIT.timer"
+      $sudo systemctl daemon-reload
+      $sudo systemctl enable --now keepsake-update.timer
+      env_set KEEPSAKE_AUTO_UPDATE yes
+      ok 'New versions install at night, between 4:00 and 4:30 server time. A version that does not start is undone.'
+      ;;
+    off)
+      if own_timer; then
+        $sudo systemctl disable --now keepsake-update.timer
+        $sudo rm -f "$UNIT.timer" "$UNIT.service"
+        $sudo systemctl daemon-reload
+      fi
+      env_set KEEPSAKE_AUTO_UPDATE no
+      ok 'Automatic updates are off. Run "keepsake update" when you want a new version.'
+      ;;
+    *) die 'Usage: keepsake auto-update on|off' ;;
+  esac
+}
+
+# ---- Replacing the library (receive and restore) -----------------------------------------------
+
+has_library() { # True when the server already holds an event or photos.
+  as_root 'for d in "$1" "$2/cache"; do if [ -n "$(ls -A "$d" 2>/dev/null)" ]; then exit 0; fi; done; exit 3' \
+    _ "/host$(photos_dir)" "/host$(data_dir)" </dev/null
+}
+
+# use_library FOLDER: FOLDER/data (and FOLDER/photos, if there) take the place of the current
+# ones, which stay beside them as *.before-<time>.
+use_library() {
+  local new=$1 stamp
+  stamp=$(date +%Y%m%d-%H%M%S)
+  as_root 'chown -R 1000:1000 "$1/data"; chmod -R u+rwX,go-rwx "$1/data"
+    if [ -d "$1/photos" ]; then chown -R 1000:1000 "$1/photos"; chmod -R u+rX,go-rwx "$1/photos"; fi' _ "/host$new"
+  pending library "$stamp" "$new"
+  compose stop photofinder
+  if ! as_root '
+    for pair in "data:$3" "photos:$4"; do
+      new=$1/${pair%%:*} now=${pair#*:}
+      if [ ! -d "$new" ]; then continue; fi
+      if [ -e "$now" ]; then mv -T "$now" "$now.before-$2"; fi
+      mv -T "$new" "$now"
+    done; sync' _ "/host$new" "$stamp" "/host$(data_dir)" "/host$(photos_dir)" || ! start_app; then
+    warn 'That library did not start. Putting the previous one back.'
+    undo_library "$stamp" "$new"
+    as_root 'chown -R "$2" "$1"' _ "/host$new" "$(id -u):$(id -g)" # so that sending can continue
+    start_app
+    rm -f "$STATE/pending"
+    die "The previous library is running again. The new one is still in $new"
+  fi
+  rm -f "$STATE/pending"
+  info "The previous data is kept in $(data_dir).before-$stamp. Delete it once you have checked the gallery."
+}
+undo_library() {
+  compose stop photofinder
+  as_root '
+    for pair in "data:$3" "photos:$4"; do
+      new=$1/${pair%%:*} now=${pair#*:}
+      if [ ! -e "$now.before-$2" ]; then continue; fi
+      if [ -e "$now" ]; then mv -T "$now" "$new"; fi
+      mv -T "$now.before-$2" "$now"
+    done; sync' _ "/host$2" "$1" "/host$(data_dir)" "/host$(photos_dir)"
+}
+
+# The server side of `Keepsake send` on the owner's PC. Files arrive in incoming/<id>.
+cmd_receive() {
+  local verb=${1:-} id=${2:-} replace=${3:-} dir
+  [[ $id =~ ^[0-9a-f]{16,64}$ && ($replace == '' || $replace == --replace) ]] || die 'This command is used by "Keepsake send" on your PC.'
+  need_setup
+  dir=$ROOT/incoming/$id
+  case $verb in
+    list)
+      if [[ -z $replace ]] && has_library; then
+        [[ $(cat "$STATE/received" 2>/dev/null) != "$id" ]] || die 'This gallery is already running on the server. There is nothing left to send.'
+        die 'This server already has a gallery. Sending another one replaces it, including changes made on the server. Add --replace to do that. The current one is kept aside.'
+      fi
+      mkdir -p "$dir"
+      echo 'keepsake-receive 1'
+      (cd "$dir" && find . -type f -printf '%s\t%P\n')
+      ;;
+    put)
+      mkdir -p "$dir"
+      # After a dropped connection the previous upload may still be ending.
+      exec 8>"$dir.lock"
+      flock -w 60 8 || die 'Another upload of this gallery is still running.'
+      LC_ALL=C tar -xf - --no-same-owner -C "$dir"
+      ;;
+    finish)
+      lock
+      [[ -f $dir/data/photofinder.db && -d $dir/photos ]] || die 'The library is not complete. Send it again.'
+      if [[ -z $replace ]] && has_library; then die 'This server already has a gallery.'; fi
+      use_library "$dir"
+      printf '%s\n' "$id" >"$STATE/received"
+      as_root 'rm -rf "$1" "$1.lock"' _ "/host$dir"
+      ok 'Your gallery is on the server. Choose a new dashboard password when you open it.'
+      where_to_open
+      ;;
+    *) die "Unknown step $verb" ;;
+  esac
+}
+
+# ---- Backup and restore ------------------------------------------------------------------------
+
+cmd_backup() {
+  local photos=false dest=$ROOT/backups arg
+  for arg in "$@"; do
+    case $arg in
+      --photos) photos=true ;;
+      -*) die 'Usage: keepsake backup [--photos] [FOLDER]' ;;
+      *) dest=$(realpath -m -- "$arg") ;;
+    esac
+  done
+  need_setup
+  lock
+  mkdir -p "$dest"
+  local folders=(data) paths need have f was
+  paths=("/host$(data_dir)")
+  if $photos; then folders+=(photos); paths+=("/host$(photos_dir)"); fi
+  need=$(as_root 'du -sk --exclude=models "$@" | awk "{n+=\$1} END {print n}"' _ "${paths[@]}")
+  have=$(df -Pk "$dest" | awk 'NR==2 {print $4}')
+  ((need + 102400 < have)) || die "The backup needs $((need / 1024)) MB and $dest has $((have / 1024)) MB free."
+  file=$dest/keepsake-$(date +%Y%m%d-%H%M%S).tar
+  rm -rf "$STATE/config"
+  mkdir "$STATE/config"
+  for f in .env "${CONFIG_FILES[@]}"; do [[ ! -f $ROOT/$f ]] || cp "$ROOT/$f" "$STATE/config/"; done
+
+  was=$(health)
+  step 'Backing up'
+  info 'The gallery is offline until the copy is done.'
+  pending paused
+  trap 'rm -f "$file.part"; info "Starting the gallery again."; start_app >/dev/null 2>&1 && rm -f "$STATE/pending"' EXIT
+  compose stop photofinder
+  docker run --rm --network none --user 0 --entrypoint tar \
+    -v "$(data_dir):/b/data:ro" -v "$(photos_dir):/b/photos:ro" -v "$STATE/config:/b/config:ro" \
+    "$IMAGE:$(version)" -C /b -cf - --exclude=data/models --exclude=data/admin-reset.code config "${folders[@]}" >"$file.part"
+  trap - EXIT
+  if [[ $was != stopped ]]; then start_app; fi
+  rm -f "$STATE/pending"
+  tar -tf "$file.part" >/dev/null || die 'The backup could not be read back.'
+  mv "$file.part" "$file"
+  ok "Saved $file ($(du -h "$file" | cut -f1))"
+  $photos || warn 'Your original photos are not in it. Keep your own copy, or run: keepsake backup --photos'
+  info 'Copy it to another computer. It contains face data, guest details and passwords in hashed form.'
+}
+
+cmd_restore() {
+  local file=${1:-} new=$ROOT/incoming/restore v list
+  [[ -f $file ]] || die 'Usage: keepsake restore BACKUP.tar'
+  file=$(realpath "$file")
+  need_setup
+  list=$(tar -tf "$file") || die 'Cannot read that backup.'
+  grep -qx 'data/photofinder.db' <<<"$list" && grep -qx 'config/.env' <<<"$list" || die 'That is not a Keepsake backup.'
+  ! grep -qvE '^(data|photos|config)/' <<<"$list" || die 'That backup has unexpected files in it.'
+  v=$(tar -xOf "$file" config/.env | sed -n "s/^KEEPSAKE_VERSION=//p" | tail -n 1 | tr -d "'\"")
+  step "Restoring $(basename "$file") (Keepsake $v)"
+  grep -q '^photos/' <<<"$list" || info 'It has no original photos, so the photos on this server stay as they are.'
+  confirm 'Replace what is on this server now? It is kept aside.' n || die 'Nothing changed.'
+  lock
+  # The database only opens in the version that wrote it, or a newer one.
+  if [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && newer "$v" "$(version)"; then
+    die "The backup is from Keepsake $v. Update this server first: keepsake update"
+  fi
+  mkdir -p "$ROOT/incoming" # as this user, who also receives galleries there
+  as_root 'rm -rf "$1"; mkdir "$1"' _ "/host$new"
+  as_root 'tar -xf - --numeric-owner -C "$1" --exclude="config/*"' _ "/host$new" <"$file"
+  use_library "$new"
+  as_root 'rm -rf "$1"' _ "/host$new"
+  ok 'Restored. This server keeps its own address and settings.'
+}
+
+# ---- Address and passwords ---------------------------------------------------------------------
+
+public_ip() {
+  local ip
+  ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+  case $ip in
+    '' | 10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*)
+      ip=$(curl -fsS4 --max-time 10 https://checkip.amazonaws.com) || return 1 ;;
+  esac
+  printf '%s' "$ip"
+}
+resolves_to() { getent ahostsv4 "$1" | awk '{print $1}' | grep -qxF "$2"; }
+
+check_web_ports() {
+  local port
+  [[ -z $(compose ps -q caddy 2>/dev/null) ]] || return 0
+  for port in 80 443; do
+    if [[ -n $(ss -lntH "sport = :$port" 2>/dev/null) ]]; then
+      die "Another program uses port $port. Stop it (sudo ss -lntp 'sport = :$port' shows which), or keep it and follow https://foxy17.github.io/keepsake/guide/sharing-links/#existing-reverse-proxy"
+    fi
+  done
+}
+
+# set_domain HOST|free|none
+set_domain() {
+  local domain=$1 ip=''
+  if [[ $domain == none ]]; then
+    env_set KEEPSAKE_ADDRESS private
+    env_set COMPOSE_FILE docker-compose.yml
+    return
+  fi
+  ip=$(public_ip) || true
+  if [[ $domain == free ]]; then
+    [[ -n $ip ]] || die 'Cannot find the public address of this server. Use your own domain instead.'
+    domain=${ip//./-}.sslip.io
+  fi
+  domain=${domain#http*://} domain=${domain%%/*} domain=${domain,,}
+  [[ $domain =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]] || die "\"$domain\" is not a domain name."
+  check_web_ports
+  while [[ -n $ip ]] && ! resolves_to "$domain" "$ip"; do
+    warn "$domain does not point to this server yet. At your domain provider, add an A record for it with the value $ip"
+    if $YES; then break; fi
+    ask 'Press Enter to check again, c to continue anyway, or q to finish later' ''
+    case $REPLY in
+      c | C) break ;;
+      q | Q) info 'Your answers are saved. Run "keepsake setup" when the record is in place.'; exit 0 ;;
+    esac
+  done
+  [[ -n $(env_get KEEPSAKE_ADMIN_HASH) ]] || new_outer_password
+  env_set KEEPSAKE_DOMAIN "$domain"
+  local files=docker-compose.yml:docker-compose.public.yml
+  [[ ! -f $ROOT/docker-compose.override.yml ]] || files+=:docker-compose.override.yml
+  env_set COMPOSE_FILE "$files"
+  env_set KEEPSAKE_ADDRESS public
+}
+
+new_outer_password() {
+  local password hash
+  password=$(head -c 600 /dev/urandom | LC_ALL=C tr -dc 'a-hjkmnp-z2-9' | cut -c1-20)
+  docker image inspect caddy:2-alpine >/dev/null 2>&1 || docker pull -q caddy:2-alpine >/dev/null
+  hash=$(printf '%s\n' "$password" | docker run --rm -i caddy:2-alpine caddy hash-password)
+  [[ $hash == \$2* ]] || die 'Could not prepare the dashboard sign-in.'
+  env_set KEEPSAKE_ADMIN_HASH "$hash"
+  step 'Save this sign-in for the dashboard'
+  info "User name  ${B}owner${N}"
+  info "Password   ${B}$password${N}"
+  info 'Your browser asks for it before the Keepsake password. It is not stored anywhere and is shown only once.'
+}
+
+cmd_domain() {
+  need_setup
+  lock
+  [[ -n ${1:-} ]] || die 'Usage: keepsake domain HOST|free|none'
+  set_domain "$1"
+  start_app
+  check_https
+  where_to_open
+  warn 'Links you already shared keep the old address. Check Sharing → Permanent domain for all events.'
+}
+
+cmd_password() {
+  need_setup
+  case ${1:-} in
+    '')
+      local one two
+      if [[ -t 0 ]]; then
+        read -r -s -p '  New dashboard password (at least 8 characters): ' one; echo
+        read -r -s -p '  The same again: ' two; echo
+        [[ $one == "$two" ]] || die 'The two did not match. Nothing changed.'
+      else
+        read -r one
+      fi
+      printf '%s\n' "$one" | compose exec -T photofinder photofinder reset-password
+      info 'If too many wrong tries locked you out, wait 10 minutes or run: keepsake restart'
+      ;;
+    outer)
+      lock
+      new_outer_password
+      start_app
+      ;;
+    *) die 'Usage: keepsake password [outer]' ;;
+  esac
+}
+
+check_https() {
+  local domain code i
+  [[ $(env_get KEEPSAKE_ADDRESS) == public ]] || return 0
+  domain=$(env_get KEEPSAKE_DOMAIN)
+  info "Getting a certificate for $domain ..."
+  # A valid certificate means the certificate authority reached this server from the internet.
+  for ((i = 0; i < ${KEEPSAKE_HTTPS_TRIES:-30}; i++)); do
+    code=$(curl -s -o /dev/null --max-time 5 --resolve "$domain:443:127.0.0.1" -w '%{http_code}' "https://$domain/admin/api/state" || true)
+    if [[ $code == 401 ]]; then ok "https://$domain works"; return 0; fi
+    sleep 3
+  done
+  warn "https://$domain does not answer yet. Allow incoming TCP 80 and 443 in your provider's firewall (security group), and check the DNS record. Then run: keepsake setup"
+  return 1
+}
+
+where_to_open() {
+  if [[ $(env_get KEEPSAKE_ADDRESS) == public ]]; then
+    info "Dashboard  ${B}https://$(env_get KEEPSAKE_DOMAIN)/admin/${N}"
+  else
+    local port
+    port=$(env_get KEEPSAKE_ADMIN_PORT 8470)
+    info "The dashboard is private. On your own computer run:"
+    info "  ssh -N -L 8470:127.0.0.1:$port $(id -un)@$(public_ip || hostname)"
+    info "and open ${B}http://127.0.0.1:8470/admin/${N}"
+  fi
+}
+
+# ---- Setup -------------------------------------------------------------------------------------
+
+setup_docker() {
+  local sudo=''
+  ((EUID == 0)) || sudo=sudo
+  if ! command -v docker >/dev/null; then
+    info 'Keepsake runs in Docker, which is not installed.'
+    confirm "Install it now with Docker's own script (get.docker.com)?" y || die 'Install Docker, then run: keepsake setup'
+    curl -fsSL https://get.docker.com -o "$STATE/get-docker.sh"
+    $sudo sh "$STATE/get-docker.sh"
+    rm -f "$STATE/get-docker.sh"
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    if $sudo docker info >/dev/null 2>&1; then
+      info "$(id -un) may not use Docker yet. Joining the docker group fixes that, and gives full control of this server."
+      confirm 'Add this user to the docker group?' y || die 'Allow this user to use Docker, or run keepsake as root.'
+      $sudo usermod -aG docker "$(id -un)"
+      # The group counts from the next login. sg applies it now.
+      exec sg docker -c "$(printf '%q ' "$ROOT/keepsake" setup "$@")"
+    fi
+    $sudo systemctl enable --now docker >/dev/null 2>&1 || true
+    docker info >/dev/null 2>&1 || die 'Docker is installed but not running. Start it, then run: keepsake setup'
+  fi
+  docker compose version >/dev/null 2>&1 || die 'Docker Compose is missing. Install the docker-compose-plugin package, then run: keepsake setup'
+  ok "Docker $(docker version --format '{{.Server.Version}}')"
+}
+
+setup_folders() {
+  local data photos
+  data=$(data_dir) photos=$(photos_dir)
+  # The app (user 1000) reads new files through the group, and you can add photos without sudo.
+  if [[ ! -d $photos ]]; then mkdir -p "$photos"; as_root 'chgrp 1000 "$1"; chmod 2750 "$1"' _ "/host$photos"; fi
+  mkdir -p "$data"
+  as_root 'if [ "$(stat -c %u "$1")" != 1000 ]; then chown -R 1000:1000 "$1"; chmod -R u+rwX,go-rwx "$1"; fi' _ "/host$data"
+  docker run --rm --network none -v "$data:/data" -v "$photos:/photos:ro" --entrypoint sh "$IMAGE:$(version)" \
+    -c 'test -w /data && test -r /photos && test -x /photos' ||
+    die "Keepsake runs as user 1000 and cannot read $photos. Allow it with: sudo setfacl -R -m u:1000:rX '$photos'"
+  ok "Photos in $photos, data in $data"
+}
+
+cmd_setup() {
+  local mode='' domain='' auto='' args=("$@")
+  while (($#)); do
+    case $1 in
+      --photos-on) mode=${2:?} && shift ;;
+      --domain) domain=${2:?} && shift ;;
+      --auto-update) auto=${2:?} && shift ;;
+      --yes) YES=true ;;
+      *) die "Unknown option $1. See: keepsake help" ;;
+    esac
+    shift
+  done
+  mkdir -p "$STATE"
+  trap 'echo; exit 130' INT
+  trap '(($? == 0)) || info "Everything so far is saved. To continue, run: $ROOT/keepsake setup"' EXIT
+
+  step '1/5 This server'
+  case $(uname -s)/$(uname -m) in
+    Linux/x86_64 | Linux/aarch64) ok "Linux $(uname -m)" ;;
+    *) die 'Keepsake needs 64-bit Linux on an x86-64 or ARM64 processor.' ;;
+  esac
+  setup_docker ${args[@]+"${args[@]}"}
+  [[ -n $(version) ]] || die 'The VERSION file is missing. Run the install command again.'
+  env_set KEEPSAKE_VERSION "$(version)"
+  lock
+
+  step '2/5 Your photos'
+  local memory
+  memory=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
+  if [[ -z $mode && -z $(env_get KEEPSAKE_GALLERY_ONLY) ]]; then
+    info 'pc      Prepare the gallery with Keepsake on your PC and send it here. Works on a small server.'
+    info 'server  Put the photos on this server and let it find the faces. Wants 4 GB of memory.'
+    ask 'Where do you want to prepare the photos? pc or server' "$( ((memory < 3500)) && echo pc || echo server)"
+    mode=$REPLY
+  fi
+  case $mode in
+    pc) env_set KEEPSAKE_GALLERY_ONLY true ;;
+    server) env_set KEEPSAKE_GALLERY_ONLY false ;;
+    '') ;;
+    *) die 'Answer pc or server.' ;;
+  esac
+  mode=$([[ $(env_get KEEPSAKE_GALLERY_ONLY) == true ]] && echo pc || echo server)
+  ok "Photos are prepared on: $mode"
+  if [[ $mode == server ]] && ((memory < 3500)); then warn "This server has $memory MB of memory. Finding faces may fail."; fi
+
+  step '3/5 Address'
+  # Installations made by hand have a domain but no KEEPSAKE_ADDRESS.
+  if [[ -z $domain && -z $(env_get KEEPSAKE_ADDRESS) && -n $(env_get KEEPSAKE_DOMAIN) ]]; then env_set KEEPSAKE_ADDRESS public; fi
+  if [[ -z $domain && -z $(env_get KEEPSAKE_ADDRESS) ]]; then
+    info 'A domain such as photos.example.org gives guests a link that keeps working.'
+    info 'free    A free sslip.io address made from the server IP. Fine for trying it out. It changes with the IP.'
+    info 'none    No public address for now.'
+    ask 'Your domain, free or none' none
+    domain=$REPLY
+  fi
+  [[ -z $domain ]] || set_domain "$domain"
+  ok "Address: $([[ $(env_get KEEPSAKE_ADDRESS) == public ]] && env_get KEEPSAKE_DOMAIN || echo private)"
+
+  step '4/5 Starting Keepsake'
+  compose config -q
+  compose pull --quiet --policy missing
+  setup_folders
+  start_app
+  ok "Keepsake $(version) is running"
+  local https=true
+  check_https || https=false
+
+  step '5/5 Updates'
+  if [[ -z $auto && -z $(env_get KEEPSAKE_AUTO_UPDATE) ]]; then
+    if [[ ! -d /run/systemd/system ]]; then auto=no
+    elif confirm 'Install new versions automatically at night?' y; then auto=yes
+    else auto=no; fi
+  fi
+  case $auto in
+    yes) cmd_auto_update on ;;
+    no) cmd_auto_update off ;;
+    '') ok "Automatic updates: $(env_get KEEPSAKE_AUTO_UPDATE)" ;;
+    *) die 'Answer yes or no to --auto-update.' ;;
+  esac
+  install_link
+  $https || exit 1
+  step 'Keepsake is ready'
+  where_to_open
+  if [[ $mode == pc ]]; then
+    info 'Next, on your PC, in the folder of the Keepsake ZIP:'
+    info "  .\\Keepsake.exe send $(id -un)@$(public_ip || hostname) \"D:\\KeepsakeExport\""
+  else
+    info "Next, copy your photos to $(photos_dir) and create an event from /photos in the dashboard."
+  fi
+  info 'All commands: keepsake help'
+}
+
+install_link() { # Makes `keepsake` work from any folder.
+  local sudo='' link=/usr/local/bin/keepsake
+  [[ $(readlink -f "$link" 2>/dev/null) != "$ROOT/keepsake" ]] || return 0
+  if [[ -e $link && ! -L $link ]]; then warn "$link belongs to something else. Use $ROOT/keepsake"; return 0; fi
+  ((EUID == 0)) || sudo=sudo
+  $sudo ln -sfn "$ROOT/keepsake" "$link" || warn "Use $ROOT/keepsake to run these commands."
+}
+
+# ---- Looking around ----------------------------------------------------------------------------
+
+cmd_status() {
+  need_setup
+  local latest=''
+  printf '%-16s %s\n' Version "$(version)" State "$(health)" \
+    'Photo work' "$([[ $(env_get KEEPSAKE_GALLERY_ONLY) == true ]] && echo 'on your PC' || echo 'on this server')" \
+    Address "$([[ -n $(env_get KEEPSAKE_DOMAIN) && $(env_get KEEPSAKE_ADDRESS) != private ]] && echo "https://$(env_get KEEPSAKE_DOMAIN)" || echo private)" \
+    'Auto-update' "$(env_get KEEPSAKE_AUTO_UPDATE no)" \
+    'Free space' "$(df -Ph "$(data_dir)" | awk 'NR==2 {print $4}')" \
+    'Last backup' "$(find "$ROOT/backups" -name 'keepsake-*.tar' -printf '%f\n' 2>/dev/null | sort | tail -n 1 | grep . || echo none)"
+  latest=$(latest_version 2>/dev/null) || true
+  if [[ -n $latest ]] && newer "$latest" "$(version)"; then info "Keepsake $latest is available. Run: keepsake update"; fi
+  [[ ! -f $STATE/pending ]] || warn 'A step was interrupted. Run "keepsake start" to finish it.'
+}
+
+cmd_doctor() {
+  need_setup
+  command -v python3 >/dev/null || die 'The checks need Python 3. Install python3, or look at: keepsake status'
+  local args=("$@")
+  if ((!$#)) && [[ $(env_get KEEPSAKE_ADDRESS) == public ]]; then args=(--domain "$(env_get KEEPSAKE_DOMAIN)"); fi
+  cd "$ROOT"
+  python3 scripts/vps-doctor.py ${args[@]+"${args[@]}"}
+}
+
+usage() {
+  cat <<'HELP'
+Set up and look after Keepsake on this server.
+
+  keepsake setup              Set up Keepsake. Run it again to continue or change nothing.
+    --photos-on pc|server       Where the photos are prepared
+    --domain HOST|free|none     Public address
+    --auto-update yes|no
+    --yes                       Accept the suggested answer to yes/no questions
+  keepsake status             Version, health, address, free space and last backup
+  keepsake doctor             Check the container, folders, ports, DNS and HTTPS
+  keepsake logs               Follow the log. Ctrl+C stops following.
+  keepsake start|stop|restart
+
+  keepsake update             Install the newest version. Goes back if it does not start.
+    --check                     Only say whether there is one
+  keepsake auto-update on|off Do that every night
+
+  keepsake backup [FOLDER]    Save the data and settings to one file
+    --photos                    Include the original photos
+  keepsake restore FILE       Go back to a backup, or bring one to a new server
+
+  keepsake domain HOST|free|none   Change the public address
+  keepsake password           Set a new dashboard password
+  keepsake password outer     Make a new password for the browser's sign-in box
+
+To send a gallery from your PC, run there: Keepsake.exe send USER@SERVER FOLDER
+HELP
+}
+
+main() {
+  local command=${1:-help}
+  shift || true
+  case $command in
+    setup | status | doctor | update | backup | restore | domain | password | receive) "cmd_$command" "$@" ;;
+    auto-update) cmd_auto_update "$@" ;;
+    logs) need_setup; compose logs --tail 100 -f "$@" ;;
+    start) need_setup; lock; start_app; ok 'Running' ;;
+    stop) need_setup; lock; compose stop; ok 'Stopped. It stays off until you run: keepsake start' ;;
+    restart) need_setup; lock; compose restart; start_app; ok 'Running' ;;
+    version | --version) echo "Keepsake $(version)" ;;
+    help | --help | -h) usage ;;
+    *) usage >&2; die "Unknown command: $command" ;;
+  esac
+}
+
+main "$@"; exit

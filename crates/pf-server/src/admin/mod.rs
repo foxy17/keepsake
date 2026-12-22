@@ -29,6 +29,8 @@ mod share_folders;
 pub(crate) mod tunnel;
 mod uploads;
 
+pub use auth::{MIN_ADMIN_PASSWORD, hash_new_password};
+
 #[cfg(test)]
 mod tests;
 
