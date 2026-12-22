@@ -160,6 +160,12 @@ check 'an update goes on without its terminal, whatever other services do' runni
 rm "$home/compose.override.yaml"
 check 'and nothing is undone' login first-password
 
+echo paused >"$home/.keepsake/pending"
+check 'a new outer password' keepsake password outer >"$work/out" 2>&1
+password=$(sed -n 's/^ *Password  *//p' "$work/out")
+check 'is shown' [ ${#password} = 20 ]
+check 'and stored nowhere' [ -z "$(grep -rlF "$password" "$home/.env" "$home"/.keepsake/*.log)" ]
+
 echo '== backup and restore'
 check 'backup' keepsake backup --photos
 backup=$(echo "$home"/backups/*.tar)

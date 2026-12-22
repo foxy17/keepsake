@@ -157,6 +157,7 @@ lock() {
   exec 9>"$STATE/lock"
   flock -n 9 || die 'Another keepsake command is running. Wait for it to finish.'
   recover
+  stoppable
 }
 
 # From here on, a closed terminal or a dropped connection does not stop this command. The gallery
@@ -165,15 +166,23 @@ OUTPUT=''
 unstoppable() {
   [[ -z $OUTPUT ]] || return 0
   trap '' HUP
+  exec 6>&1 7>&2
   exec > >(trap '' HUP INT; exec tee --output-error=warn "$STATE/last.log" 9>&-) 2>&1
   OUTPUT=$!
+}
+stoppable() { # Back to normal. Nothing after this is logged, such as a new password.
+  [[ -n $OUTPUT ]] || return 0
+  exec >&6 2>&7 6>&- 7>&-
+  wait "$OUTPUT" || true
+  OUTPUT=''
+  trap - HUP
 }
 AT_EXIT=: # a function that gets the exit code
 leave() {
   local code=$?
   trap - EXIT
   "$AT_EXIT" "$code" || true
-  if [[ -n $OUTPUT ]]; then exec >&- 2>&-; wait "$OUTPUT" || true; fi
+  stoppable
   exit "$code"
 }
 trap leave EXIT
