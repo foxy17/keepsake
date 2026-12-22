@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Keepsake</title>
+  <g stroke="#39252e" stroke-width="3.5" stroke-linejoin="round">
+    <!-- A ribbon bow forms the silhouette above the camera. -->
+    <path fill="#f7abb0" d="M33 21C21 22 11 18 12 10c1-9 15-7 21 8C39 5 49 2 52 8c4 8-6 14-19 13Z"/>
+    <path fill="#bc4146" d="M9 20h46q5 0 5 5v27q0 6-6 6H10q-6 0-6-6V26q0-6 5-6Z"/>
+    <circle cx="32" cy="39" r="13.5" fill="#ffdf8d"/>
+  </g>
+  <path fill="#39252e" d="M32 28q2 9 10 11-8 2-10 11-2-9-10-11 8-2 10-11Z"/>
+  <path fill="#fff2d7" d="M47 25h8v5h-8z"/>
+</svg>
