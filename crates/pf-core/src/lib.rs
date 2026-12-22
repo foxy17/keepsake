@@ -8,6 +8,7 @@ pub mod fake;
 pub mod fetch;
 pub mod gate;
 pub mod models;
+pub mod phone;
 pub mod sources;
 pub mod testing;
 pub mod traits;

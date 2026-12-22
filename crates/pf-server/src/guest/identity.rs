@@ -4,6 +4,7 @@
 
 use axum::http::StatusCode;
 use pf_core::api::{EnterRequest, EntryFields, FieldRule, LogKind};
+use pf_core::phone::{is_phone_text, phone_digits};
 use pf_store::{Contact, EventRow, GuestRow, NewGuest};
 
 use super::{invalid, log, log_entry};
@@ -71,12 +72,10 @@ fn missing(code: &'static str, message: &'static str) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, message)
 }
 
-/// Digits (in any script) and the usual separators.
 fn is_phone(s: &str) -> bool {
     s.chars().count() <= CONTACT_MAX_CHARS
-        && s.chars()
-            .all(|c| c.is_numeric() || c.is_whitespace() || "+-().".contains(c))
-        && s.chars().filter(|c| c.is_numeric()).count() >= PHONE_MIN_DIGITS
+        && is_phone_text(s)
+        && phone_digits(s).chars().count() >= PHONE_MIN_DIGITS
 }
 
 /// `something@something` without white space: enough to catch a slip of the thumb.

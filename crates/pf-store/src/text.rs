@@ -1,6 +1,7 @@
 //! Text comparison for names, phones and emails, in Rust and (through two SQL functions) in
 //! queries. SQLite's own `lower` and `LIKE` only know ASCII letters.
 
+use pf_core::phone::{is_phone_text, phone_digits};
 use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
 
@@ -12,24 +13,16 @@ pub(crate) fn fold(s: &str) -> String {
         .to_lowercase()
 }
 
-/// Only the digits of a phone number, so `+91 98765-43210` equals `919876543210`.
-pub(crate) fn digits(s: &str) -> String {
-    s.chars().filter(|c| c.is_numeric()).collect()
-}
-
 /// The digits to look for when a search could be a phone number; `None` for any other text, so
 /// "Table 5" does not match every phone with a 5.
 pub(crate) fn phone_search(s: &str) -> Option<String> {
-    let phone_like = s
-        .chars()
-        .all(|c| c.is_numeric() || c.is_whitespace() || "+-().".contains(c));
-    Some(digits(s)).filter(|d| phone_like && !d.is_empty())
+    Some(phone_digits(s)).filter(|d| is_phone_text(s) && !d.is_empty())
 }
 
-/// Adds [`fold`] and [`digits`] to SQL as `fold(x)` and `digits(x)`; NULL stays NULL.
+/// Adds [`fold`] and [`phone_digits`] to SQL as `fold(x)` and `digits(x)`; NULL stays NULL.
 pub(crate) fn register(conn: &Connection) -> rusqlite::Result<()> {
     add(conn, "fold", fold)?;
-    add(conn, "digits", digits)
+    add(conn, "digits", phone_digits)
 }
 
 fn add(conn: &Connection, name: &str, apply: fn(&str) -> String) -> rusqlite::Result<()> {

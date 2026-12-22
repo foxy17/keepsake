@@ -10,6 +10,8 @@ import { PagedList } from './PagedList';
 
 const PAGE = 50;
 
+const keyOf = (p: LogPerson) => `${p.event_id}:${p.guest_id}`;
+
 /** The matching entries of one person, or of an event's failed passwords. */
 function entriesOf(p: LogPerson, filter: LogFilter): LogQuery {
   return p.guest_id === null
@@ -21,11 +23,12 @@ function PersonRow({ person, filter }: { person: LogPerson; filter: LogFilter })
   const [open, setOpen] = useState(false);
   const panel = useId();
   const contact = contactLine(person);
+  const name = person.name ?? 'Failed passwords';
   return (
     <li data-testid="log-person">
       <button type="button" class="log-person" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
         <span class="log-person-name">
-          <strong class={person.name === null ? 'warn' : undefined}>{person.name ?? 'Failed passwords'}</strong>
+          <strong class={person.name === null ? 'warn' : undefined}>{name}</strong>
           {contact && <span class="muted small">{contact}</span>}
         </span>
         <span class="muted small">{person.event_name}</span>
@@ -34,7 +37,7 @@ function PersonRow({ person, filter }: { person: LogPerson; filter: LogFilter })
         </span>
       </button>
       <div id={panel} hidden={!open}>
-        {open && <LogEntries query={entriesOf(person, filter)} ofPerson />}
+        {open && <LogEntries query={entriesOf(person, filter)} ofPerson={name} />}
       </div>
     </li>
   );
@@ -43,13 +46,13 @@ function PersonRow({ person, filter }: { person: LogPerson; filter: LogFilter })
 /** Who the matching entries belong to, most recently active first; a row opens to their entries. */
 export function LogPeople({ filter }: { filter: LogFilter }) {
   const api = useApi();
-  const pages = usePages<LogPerson>((offset) => api.logPeople({ ...filter, offset, limit: PAGE }), [api, JSON.stringify(filter)]);
+  const pages = usePages<LogPerson>((offset) => api.logPeople({ ...filter, offset, limit: PAGE }), keyOf, [api, JSON.stringify(filter)]);
   return (
     <PagedList pages={pages} empty="Nobody here yet.">
       {(items) => (
         <ul class="log-people">
           {items.map((p) => (
-            <PersonRow key={`${p.event_id}:${p.guest_id}`} person={p} filter={filter} />
+            <PersonRow key={keyOf(p)} person={p} filter={filter} />
           ))}
         </ul>
       )}

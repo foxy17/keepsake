@@ -449,6 +449,28 @@ it('asks a folder visitor for their name, also after their session ends', async 
   expect(screen.getByRole('heading', { name: 'Family' })).toBeTruthy();
 });
 
+it('shows a field the host started to require, for an open form and after a sign-out', async () => {
+  let required = false;
+  const event = vi.fn(async () => ({ ...baseEvent, entry_fields: { phone: required ? 'required' : 'hidden', email: 'hidden' } as const }));
+  const enter = vi.fn(async (req: { phone?: string }) => {
+    if (required && !req.phone) throw new ApiError(422, 'phone_required', '');
+    return { name: 'Mia', has_selfie: true };
+  });
+  const photos = vi.fn(async (): Promise<PhotoPage> => { throw new ApiError(401, 'signed_out', ''); });
+  render(<App api={mockGuestApi({ event, enter, photos })} />);
+  await screen.findByTestId('enter-name');
+  fill('enter-name', 'Mia');
+  fill('enter-password', 'rose');
+  required = true;
+  fireEvent.click(screen.getByTestId('enter-submit'));
+  fireEvent.input(await screen.findByTestId('enter-phone'), { target: { value: '98765 43210' } });
+  expect((screen.getByTestId('enter-name') as HTMLInputElement).value).toBe('Mia');
+  fireEvent.click(screen.getByTestId('enter-submit'));
+  expect(await screen.findByTestId('signed-out')).toBeTruthy();
+  expect(await screen.findByTestId('enter-phone')).toBeTruthy();
+  expect((screen.getByTestId('enter-name') as HTMLInputElement).value).toBe('Mia');
+});
+
 it('opens a shared folder directly for a returning guest and offers selfie search from the phone dock', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   useFakeClock();

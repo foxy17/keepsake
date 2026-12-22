@@ -24,6 +24,8 @@ interface Props {
   onEntered(session: GuestSessionInfo): void;
   /** The link expired before the guest got in: the page shows the closed album instead. */
   onExpired?(): void;
+  /** The host now requires a field this form did not: read the event again, keep what was typed. */
+  onRulesChanged?(): void;
   /** The token of the person or family link the page was opened with; sent with the entry. */
   link?: string;
   /** That link stopped working before the guest got in: the page says so instead. */
@@ -45,7 +47,7 @@ const INPUTS: Record<EntryField, { label: string } & JSX.IntrinsicElements['inpu
   password: { label: 'Event password', type: 'password', autoComplete: 'current-password' },
 };
 
-export function Landing({ api, event, initialName, notice, onEntered, onExpired, link, onLinkGone }: Props) {
+export function Landing({ api, event, initialName, notice, onEntered, onExpired, onRulesChanged, link, onLinkGone }: Props) {
   const [values, setValues] = useState<EntryValues>(() => ({
     name: initialName, phone: '', email: '', password: passwordFromHash(location.hash) ?? '',
   }));
@@ -102,6 +104,7 @@ export function Landing({ api, event, initialName, notice, onEntered, onExpired,
         onLinkGone();
         return;
       }
+      if (err instanceof ApiError && (err.code === 'phone_required' || err.code === 'email_required')) onRulesChanged?.();
       setError(closedErrorMessage(err) ?? enterErrorMessage(err));
     }
   }

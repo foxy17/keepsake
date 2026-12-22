@@ -49,8 +49,8 @@ A5  Sharing tab, click "Start public link". The first time it may say "Getting r
 
 ## G. Guest (new private/incognito window, Ctrl+Shift+N; keep the admin window open)
 G1  Open the public link from A5. Expect: a page with the heading "Sample Engagement" (tab title too),
-    "See the photos from the celebration. Yours are picked out for you.", and the fields "Your name",
-    "Phone or email (optional)", "Event password" with a "View photos" button.
+    "See the photos from the celebration. Yours are picked out for you.", and the fields "Your name"
+    and "Event password" (no phone or email: a new event does not ask) with a "View photos" button.
     (If the tunnel link does not load on this network after 60 s, use http://localhost:8471/e/sample-engagement/ and say so in the report.)
 G2  Name `Smoke Tester`, password `wrong`, click "View photos". Expect: "That password isn't right."
 G3  Password `rose-garden`, click "View photos". Expect: "Take a selfie to find your photos".
@@ -78,12 +78,13 @@ G12 Reload the page (F5). Expect: still on "Your photos" with her 24 photos; no 
 A6  Click "Live now". Expect: a row "Smoke Tester" with event "Sample Engagement", a device such as "Windows · Chrome"
     (or "Windows · Edge", matching the guest browser), a country code or "—" under Where, "Their photos" under Doing,
     last seen "just now" or a few seconds ago; and the "Upload speed in use" card shows a bandwidth figure (for example 0.3 KB/s).
-A7  Click "Access log". Expect rows for: "Wrong password (typed name: Smoke Tester)", "Entered the event",
+A7  Click "Access log". Expect a list of names: "Smoke Tester" and "Failed passwords", with no activity shown.
+    Open "Smoke Tester": a table of that guest's activity appears under the name. Click "Timeline". Expect rows for: "Wrong password (typed name: Smoke Tester)", "Entered the event",
     two "Searched with a selfie · 24 matches", at least one "Viewed photo #n", one "Downloaded photo #n",
     and "Downloaded 6 photos as a zip".
-    In the "Guest" dropdown pick "Smoke Tester": only their rows remain (the wrong-password row has no guest, so it drops out).
-    Click "Export CSV": photofinder-log.csv downloads; its first line is `time,event,guest,contact,kind,detail,ip,country,device`.
-    Set the Guest dropdown back to "All guests".
+    Type `smoke` in "Search guests" and tick "Hide failed passwords": only that guest's rows remain.
+    Click "Export CSV": photofinder-log.csv downloads; its first line is `time,event,guest,phone,email,kind,detail,ip,country,device`.
+    Clear the search and untick "Hide failed passwords".
 A8  Events → Sample Engagement → Settings tab: untick 'Show the "All photos" tab' (a "Saved" notice shows). Reload the guest window:
     the "All photos" tab is gone. Tick it again.
     Set "Downloads" to "No downloads (view only)". Reload the guest window: no "Select" button, and the full-screen view has no

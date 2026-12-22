@@ -9,6 +9,7 @@ export type EntryProblems = Partial<Record<EntryField, string>>;
 // Same limits the server enforces (it answers 422 invalid beyond them).
 export const NAME_MAX = 80;
 export const CONTACT_MAX = 120;
+// The characters `pf_core::phone` allows.
 const PHONE = /^[\p{N}\s+\-().]+$/u;
 const PHONE_MIN_DIGITS = 6;
 const EMAIL = /^[^\s@]+@[^\s@]+$/;

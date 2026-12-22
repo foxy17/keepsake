@@ -11,12 +11,12 @@ export function PagedList<T>({ pages, empty, children }: {
   const { items, error, busy, more } = pages;
   return (
     <>
+      {items === null ? !error && <p class="muted">Loading…</p> : items.length === 0 ? <p class="muted">{empty}</p> : children(items)}
       {error ? (
         <p class="error" role="alert">
           {errorText(error)}
         </p>
       ) : null}
-      {items === null ? !error && <p class="muted">Loading…</p> : items.length === 0 ? <p class="muted">{empty}</p> : children(items)}
       {more && (
         <button class="btn wide ghost" onClick={more} disabled={busy}>
           {busy ? 'Loading…' : 'Show more'}
