@@ -87,8 +87,8 @@ mkdir ~/keepsake && cd ~/keepsake
 After copying the archive into this directory, run the following in `~/keepsake`.
 
 ```sh
-tar -xzf keepsake-v0.4.7-server.tar.gz
-printf 'KEEPSAKE_VERSION=0.4.7\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
+tar -xzf keepsake-v0.4.8-server.tar.gz
+printf 'KEEPSAKE_VERSION=0.4.8\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
 ```
 
 For a precomputed library, transfer the snapshot below **before** starting Docker.
@@ -111,7 +111,8 @@ analysis, face data, guest password hashes and existing person and family links.
 can include guest names in paths. Keep the whole export private. The export excludes model files,
 admin credentials, global settings, guest sessions, access logs and the pending upload queue.
 
-3. Copy the two directories over SSH. Replace the user and hostname. Check the destination is
+3. [`Keepsake.exe send`](#send-a-gallery-from-your-pc) does steps 2 and 3 and can continue after a dropped connection.
+   By hand, copy the two directories over SSH. Replace the user and hostname. Check the destination is
    empty. An export is a new installation, not a merge with a live server.
 
 ```powershell
@@ -183,6 +184,8 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
 
 ## Upgrade from v0.4.0
 
+With the `keepsake` command, run `keepsake update`. These are the steps by hand.
+
 1. Stop Keepsake and back up the data and photo directories, your Compose files, Caddy configuration and private environment file. Keep the Caddy volumes.
 2. Extract the new server archive into a separate directory and compare it with your existing configuration. If you use the bundled Caddy setup, update the guest matcher to include share folders.
 
@@ -190,7 +193,7 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
     @gallery path /e/* /s/* /_g/*
     ```
 
-3. Set `KEEPSAKE_VERSION=0.4.7` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
+3. Set `KEEPSAKE_VERSION=0.4.8` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
 4. Check an existing invitation and a folder link. Albums with All photos turned off keep their saved highlights hidden until you explicitly enable them. To roll back, restore the database backup along with the previous image.
 
 The Windows tray and sign-in setting are desktop features. The Windows password recovery script requires a direct loopback connection and cannot run through the VPS proxy.
@@ -201,7 +204,7 @@ The Windows tray and sign-in setting are desktop features. The Windows password 
   For host ports use `KEEPSAKE_ADMIN_PORT` and `KEEPSAKE_GUEST_PORT`. The container still
   uses 8470 and 8471. Update SSH forwarding if needed. Restart after configuration changes
   with `docker compose up -d --wait`.
-- For backups, stop with `docker compose stop`, copy the full data and photos directories,
+- For backups, use `keepsake backup`. By hand, stop with `docker compose stop`, copy the full data and photos directories,
   Caddy configuration and protected `.env`, then `docker compose start`.
   Preserve Caddy volumes. Follow the [upgrade steps](#upgrade-from-v040) before changing versions.
 - To build from a source checkout, use `docker compose build` on the target architecture.

@@ -7,6 +7,7 @@
 - Download: https://github.com/foxy17/keepsake/releases/latest
 - Every guide in one file: https://foxy17.github.io/keepsake/llms-full.txt
 - Runs on: Windows 10 or 11 (x64), or Linux with Docker (AMD64 and ARM64). There is no macOS version yet.
+- Linux server setup: `curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh`. It installs Docker after asking, can be continued after stopping, and adds a `keepsake` command for updates, backups and restores.
 - Price: free, with no subscription or photo limit. A server or domain is optional.
 - Guests need no app and no account.
 - Selfies are matched on the host's machine and are not saved to disk. Face data for the event photos is stored in the host's database.

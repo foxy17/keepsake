@@ -432,10 +432,9 @@ You can add your photos until 20 Dec.</textarea></label>
 
     <div class="open">
       <div class="shell">
-        <div role="group" aria-label="Choose commands"><button type="button" data-cmd="docker" aria-pressed="true">Run with Docker</button><button type="button" data-cmd="build" aria-pressed="false">Build it</button><button type="button" data-cmd="move" aria-pressed="false">Move to a server</button></div>
-        <pre tabindex="0" aria-label="Commands"><code id="cmd">tar -xzf keepsake-*-server.tar.gz
-docker compose up -d</code></pre>
-        <p id="cmd-note">Unpack the server download, set your options, then start it.</p>
+        <div role="group" aria-label="Choose commands"><button type="button" data-cmd="server" aria-pressed="true">Set up a server</button><button type="button" data-cmd="build" aria-pressed="false">Build it</button><button type="button" data-cmd="move" aria-pressed="false">Send your gallery</button></div>
+        <pre tabindex="0" aria-label="Commands"><code id="cmd">curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh</code></pre>
+        <p id="cmd-note">Paste this into your Linux server. Stop whenever you like and run it again to continue.</p>
       </div>
       <div>
         <h3>Read it, change it, make it yours</h3>

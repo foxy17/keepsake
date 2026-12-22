@@ -115,9 +115,9 @@
 
   /* Commands */
   const commands = {
-    docker: ['tar -xzf keepsake-*-server.tar.gz\ndocker compose up -d', 'Unpack the server download, set your options, then start it.'],
+    server: ['curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh', 'Paste this into your Linux server. Stop whenever you like and run it again to continue.'],
     build: ['git clone https://github.com/foxy17/keepsake\ncd keepsake\nnpm --prefix web ci\nnpm --prefix web run build\ncargo build --release --locked -p photofinder', 'On Linux, with Rust, Node.js and the HEIC libraries installed.'],
-    move: ['.\\Keepsake.exe export-vps "D:\\KeepsakeExport"', 'Index on your Windows PC, then copy the export to your server.'],
+    move: ['.\\Keepsake.exe send user@server "D:\\KeepsakeExport"', 'Index on your Windows PC, then send the gallery. If the connection drops, run it again.'],
   };
   const tabs = $$('.shell button');
   tabs.forEach((b) => b.addEventListener('click', () => {

@@ -16,7 +16,7 @@ I make Keepsake, so check the linked sources. I read them on 22 December 2026, a
 | Guest finds photos by selfie | Yes | Not through a shared link | Not documented | Not mentioned | Not documented |
 | View by link without an account | Yes | [Yes](https://docs.immich.app/features/sharing) | [Yes](https://docs.photoprism.app/user-guide/share/) | [By link or QR code](https://github.com/Memtly/Memtly.Community) | [Yes](https://support.google.com/photos/answer/6131416?hl=en) |
 | Guest uploads by link | Yes, with approval | [Yes, optional](https://docs.immich.app/features/sharing) | Not mentioned on its sharing page | [Yes, reviewed by default](https://docs.memtly.com/docs/Configuration/gallery) | [If the owner allows it](https://support.google.com/photos/answer/9789702?hl=en) |
-| Install | Windows EXE or Docker | [Docker](https://docs.immich.app/install/requirements) | [Docker or Linux packages](https://docs.photoprism.app/getting-started/faq/) | [Docker](https://docs.memtly.com/docs/Setup/docker) or [.NET](https://docs.memtly.com/docs/Setup/dotnet) | None |
+| Install | Windows EXE, or [one line on a Linux server](docker-and-vps.md#quick-setup) | [Docker](https://docs.immich.app/install/requirements) | [Docker or Linux packages](https://docs.photoprism.app/getting-started/faq/) | [Docker](https://docs.memtly.com/docs/Setup/docker) or [.NET](https://docs.memtly.com/docs/Setup/dotnet) | None |
 | Code licence | MIT, with [separate model terms](model-licence.md) | [AGPL-3.0](https://github.com/immich-app/immich) | [AGPL, Community Edition](https://github.com/photoprism/photoprism) | [GPL-3.0](https://github.com/Memtly/Memtly.Community) | Closed source |
 
 "Not documented" means I found nothing about it on the official pages I read. The feature may still exist.
@@ -48,4 +48,4 @@ Use a shared album if most guests already use Google Photos, the album is small 
 
 Keepsake is a poor fit if you need video, phone backup or a long-term library. The face models are limited to [non-commercial research](model-licence.md), so check that before any paid work.
 
-[Start on Windows](windows.md) or [run it with Docker](docker-and-vps.md).
+[Start on Windows](windows.md) or [set up a Linux server](docker-and-vps.md#quick-setup).
