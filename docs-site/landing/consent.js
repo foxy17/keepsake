@@ -2,7 +2,7 @@
 {
   /* Google Analytics for this website only. The Keepsake app has none.
      Google's consent mode starts with everything denied: no cookies until the visitor allows them. */
-  const ID = 'G-3FHDKEQKDN';
+  const ID = 'G-WXBPCWZNZK';
   const KEY = 'keepsake-analytics';
   const HOME = '/keepsake/';
   const live = location.hostname === 'foxy17.github.io'; // local previews and forks send nothing
