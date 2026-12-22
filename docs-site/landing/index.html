@@ -2,15 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Keepsake · A self-hosted photo gallery for weddings and events</title>
+<title>Keepsake: self-hosted wedding photo sharing with selfies</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Keepsake is a self-hosted gallery for weddings and events. Guests find their own pictures with a selfie, and the album is served from your machine.">
+<meta name="description" content="Share wedding and event photos from your own PC or server. Guests find their pictures with a selfie, in any browser. Free, open-source code, no accounts.">
+<meta name="google-site-verification" content="7W9POZuqH53D7RG2Phv1U_4jPVqmNH-GXwpa4bYUitA">
 <link rel="canonical" href="https://foxy17.github.io/keepsake/">
+<link rel="alternate" type="text/plain" title="All guides as text" href="llms-full.txt">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Keepsake">
 <meta property="og:title" content="The party's over. The photos stay home.">
 <meta property="og:description" content="Keepsake is a self-hosted gallery for weddings and events. Guests find their own pictures with a selfie, and the album is served from your machine.">
 <meta property="og:url" content="https://foxy17.github.io/keepsake/">
 <meta property="og:image" content="https://foxy17.github.io/keepsake/img/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Keepsake: the party's over, the photos stay home">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="fonts/fraunces-latin-standard-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="img/mark.svg">
@@ -18,6 +24,57 @@
 <link rel="stylesheet" href="host.css">
 <link rel="stylesheet" href="toolbox.css">
 <link rel="stylesheet" href="own.css">
+<link rel="stylesheet" href="consent.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://foxy17.github.io/keepsake/#website",
+      "url": "https://foxy17.github.io/keepsake/",
+      "name": "Keepsake",
+      "alternateName": "Keepsake photo gallery",
+      "inLanguage": "en"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://foxy17.github.io/keepsake/#app",
+      "name": "Keepsake",
+      "url": "https://foxy17.github.io/keepsake/",
+      "description": "A self-hosted photo gallery for weddings and events. Guests open a link in their browser and find their own photos with a selfie, a personal link or by browsing.",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "Windows 10, Windows 11, Linux",
+      "image": "https://foxy17.github.io/keepsake/img/share.jpg",
+      "screenshot": "https://foxy17.github.io/keepsake/img/gallery.webp",
+      "downloadUrl": "https://github.com/foxy17/keepsake/releases/latest",
+      "softwareHelp": "https://foxy17.github.io/keepsake/guide/",
+      "sameAs": "https://github.com/foxy17/keepsake",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "featureList": [
+        "Guest selfie search",
+        "Personal, family and folder links",
+        "Guest uploads with host approval",
+        "QR codes for event links",
+        "Similar-shot grouping and blur detection",
+        "Google Drive import",
+        "Access log",
+        "Download controls and expiry dates"
+      ],
+      "author": { "@type": "Person", "name": "Arnav Chauhan", "url": "https://github.com/foxy17" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "Keepsake",
+      "codeRepository": "https://github.com/foxy17/keepsake",
+      "license": "https://github.com/foxy17/keepsake/blob/main/LICENSE",
+      "programmingLanguage": ["Rust", "TypeScript"],
+      "targetProduct": { "@id": "https://foxy17.github.io/keepsake/#app" }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 <nav aria-label="Main">
@@ -369,7 +426,7 @@ You can add your photos until 20 Dec.</textarea></label>
     <div class="reasons">
       <div><h3>No subscription</h3><p>The app is free. You pay for a server or domain only if you want one.</p></div>
       <div><h3>No guest accounts</h3><p>Guests need a link and a browser. There's nothing to install.</p></div>
-      <div><h3>No tracking</h3><p>There are no analytics in the app. The visit log is yours alone.</p></div>
+      <div><h3>No tracking</h3><p>There are no analytics in the app. The visit log is yours alone. <a href="privacy/">This website</a> does count visits.</p></div>
       <div><h3>No lock-in</h3><p>Your originals stay as ordinary files in ordinary folders.</p></div>
     </div>
 
@@ -407,6 +464,16 @@ docker compose up -d</code></pre>
         <li><b>Google Drive.</b> Only if you connect it, and with read-only access.</li>
       </ul>
     </details>
+
+    <h3 class="under" id="questions">Questions people ask</h3>
+    <div class="asked">
+      <details class="online"><summary>What is Keepsake?</summary><p>Keepsake is a photo gallery you run yourself, on a Windows PC or a Linux server. You point it at a folder of wedding or event photos and send guests a link or QR code. They open it in a browser and find the pictures they're in with a selfie.</p></details>
+      <details class="online"><summary>Do guests need an app or an account?</summary><p>No. Guests open your link in a browser and enter their name. You decide whether they also need a password, a phone number or an email address. <a href="guide/guest/">See what guests do</a>.</p></details>
+      <details class="online"><summary>What happens to a guest's selfie?</summary><p>It goes to the computer running Keepsake, which matches it against the faces in your photos. The picture isn't saved to disk, and the match is forgotten after about an hour of inactivity. <a href="guide/selfie-privacy/">Read how face data is handled</a>.</p></details>
+      <details class="online"><summary>How is it different from Kwikpic or a shared album?</summary><p>Kwikpic also finds photos by selfie, but it stores them on its own cloud and limits photos by plan. A shared album makes everyone scroll through everything. With Keepsake, the photos stay on your machine and the limit is your disk. <a href="guide/kwikpic-alternative/">Compare it with Kwikpic</a> or <a href="guide/compare/">with other self-hosted apps</a>.</p></details>
+      <details class="online"><summary>Is it free, and can a photographer use it for paid work?</summary><p>The app costs nothing and its code is MIT licensed. The InsightFace models it downloads are limited to non-commercial research, so paid work needs permission from the model provider. <a href="guide/model-licence/">Check the model terms</a> before you use face search.</p></details>
+      <details class="online"><summary>What's the easiest way to share wedding photos with guests?</summary><p>For a small group, a shared album is enough. For hundreds of photos and many guests, let people search for themselves and keep a no-selfie option. <a href="guide/share-wedding-photos/">Compare the options and get a checklist</a>.</p></details>
+    </div>
   </div>
 </section>
 
@@ -458,12 +525,13 @@ docker compose up -d</code></pre>
 <footer>
   <div class="wrap">
     <p>Keepsake's code is MIT licensed. The face recognition models have <a href="guide/model-licence/">their own non-commercial terms</a>. The people pictured here are made up.</p>
-    <p class="links"><a href="guide/guest/">I'm a guest</a><a href="guide/faq/">FAQ</a><a href="roadmap/">Roadmap</a></p>
+    <p class="links"><a href="guide/guest/">I'm a guest</a><a href="guide/faq/">FAQ</a><a href="guide/compare/">Compare</a><a href="roadmap/">Roadmap</a><a href="privacy/">Privacy</a><button class="analytics-choice" type="button" hidden>Analytics cookies</button></p>
   </div>
 </footer>
 <script src="main.js"></script>
 <script src="host.js"></script>
 <script src="toolbox.js"></script>
 <script src="own.js"></script>
+<script src="consent.js"></script>
 </body>
 </html>

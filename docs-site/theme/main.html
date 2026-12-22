@@ -4,13 +4,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}{% if page.title and not start %}{{ page.title }} · {% endif %}{{ config.site_name }}{% endblock %}</title>
+<title>{% block title %}{{ page.meta.title_tag }} · Keepsake{% endblock %}</title>
 {%- if page and page.canonical_url %}
+<meta name="description" content="{{ page.meta.description|e }}">
 <link rel="canonical" href="{{ page.canonical_url }}">
+<link rel="alternate" type="text/plain" title="All guides as text" href="{{ 'llms-full.txt'|url }}">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Keepsake">
+<meta property="og:title" content="{{ page.meta.title_tag|e }}">
+<meta property="og:description" content="{{ page.meta.description|e }}">
+<meta property="og:url" content="{{ page.canonical_url }}">
+<meta property="og:image" content="{{ config.site_url }}img/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Keepsake: the party's over, the photos stay home">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{{ structured_data }}</script>
 {%- endif %}
 <link rel="icon" href="{{ 'img/mark.svg'|url }}">
 <link rel="preload" href="{{ 'fonts/fraunces-latin-standard-normal.woff2'|url }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ 'guides.css'|url }}">
+<link rel="stylesheet" href="{{ 'consent.css'|url }}">
 <script>document.documentElement.classList.add('js')</script>
 </head>
 <body{% if start %} class="start"{% endif %}>
@@ -61,7 +75,7 @@
       {%- if page.previous_page %}<a href="{{ page.previous_page.url|url }}"><small>Previous</small>{{ page.previous_page.title }}</a>{% endif %}
       {%- if page.next_page %}<a class="next" href="{{ page.next_page.url|url }}"><small>Next</small>{{ page.next_page.title }}</a>{% endif %}
     </nav>
-    {%- if page.edit_url %}<p class="edit"><a href="{{ page.edit_url }}">Suggest a change to this page</a></p>{% endif %}
+    {%- if page.edit_url %}<p class="edit">Updated <time datetime="{{ page.update_date }}">{{ updated }}</time>. <a href="{{ page.edit_url }}">Suggest a change to this page</a></p>{% endif %}
     {%- endif %}
   </main>
 
@@ -76,12 +90,13 @@
 
 <footer>
   <p>Keepsake's code is MIT licensed. The face recognition models have <a href="{{ 'guide/model-licence/'|url }}">their own non-commercial terms</a>.{% if start %} The people pictured here are made up.{% endif %}</p>
-  <p><a href="{{ 'guide/guest/'|url }}">I'm a guest</a><a href="{{ 'guide/faq/'|url }}">FAQ</a><a href="{{ 'roadmap/'|url }}">Roadmap</a></p>
+  <p><a href="{{ 'guide/guest/'|url }}">I'm a guest</a><a href="{{ 'guide/faq/'|url }}">FAQ</a><a href="{{ 'guide/compare/'|url }}">Compare</a><a href="{{ 'roadmap/'|url }}">Roadmap</a><a href="{{ 'privacy/'|url }}">Privacy</a><button class="analytics-choice" type="button" hidden>Analytics cookies</button></p>
 </footer>
 <script>var base_url = {{ base_url|tojson }};</script>
 {%- for script in config.extra_javascript %}
 <script src="{{ script|url }}" defer></script>
 {%- endfor %}
 <script src="{{ 'guides.js'|url }}" defer></script>
+<script src="{{ 'consent.js'|url }}" defer></script>
 </body>
 </html>

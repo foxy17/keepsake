@@ -1,6 +1,17 @@
 # Keepsake
 
-> Self-hosted photo galleries. Guides in Markdown, maintained with the code.
+> Keepsake is a free, self-hosted photo gallery for weddings and events. The host runs it on a Windows PC or a Linux server. Guests open a link or QR code in a browser and find their own photos with a selfie, use a personal link or browse the album.
+
+- Website: https://foxy17.github.io/keepsake/
+- Source code: https://github.com/foxy17/keepsake (MIT licence)
+- Download: https://github.com/foxy17/keepsake/releases/latest
+- Every guide in one file: https://foxy17.github.io/keepsake/llms-full.txt
+- Runs on: Windows 10 or 11 (x64), or Linux with Docker (AMD64 and ARM64). There is no macOS version yet.
+- Price: free, with no subscription or photo limit. A server or domain is optional.
+- Guests need no app and no account.
+- Selfies are matched on the host's machine and are not saved to disk. Face data for the event photos is stored in the host's database.
+- Guests can upload JPEG and PNG photos, which the host approves. Video is not supported.
+- Licence limit: the InsightFace face models are for non-commercial research only. The MIT licence covers the code, so paid work needs permission from the model provider.
 
 ## Guides
 
@@ -8,6 +19,10 @@
 - [Set up Windows](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/windows.md)
 - [Find and save guest photos](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/guest.md)
 - [Frequently asked questions](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/faq.md)
+- [How to share wedding photos with guests](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/share-wedding-photos.md)
+- [Compared with Immich, PhotoPrism, Memtly and Google Photos](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/compare.md)
+- [Compared with Kwikpic](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/kwikpic-alternative.md)
+- [How selfie matching works and where face data goes](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/selfie-privacy.md)
 - [Backups and moves](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/backup.md)
 - [Building from source](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/building-from-source.md)
 - [Command-line options](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/command-line.md)
@@ -27,3 +42,4 @@
 - [Evaluation results](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/eval-baseline.md)
 - [Release progress and roadmap](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/roadmap.md)
 - [Community research and sources](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/research.md)
+- [Website privacy](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/privacy.md)
