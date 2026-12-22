@@ -82,7 +82,7 @@ The script writes a one-time code to the data folder and sends it in the `X-Keep
 | Setup was closed or the connection dropped | Run the install line again. It continues with your earlier answers. |
 | `keepsake: command not found` | Run `~/keepsake/keepsake setup`. It adds the command. |
 | Cannot use Docker | Log out of SSH and in again, then repeat the command. |
-| An update did not start | The previous version is running again. Nightly updates skip that release. See `keepsake logs`. |
+| An update did not start | The previous version is running again. Nightly updates skip that release. The reason is in `~/keepsake/.keepsake/failed-<version>.log`. |
 | Sending a gallery stopped | Run the same `send` line again. Only the missing files are sent. |
 | Anything else | Run `keepsake doctor` and follow the [server checks](vps-diagnostics.md). |
 

@@ -2,7 +2,7 @@
 # Tests scripts/keepsake and the installer against real containers:
 #   scripts/test-keepsake.sh [IMAGE]
 # Needs Docker, curl and Python 3. IMAGE (default keepsake:ci) stands in for releases 9.9.1 and
-# 9.9.2, and 9.9.3 is an image that never starts. Uses its own folder and ports 18470 and 18471.
+# 9.9.2 and 9.9.4, and 9.9.3 is an image that never starts. Uses its own folder and ports 18470 and 18471.
 set -euo pipefail
 image=${1:-keepsake:ci}
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,7 +12,7 @@ home=$work/keepsake-test
 export KEEPSAKE_SYSTEM=no KEEPSAKE_DIR=$home KEEPSAKE_RELEASES=http://127.0.0.1:18080 KEEPSAKE_START_TIMEOUT=60
 api=http://127.0.0.1:18470/admin/api
 
-for v in 9.9.1 9.9.2; do docker tag "$image" $name:$v; done
+for v in 9.9.1 9.9.2 9.9.4; do docker tag "$image" $name:$v; done
 printf 'FROM %s\nENTRYPOINT ["false"]\n' "$image" | docker build -q -t $name:9.9.3 - >/dev/null
 
 mkdir "$work/web"
@@ -50,7 +50,7 @@ cleanup() {
   (cd "$home" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
   docker run --rm -v "$work:/w" --user 0 --entrypoint sh "$image" -c 'rm -rf /w/*' || true
   rmdir "$work" || true
-  docker image rm $name:9.9.{1,2,3} >/dev/null 2>&1 || true
+  docker image rm $name:9.9.{1,2,3,4,5} >/dev/null 2>&1 || true
   exit $code
 }
 trap cleanup EXIT
@@ -61,6 +61,15 @@ check() { local what=$1; shift; "$@" || fail "$what"; echo "ok  $what"; }
 refuses() { local what=$1; shift; if "$@" >"$work/out" 2>&1; then cat "$work/out"; fail "$what"; fi; echo "ok  $what"; }
 login() { [[ $(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" "$api/login") == 204 ]]; }
 running() { [[ $(keepsake version) == "Keepsake $1" && $(docker inspect -f '{{.Config.Image}} {{.State.Health.Status}}' "$(cd "$home" && docker compose ps -q photofinder)") == "$name:$1 healthy" && ! -e $home/.keepsake/pending ]]; }
+until_pending() { # until_pending PATTERN: waits for a step to begin
+  local i
+  for ((i = 0; i < 2400; i++)); do
+    if grep -q "$1" "$home/.keepsake/pending" 2>/dev/null; then return; fi
+    sleep 0.05
+  done
+  cat "$work/out"
+  fail "never got to $1"
+}
 sleep 1
 
 echo '== install'
@@ -70,6 +79,10 @@ cp "$sum" "$work/sum" && sed -i 's/^......../00000000/' "$sum"
 refuses 'a damaged download is not installed' sh "$repo/docs-site/landing/install.sh" --photos-on pc
 [[ ! -e $home/keepsake ]] || fail 'left files behind'
 cp "$work/sum" "$sum"
+mkdir "$home" && echo '# mine' >"$home/docker-compose.yml"
+refuses 'files of an installation made by hand are not replaced' sh "$repo/docs-site/landing/install.sh" --photos-on pc
+[[ $(cat "$home/docker-compose.yml") == '# mine' ]] || fail 'replaced docker-compose.yml'
+rm -r "$home"
 refuses 'setup asks for what is missing' sh "$repo/docs-site/landing/install.sh" --photos-on pc --auto-update no </dev/null
 printf 'KEEPSAKE_ADMIN_PORT=18470\nKEEPSAKE_GUEST_PORT=18471\n' >>"$home/.env"
 check 'the same command continues' sh "$repo/docs-site/landing/install.sh" --domain none --auto-update no
@@ -79,6 +92,13 @@ check 'setup can be repeated' keepsake setup --auto-update no
 check 'and keeps the password' login first-password
 check 'status' keepsake status
 check 'doctor' keepsake doctor
+cp "$home/.env" "$work/env" && chmod 0 "$home/.env"
+refuses 'settings that cannot be read are not replaced' keepsake auto-update off
+chmod 600 "$home/.env" && check 'they are as before' cmp "$home/.env" "$work/env"
+if sudo -n true 2>/dev/null; then
+  check 'with sudo' sudo "$home/keepsake" auto-update off
+  check 'the settings stay mine' [ -O "$home/.env" ]
+fi
 
 echo '== update'
 check 'nothing newer' keepsake update
@@ -89,10 +109,7 @@ check 'checking changes nothing' running 9.9.1
 # Killed right after the switch begins, as in a power cut.
 setsid "$home/keepsake" update >"$work/out" 2>&1 &
 updater=$!
-for ((i = 0; i < 600; i++)); do
-  if grep -q '^swap' "$home/.keepsake/pending" 2>/dev/null; then break; fi
-  sleep 0.05
-done
+until_pending '^swap'
 kill -9 -- -$updater
 wait $updater 2>/dev/null || true
 grep -q '^swap' "$home/.keepsake/pending" || { cat "$work/out"; fail 'the update was not interrupted'; }
@@ -116,10 +133,37 @@ check 'and its data' login first-password
 check 'the nightly update skips it' keepsake update --auto
 check 'still running' running 9.9.2
 
+# As in a power cut after the old version is back. Guests go on using it.
+rm "$home/.keepsake/skip"
+setsid "$home/keepsake" update >"$work/out" 2>&1 &
+updater=$!
+until_pending '^rollback'
+until_pending '^paused'
+kill -9 -- -$updater
+wait $updater 2>/dev/null || true
+(cd "$home" && docker compose up -d --wait) 2>/dev/null
+printf 'newer-password' | keepsake password
+check 'an interrupted undo is finished' keepsake _recover
+check 'without going back in time again' login newer-password
+check 'the replaced database is kept' [ -n "$(find "$home/.keepsake/undone" -name photofinder.db)" ]
+printf 'first-password' | keepsake password
+release 9.9.4
+echo 'services: {helper: {image: "'$name:9.9.3'"}}' >"$home/compose.override.yaml"
+# The connection drops: the terminal hangs up and nobody reads the output any more.
+setsid bash -c "'$home/keepsake' update 2>&1 | cat >/dev/null" &
+updater=$!
+until_pending '^paused'
+kill -HUP -- -$updater
+wait $updater 2>/dev/null || true
+for ((i = 0; i < 1200; i++)); do [[ -e $home/.keepsake/pending ]] || break; sleep 0.1; done
+check 'an update goes on without its terminal, whatever other services do' running 9.9.4
+rm "$home/compose.override.yaml"
+check 'and nothing is undone' login first-password
+
 echo '== backup and restore'
 check 'backup' keepsake backup --photos
 backup=$(echo "$home"/backups/*.tar)
-check 'running after the backup' running 9.9.2
+check 'running after the backup' running 9.9.4
 printf 'second-password\n' | keepsake password
 check 'password change' login second-password
 refuses 'the old password is gone' login first-password
@@ -144,19 +188,17 @@ put "$library" $id
 # The connection drops while the new library starts: kept, not undone.
 setsid "$home/keepsake" receive finish $id >"$work/out" 2>&1 &
 finisher=$!
-for ((i = 0; i < 600; i++)); do
-  if grep -q '^library' "$home/.keepsake/pending" 2>/dev/null; then break; fi
-  sleep 0.05
-done
+until_pending '^library'
 sleep 1
 kill -9 -- -$finisher
 wait $finisher 2>/dev/null || true
 grep -q '^library' "$home/.keepsake/pending" || { cat "$work/out"; fail 'finish was not interrupted'; }
 check 'an interrupted finish is completed' keepsake _recover
-check 'running with it' running 9.9.2
+check 'running with it' running 9.9.4
 check 'the app can read the photos' docker exec "$(cd "$home" && docker compose ps -q photofinder)" cat "/photos/1/Zoë's photo.jpg"
 refuses 'sending the same one again' keepsake receive list $id
 check 'says it is already there' grep -q 'already running' "$work/out"
+refuses 'also when replacing' keepsake receive list $id --replace
 refuses 'a second library needs --replace' keepsake receive list abcdef0123456789
 refuses 'odd names are refused' keepsake receive list ../../etc
 echo broken >"$library/data/photofinder.db"
@@ -164,12 +206,12 @@ put "$library" abcdef0123456789
 echo 'services: {photofinder: {labels: {mine: "yes"}}}' >"$home/docker-compose.override.yml"
 refuses 'a library that does not open is undone' keepsake receive finish abcdef0123456789 --replace
 check 'because it did not open' grep -q 'did not start' "$work/out"
-check 'the previous one runs again' running 9.9.2
+check 'the previous one runs again' running 9.9.4
 check 'with its password' login first-password
 check 'and sending can continue' put "$library" abcdef0123456789
 check 'my override file is used' [ "$(docker inspect -f '{{.Config.Labels.mine}}' "$(cd "$home" && docker compose ps -q photofinder)")" = yes ]
 check 'cleanup' env KEEPSAKE_YES=true "$home/keepsake" cleanup
-[[ -z $(find "$home" -maxdepth 2 -name '*.before-*' -o -path '*/incoming/*') ]] || fail 'cleanup left something'
+[[ -z $(find "$home" -maxdepth 2 -name '*.before-*' -o -name '*.undone-*' -o -path '*/incoming/*') ]] || fail 'cleanup left something'
 
 echo '== a data folder elsewhere, reached through a link'
 keepsake stop
@@ -179,7 +221,17 @@ docker run --rm --user 0 -v "$work:/w" --entrypoint mv "$image" /w/keepsake-test
 ln -s "$work/disk/data" "$home/data"
 rm -f "$home/.keepsake/skip"
 check 'start' keepsake start
+release 9.9.5
+docker tag $name:9.9.3 $name:9.9.5
 refuses 'a broken update is undone here too' keepsake update
-check 'the old version runs' running 9.9.2
+check 'the old version runs' running 9.9.4
 check 'with its data' login first-password
+echo '== a data folder that only Compose can find'
+rm "$home/data"
+echo "KEEPSAKE_DATA_DIR='~/data'" >>"$home/.env"
+export HOME=$work/disk
+check 'start' keepsake start
+check 'the same data' login first-password
+check 'backup' keepsake backup "$work/other"
+check 'has the database' tar -xOf "$(echo "$work"/other/*.tar)" data/photofinder.db >/dev/null
 echo 'All passed'

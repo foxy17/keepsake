@@ -34,16 +34,19 @@ main() {
     mv "$tmp/files/keepsake" "$tmp/keepsake"
     mkdir -p "$dir"
     # An installation made by hand keeps its files. `keepsake update` brings them up to date.
-    if [ -f "$dir/.env" ]; then
-      grep -q '^KEEPSAKE_VERSION=' "$dir/.env" ||
-        fail "Set KEEPSAKE_VERSION in $dir/.env to the version you run now, then try again."
+    # .installing tells it apart from an interrupted copy of our own.
+    if [ ! -f "$dir/.installing" ] && { [ -f "$dir/.env" ] || [ -f "$dir/docker-compose.yml" ]; }; then
+      grep -qs '^KEEPSAKE_VERSION=' "$dir/.env" ||
+        fail "There is already a Keepsake in $dir. Nothing changed. Add the version you run now to $dir/.env, such as KEEPSAKE_VERSION=0.4.7 (App settings shows it), then try again."
     else
+      touch "$dir/.installing"
       cp -R "$tmp/files/." "$dir/"
     fi
     # Last, because this file marks the download as complete.
     cp "$tmp/keepsake" "$dir/keepsake.new"
     chmod 755 "$dir/keepsake.new"
     mv "$dir/keepsake.new" "$dir/keepsake"
+    rm -f "$dir/.installing"
     rm -rf "$tmp"
     trap - EXIT
   fi

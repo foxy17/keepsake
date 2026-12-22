@@ -30,7 +30,13 @@ Finish indexing, quit Keepsake from the tray and open PowerShell in the folder o
 
 This exports to a new folder, copies it over SSH and starts it on the server. If the connection drops, run the same line again and only the missing files are sent. The server needs a fresh installation. `--replace` puts the new gallery in place of the current one, including changes made on the server, and keeps the old one aside. Add `-p 2222` for another SSH port. See [what an export contains](#index-on-your-pc-serve-from-the-vps).
 
+### Photos on an attached disk
+
+Set `KEEPSAKE_PHOTOS_DIR` in `.env` to a folder inside the disk, such as `/mnt/photos/keepsake`, and run `keepsake setup`. `send` and `restore` swap whole folders, which does not work with the top folder of a disk.
+
 ### Everyday commands
+
+The commands need no `sudo`.
 
 | Command | What it does |
 | --- | --- |
@@ -46,9 +52,9 @@ This exports to a new folder, copies it over SSH and starts it on the server. If
 | `keepsake domain HOST` | Changes the public address |
 | `keepsake password` | Sets a new dashboard password and signs everyone out of the dashboard |
 
-An update keeps your changes to `docker-compose.yml`, `docker-compose.public.yml` and the `Caddyfile`, and puts the new version beside them as `*.new`. Put your own Compose settings in `docker-compose.override.yml`. After a power cut or a dropped connection, the server finishes the interrupted step when it starts or at the next command. Automatic updates trust the releases of this project on GitHub. The checksum catches a damaged download, not a compromised account.
+An update keeps your changes to `docker-compose.yml`, `docker-compose.public.yml` and the `Caddyfile`, and puts the new version beside them as `*.new`. Put your own Compose settings in `docker-compose.override.yml`. An update, backup or restore goes on if your SSH connection drops. After a power cut, the server finishes the interrupted step when it starts. Automatic updates trust the releases of this project on GitHub. The checksum catches a damaged download, not a compromised account.
 
-If you installed by hand in `~/keepsake`, the same install line adds the command to that installation and leaves your data and files in place. Make a [backup](backup.md) first.
+If you installed by hand in `~/keepsake`, the same install line adds the command to that installation and leaves your data and files in place. It asks you to add `KEEPSAKE_VERSION` to `.env` if that is missing. Make a [backup](backup.md) first.
 
 The rest of this page explains the modes and the steps by hand.
 
