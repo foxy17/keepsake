@@ -80,7 +80,7 @@ pub(super) async fn event_info(
         slug: ev.slug,
         name: ev.name,
         status: ev.status,
-        require_contact: ev.require_contact,
+        entry_fields: ev.entry_fields,
         theme: ev.theme,
         passwordless: (ev.password_hash == crate::auth::PASSWORDLESS).then_some(true),
         highlights: highlights.then_some(true),

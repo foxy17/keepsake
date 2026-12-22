@@ -154,7 +154,7 @@ describe('Not me', () => {
     name: 'Asha & Rohan',
     has_cover: false,
     status: 'open',
-    require_contact: false,
+    entry_fields: { phone: 'hidden', email: 'hidden' },
     theme: 'ledger',
     allow_all_photos: true,
     download_mode: 'originals',

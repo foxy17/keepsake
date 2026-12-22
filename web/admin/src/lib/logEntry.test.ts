@@ -1,6 +1,6 @@
 import type { LogEntry, LogKind } from '@photofinder/shared';
 import { describe, expect, it } from 'vitest';
-import { describeEntry } from './Log';
+import { describeEntry } from './logEntry';
 
 const entry = (kind: LogKind, detail: LogEntry['detail']): LogEntry => ({
   id: 1,
@@ -9,7 +9,8 @@ const entry = (kind: LogKind, detail: LogEntry['detail']): LogEntry => ({
   event_name: 'Alpha',
   guest_id: 1,
   guest_name: 'Ann',
-  contact: null,
+  phone: null,
+  email: null,
   kind,
   detail,
   ip: null,
@@ -33,6 +34,12 @@ describe('describeEntry', () => {
     expect(describeEntry(entry('download', { photo_id: 12, mode: 'originals' }))).toBe('Downloaded photo #12');
     expect(describeEntry(entry('view', {}))).toBe('Viewed a photo');
     expect(describeEntry(entry('download', { name: '' }))).toBe('Downloaded a photo');
+  });
+
+  it('says which way a guest came in', () => {
+    expect(describeEntry(entry('enter', {}))).toBe('Entered the event');
+    expect(describeEntry(entry('enter', { link_id: 4 }))).toBe('Entered through a personal or family link');
+    expect(describeEntry(entry('enter', { folder_id: 2, folder: 'Portraits' }))).toBe('Opened the folder Portraits');
   });
 
   it('describes an upload', () => {

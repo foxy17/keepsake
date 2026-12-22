@@ -89,7 +89,7 @@ async fn to_admin(state: &AppState, ev: EventRow) -> ApiResult<EventAdmin> {
         match_threshold: ev.match_threshold,
         allow_all_photos: ev.allow_all_photos,
         download_mode: ev.download_mode,
-        require_contact: ev.require_contact,
+        entry_fields: ev.entry_fields,
         theme: ev.theme,
         passwordless: (ev.password_hash == crate::auth::PASSWORDLESS).then_some(true),
         created_at: ev.created_at,
@@ -332,7 +332,7 @@ pub(crate) async fn patch(
         match_threshold,
         allow_all_photos: p.allow_all_photos,
         download_mode: p.download_mode,
-        require_contact: p.require_contact,
+        entry_fields: p.entry_fields,
         theme: p.theme,
         features: p.features,
     };

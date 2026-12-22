@@ -249,7 +249,7 @@ impl TestApp {
             .create_guest(NewGuest {
                 event_id: event.id,
                 name: name.into(),
-                contact: None,
+                contact: Default::default(),
                 token_hash: hash,
                 password_version: event.password_version,
                 ip: Some("127.0.0.1".into()),

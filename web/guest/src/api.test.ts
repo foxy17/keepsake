@@ -128,14 +128,14 @@ describe('httpGuestApi retries', () => {
 
   it('retries entering only when the tunnel refused the request', async () => {
     let fetchMock = stubFetch([429, 200]);
-    const ok = httpGuestApi('e').enter({ name: 'Mia', contact: null, password: 'x' });
+    const ok = httpGuestApi('e').enter({ name: 'Mia', password: 'x' });
     await vi.advanceTimersByTimeAsync(500);
     await expect(ok).resolves.toEqual({ id: 1 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     // A dropped connection may have reached the gallery: do not enter twice.
     fetchMock = stubFetch(['network', 200]);
-    await expect(httpGuestApi('e').enter({ name: 'Mia', contact: null, password: 'x' })).rejects.toMatchObject({
+    await expect(httpGuestApi('e').enter({ name: 'Mia', password: 'x' })).rejects.toMatchObject({
       code: 'network',
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -150,7 +150,7 @@ describe('httpGuestApi retries', () => {
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    await expect(httpGuestApi('e').enter({ name: 'Mia', contact: null, password: 'x' })).rejects.toMatchObject({
+    await expect(httpGuestApi('e').enter({ name: 'Mia', password: 'x' })).rejects.toMatchObject({
       code: 'rate_limited',
       retryAfterSecs: 60,
     });
@@ -197,7 +197,7 @@ describe('httpGuestApi image addresses', () => {
       has_cover: false,
       theme: 'ledger',
       status: 'open',
-      require_contact: false,
+      entry_fields: { phone: 'hidden', email: 'hidden' },
       allow_all_photos: true,
       download_mode: 'originals',
       session: null,

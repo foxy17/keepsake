@@ -130,6 +130,7 @@ pub fn router(surface: crate::config::Surface) -> Router<AppState> {
         .route("/guests", get(guests::list))
         .route("/guests/{id}/revoke", post(guests::revoke))
         .route("/log", get(log::page))
+        .route("/log/people", get(log::people))
         .route("/log.csv", get(log::csv))
         .route("/settings", get(settings::get).patch(settings::patch))
         .route("/settings/password", post(settings::change_password))

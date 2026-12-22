@@ -11,6 +11,7 @@ import type {
   IndexStatus,
   LogEntry,
   LogKind,
+  LogPerson,
   MergeSuggestion,
   ModelsStatus,
   PersonFace,
@@ -23,7 +24,7 @@ import type {
   UploadAdmin,
 } from '@photofinder/shared';
 import { APP_NAME, DEFAULT_FEATURES } from '@photofinder/shared';
-import { type AdminApi, ApiError, type DriveStatus, type LogFilter, query } from './api';
+import { type AdminApi, ApiError, type DriveStatus, type LogFilter, type LogQuery, query } from './api';
 
 /** Total size of the three extra model files (the Settings screen shows it before a download). */
 export const EXTRA_MODELS_BYTES = 5_030_888 + 7_272_678 + 16_049_834;
@@ -64,7 +65,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       match_threshold: 0.4,
       allow_all_photos: true,
       download_mode: 'originals',
-      require_contact: false,
+      entry_fields: { phone: 'hidden', email: 'hidden' },
       theme: 'ledger',
       created_at: t0 - 86_400 * 3,
       photo_count: 300,
@@ -85,7 +86,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       match_threshold: 0.4,
       allow_all_photos: true,
       download_mode: 'originals',
-      require_contact: false,
+      entry_fields: { phone: 'hidden', email: 'hidden' },
       theme: 'ledger',
       created_at: t0 - 3600,
       photo_count: 0,
@@ -175,7 +176,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
   function guest(
     id: number,
     name: string,
-    contact: string | null,
+    phone: string | null,
     device: string,
     country: string,
     ago: number,
@@ -187,7 +188,8 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       id,
       event_id: 1,
       name,
-      contact,
+      phone,
+      email: null,
       first_seen: t0 - ago - 1800,
       last_seen: t0 - ago,
       ip: `203.0.113.${10 + id}`,
@@ -211,7 +213,8 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         event_name: 'Asha & Rohan',
         guest_id: g?.id ?? null,
         guest_name: g?.name ?? name ?? null,
-        contact: g?.contact ?? null,
+        phone: g?.phone ?? null,
+        email: g?.email ?? null,
         kind,
         detail,
         ip: g?.ip ?? '203.0.113.99',
@@ -235,6 +238,20 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
     add(guests[2], 'view', { photo_id: 7 }, 4980);
     log.sort((a, b) => b.ts - a.ts);
   }
+
+  const matchingLog = (q: LogQuery) =>
+    log.filter(
+      (e) =>
+        (q.event_id === undefined || e.event_id === q.event_id) &&
+        (q.person === undefined || e.guest_id === q.person) &&
+        (q.kind === undefined || e.kind === q.kind) &&
+        (!q.hide_failed || e.kind !== 'enter_failed') &&
+        [e.guest_name, e.phone, e.email].join(' ').toLowerCase().includes((q.q ?? '').toLowerCase()),
+    );
+  const pageOf = <T>(all: T[], { offset = 0, limit = 100 }: LogQuery) => ({
+    items: clone(all.slice(offset, offset + limit)),
+    next_offset: offset + limit < all.length ? offset + limit : null,
+  });
 
   let settings: GlobalSettings = {
     port: 8470,
@@ -585,7 +602,7 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
         match_threshold: 0.4,
         allow_all_photos: true,
         download_mode: 'originals',
-        require_contact: false,
+        entry_fields: { phone: 'hidden', email: 'hidden' },
         theme: 'ledger',
         created_at: now(),
         photo_count: 0,
@@ -812,15 +829,24 @@ export function mockAdminApi(overrides: Partial<AdminApi> = {}): AdminApi {
       g.revoked = true;
     },
     async log(q) {
-      const all = log.filter(
-        (e) => (q.event_id === undefined || e.event_id === q.event_id) && (q.guest_id === undefined || e.guest_id === q.guest_id),
-      );
-      const offset = q.offset ?? 0;
-      const limit = q.limit ?? 100;
-      return { items: clone(all.slice(offset, offset + limit)), next_offset: offset + limit < all.length ? offset + limit : null };
+      return pageOf(matchingLog(q), q);
+    },
+    async logPeople(q) {
+      const people = new Map<string, LogPerson>();
+      // Newest first, so a person's first entry is their latest.
+      for (const e of matchingLog(q)) {
+        const key = `${e.event_id}:${e.guest_id}`;
+        const known = people.get(key);
+        if (known) known.entries += 1;
+        else {
+          const { event_id, event_name, guest_id, phone, email, ts } = e;
+          people.set(key, { event_id, event_name, guest_id, name: guest_id === null ? null : e.guest_name, phone, email, last_ts: ts, entries: 1 });
+        }
+      }
+      return pageOf([...people.values()], q);
     },
     logCsvUrl(f: LogFilter) {
-      return `/admin/api/log.csv${query({ event_id: f.event_id, guest_id: f.guest_id })}`;
+      return `/admin/api/log.csv${query({ ...f })}`;
     },
     async settings() {
       return clone(settings);

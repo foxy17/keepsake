@@ -343,7 +343,7 @@ export function errorMessage(e: unknown): string {
     case 'not_found':
       return "This link doesn't match an event.";
     case 'invalid':
-      return e.message || 'Please check your name and phone or email, then try again.';
+      return e.message || 'Please check your details, then try again.';
     case 'all_photos_disabled':
       return ALL_PHOTOS_OFF;
     case 'downloads_disabled':
@@ -366,8 +366,10 @@ export function errorMessage(e: unknown): string {
       return 'You have added as many family members as this album allows.';
     case 'name_required':
       return 'Please enter your name.';
-    case 'contact_required':
-      return 'Please enter a phone number or email.';
+    case 'phone_required':
+      return 'Please enter your phone number.';
+    case 'email_required':
+      return 'Please enter your email address.';
     case 'models_not_ready':
       return 'The gallery is still starting up. Try again in a minute.';
     case 'queue_full':

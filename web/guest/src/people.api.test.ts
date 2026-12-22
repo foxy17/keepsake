@@ -79,7 +79,7 @@ describe('the Phase 2 guest API', () => {
 describe('the mock guest API', () => {
   async function signedIn(link?: string) {
     const api = mockGuestApi();
-    await api.enter({ name: 'Mia', contact: null, password: 'demo', link });
+    await api.enter({ name: 'Mia', password: 'demo', link });
     return api;
   }
 
@@ -113,7 +113,7 @@ describe('the mock guest API', () => {
 
   it('hides hidden shots only outside the guest own lists, and shows them on request', async () => {
     const api = mockGuestApi({}, { cleanup: 'collapse_hide' });
-    await api.enter({ name: 'Mia', contact: null, password: 'demo' });
+    await api.enter({ name: 'Mia', password: 'demo' });
     const hidden = [3, 13, 23, 33, 43, 53];
     const page = await api.photos({ scope: 'all', offset: 0, limit: 200, adjust: 0 });
     expect([page.hidden_count, page.all_count, page.total]).toEqual([6, 150, 150 - 6 - 6]);
@@ -131,7 +131,7 @@ describe('the mock guest API', () => {
 
   it('lists every photo as before with cleanup off', async () => {
     const api = mockGuestApi({}, { cleanup: 'off' });
-    await api.enter({ name: 'Mia', contact: null, password: 'demo' });
+    await api.enter({ name: 'Mia', password: 'demo' });
     const page = await api.photos({ scope: 'all', offset: 0, limit: 200, adjust: 0 });
     expect(Object.keys(page).sort()).toEqual(['items', 'next_offset', 'total']);
     expect(page.total).toBe(150);
@@ -170,7 +170,7 @@ describe('the mock guest API', () => {
 
   it('refuses the family views in the contract order', async () => {
     const off = mockGuestApi({}, { guest_family: false });
-    await off.enter({ name: 'Mia', contact: null, password: 'demo' });
+    await off.enter({ name: 'Mia', password: 'demo' });
     for (const scope of ['family', 'together'] as const) {
       await expect(off.photos({ scope, offset: 0, limit: 10, adjust: 0 })).rejects.toMatchObject({ status: 403, code: 'family_off' });
       await expect(off.photoIds(scope, 0)).rejects.toMatchObject({ status: 403, code: 'family_off' });
@@ -201,7 +201,7 @@ describe('the mock guest API', () => {
     expect((await api.event(MOCK_LINK)).link_ok).toBe(true);
     expect((await api.event('nope')).link_ok).toBe(false);
     expect((await api.event()).link_ok).toBeUndefined();
-    await expect(api.enter({ name: 'Mia', contact: null, password: 'demo', link: 'nope' })).rejects.toMatchObject({
+    await expect(api.enter({ name: 'Mia', password: 'demo', link: 'nope' })).rejects.toMatchObject({
       status: 410,
       code: 'link_gone',
     });

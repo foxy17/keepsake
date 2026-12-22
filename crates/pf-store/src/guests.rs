@@ -4,17 +4,20 @@ use pf_core::types::{EventId, GuestId};
 use pf_core::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{DbResultExt, GuestRow, GuestSummary, NewGuest, Store};
+use crate::{Contact, DbResultExt, GuestRow, GuestSummary, NewGuest, Store};
 
-const GUEST_COLS: &str = "id, event_id, name, contact, password_version, ip, country, user_agent, \
-     created_at, last_seen, revoked_at, link_id";
+const GUEST_COLS: &str = "id, event_id, name, phone, password_version, ip, country, user_agent, \
+     created_at, last_seen, revoked_at, link_id, email";
 
 fn guest_from_row(r: &Row<'_>) -> rusqlite::Result<GuestRow> {
     Ok(GuestRow {
         id: r.get(0)?,
         event_id: r.get(1)?,
         name: r.get(2)?,
-        contact: r.get(3)?,
+        contact: Contact {
+            phone: r.get(3)?,
+            email: r.get(12)?,
+        },
         password_version: r.get(4)?,
         ip: r.get(5)?,
         country: r.get(6)?,
@@ -41,13 +44,14 @@ impl Store {
     pub fn create_guest(&self, g: NewGuest) -> Result<GuestRow> {
         let conn = self.conn();
         conn.execute(
-            "INSERT INTO guests (event_id, name, contact, token_hash, password_version, ip, country,
-                                 user_agent, created_at, last_seen, link_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)",
+            "INSERT INTO guests (event_id, name, phone, email, token_hash, password_version, ip,
+                                 country, user_agent, created_at, last_seen, link_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)",
             params![
                 g.event_id,
                 g.name,
-                g.contact,
+                g.contact.phone,
+                g.contact.email,
                 &g.token_hash[..],
                 g.password_version,
                 g.ip,
@@ -117,8 +121,8 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT g.id, g.event_id, g.name, g.contact, g.password_version, g.ip, g.country,
-                        g.user_agent, g.created_at, g.last_seen, g.revoked_at, g.link_id,
+                "SELECT g.id, g.event_id, g.name, g.phone, g.password_version, g.ip, g.country,
+                        g.user_agent, g.created_at, g.last_seen, g.revoked_at, g.link_id, g.email,
                         COALESCE(c.searches, 0), COALESCE(c.views, 0), COALESCE(c.downloads, 0)
                  FROM guests g
                  LEFT JOIN (
@@ -138,9 +142,9 @@ impl Store {
             .query_map([event], |r| {
                 Ok(GuestSummary {
                     guest: guest_from_row(r)?,
-                    searches: r.get(12)?,
-                    views: r.get(13)?,
-                    downloads: r.get(14)?,
+                    searches: r.get(13)?,
+                    views: r.get(14)?,
+                    downloads: r.get(15)?,
                 })
             })
             .db()?;

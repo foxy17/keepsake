@@ -1,6 +1,7 @@
 import type { GuestAdmin } from '@photofinder/shared';
 import { useState } from 'preact/hooks';
 import { errorText, useApi, usePoll } from '../api';
+import { contactLine } from '../lib/contact';
 import { formatAgo, formatTime } from '../lib/format';
 import { Where } from './Where';
 
@@ -68,7 +69,7 @@ export function GuestsTable({ eventId }: { eventId: number }) {
                 <tr key={g.id} data-testid="guest-row" data-guest-id={g.id} data-revoked={String(g.revoked)} class={g.revoked ? 'dim' : undefined}>
                   <td>
                     <strong>{g.name}</strong>
-                    {g.contact && <div class="muted small">{g.contact}</div>}
+                    {contactLine(g) && <div class="muted small">{contactLine(g)}</div>}
                   </td>
                   <td>{g.device}</td>
                   <td class="nowrap">

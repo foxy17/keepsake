@@ -14,7 +14,7 @@
 
 ## v0.4.x · Event essentials
 
-The features in the [v0.4 milestone](https://github.com/foxy17/keepsake/milestone/1) are available through v0.4.6. The open checks below need real devices, accounts or event feedback.
+The features in the [v0.4 milestone](https://github.com/foxy17/keepsake/milestone/1) are available through v0.4.7. The open checks below need real devices, accounts or event feedback.
 
 | Checkpoint | What you can do |
 | --- | --- |

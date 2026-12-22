@@ -726,8 +726,51 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
                 .unwrap(),
         )
     };
-    let entered = open().await;
+    // The link alone shows the form, and makes no guest.
+    let before = open().await;
+    assert!(before.headers().get(header::SET_COOKIE).is_none());
+    let before = expect_json(before, StatusCode::OK).await;
+    assert_eq!(before["session"], Value::Null);
+    let enter = |body: Value| {
+        call(
+            &app.public,
+            Request::post(format!("{base}/enter"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    expect_error(
+        enter(json!({"name": " ", "password": ""})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "name_required",
+    )
+    .await;
+    let ask_email = pf_store::EventUpdate {
+        entry_fields: Some(pf_core::api::EntryFields {
+            phone: pf_core::api::FieldRule::Hidden,
+            email: pf_core::api::FieldRule::Required,
+        }),
+        ..Default::default()
+    };
+    app.state.store.update_event(ev.id, ask_email).unwrap();
+    expect_error(
+        enter(json!({"name": "Asha", "password": ""})).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "email_required",
+    )
+    .await;
+    assert!(app.state.store.list_guests(Some(ev.id)).unwrap().is_empty());
+    let entered = enter(json!({"name": "Asha", "email": "a@b.in", "password": ""})).await;
     assert_eq!(entered.status(), StatusCode::OK);
+    let row = app
+        .state
+        .store
+        .query_log(&pf_store::LogFilter::default())
+        .unwrap()
+        .remove(0);
+    assert_eq!(row.guest_name.as_deref(), Some("Asha"));
+    assert_eq!(row.detail, json!({"folder_id": id, "folder": "Portraits"}));
     let cookie = entered.headers()[header::SET_COOKIE]
         .to_str()
         .unwrap()
@@ -735,7 +778,17 @@ async fn share_folder_links_are_isolated_and_rechecked_after_edits() {
         .next()
         .unwrap()
         .to_string();
-    let info = body_json(entered).await;
+    let session = body_json(entered).await;
+    assert_eq!(
+        (&session["name"], &session["link_label"]),
+        (&json!("Asha"), &json!("Portraits"))
+    );
+    let reopen = Request::post(format!("{base}/open"))
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    let info = body_json(call(&app.public, reopen).await).await;
+    assert_eq!(info["session"]["name"], "Asha", "not asked again");
     assert_eq!(info["session"]["link_label"], "Portraits");
     assert_eq!(info["allow_all_photos"], false);
     let get = |path: &str| {

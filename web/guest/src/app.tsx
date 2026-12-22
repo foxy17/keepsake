@@ -232,22 +232,33 @@ export function App({ api }: { api: GuestApi | null }) {
     };
   }, [api, closedView, showEvent, takeLink]);
 
+  /**
+   * Reads the event again under an open entry form, which then asks for what the host wants now
+   * and keeps what was typed. A failure changes nothing: the server checks the form anyway.
+   */
+  const refreshForm = useCallback(() => {
+    api?.event(linkToken.current).then(setEvent, () => {});
+  }, [api]);
+
   // Read by the session handler, which must not change identity with them.
   const now = useRef({ hasSelfie, event, linkLabel });
   now.current = { hasSelfie, event, linkLabel };
 
   const onSessionError: SessionErrorHandler = useCallback((e) => {
     if (!(e instanceof ApiError)) return false;
-    if (e.code === 'folder_gone' || (api?.folder && e.status === 401)) {
+    if (e.code === 'folder_gone') {
       clearThumbs();
-      setView({ kind: 'message', text: e.status === 401 ? 'Reopen the folder link to continue.' : errorMessage(e) });
+      setView({ kind: 'message', text: errorMessage(e) });
       return true;
     }
     if (e.status === 401) {
       clearThumbs();
       setSignedOut(signedOutNotice(e));
       if (e.code === 'password_changed') void load();
-      else setView({ kind: 'landing' });
+      else {
+        setView({ kind: 'landing' });
+        refreshForm();
+      }
       return true;
     }
     if (e.code === 'event_closed') {
@@ -298,7 +309,7 @@ export function App({ api }: { api: GuestApi | null }) {
       return true;
     }
     return false;
-  }, [api, clearThumbs, load, forgetLink]);
+  }, [api, clearThumbs, load, forgetLink, refreshForm]);
   sessionError.current = onSessionError;
 
   const inSession = view.kind === 'selfie' || view.kind === 'gallery';
@@ -393,6 +404,7 @@ export function App({ api }: { api: GuestApi | null }) {
         notice={ev.passwordless && signedOut === PASSWORD_CHANGED ? SIGN_IN_AGAIN : signedOut}
         link={linkToken.current}
         onExpired={() => void load()}
+        onRulesChanged={refreshForm}
         onLinkGone={() => setView({ kind: 'message', text: LINK_GONE, continueLink: true })}
         onEntered={(s) => {
           // In through the link: a reload needs it no more (the session remembers it).

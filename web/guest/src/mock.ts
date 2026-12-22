@@ -189,7 +189,7 @@ export function mockGuestApi(overrides: Partial<GuestApi> = {}, settings: Partia
     name: 'Asha & Rohan',
     has_cover: true,
     status: 'open',
-    require_contact: false,
+    entry_fields: { phone: 'hidden', email: 'hidden' },
     theme: 'ledger',
     allow_all_photos: true,
     download_mode: 'originals',

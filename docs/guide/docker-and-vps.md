@@ -35,8 +35,8 @@ mkdir ~/keepsake && cd ~/keepsake
 After copying the archive into this directory, run the following in `~/keepsake`.
 
 ```sh
-tar -xzf keepsake-v0.4.6-server.tar.gz
-printf 'KEEPSAKE_VERSION=0.4.6\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
+tar -xzf keepsake-v0.4.7-server.tar.gz
+printf 'KEEPSAKE_VERSION=0.4.7\nKEEPSAKE_GALLERY_ONLY=true\n' > .env
 ```
 
 For a precomputed library, transfer the snapshot below **before** starting Docker.
@@ -104,7 +104,7 @@ Guest uploads and exports go under `/data`.
 ## One domain for guests and the dashboard
 
 Point one hostname you control, such as `photos.example.org`, at the server.
-Route both `/e/<event>/` and `/s/<token>/` to the guest listener. Folder URLs grant access directly, so keep them out of public logs. The dashboard uses `/admin/` on that same hostname.
+Route both `/e/<event>/` and `/s/<token>/` to the guest listener. Folder URLs grant access without a password, so keep them out of public logs. The dashboard uses `/admin/` on that same hostname.
 Allow inbound TCP 80 and 443 through the cloud and host firewalls.
 Keep SSH limited to your own addresses. Leave **Allow opening this dashboard through the public link** off.
 Caddy handles certificates and redirects. The dashboard requires a separate outer password.
@@ -138,7 +138,7 @@ KEEPSAKE_ADMIN_HASH='paste-the-bcrypt-hash-here'
     @gallery path /e/* /s/* /_g/*
     ```
 
-3. Set `KEEPSAKE_VERSION=0.4.6` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
+3. Set `KEEPSAKE_VERSION=0.4.7` in `.env`. Run `docker compose pull && docker compose up -d --wait`. If you changed the Caddyfile, run `docker compose restart caddy` to load it.
 4. Check an existing invitation and a folder link. Albums with All photos turned off keep their saved highlights hidden until you explicitly enable them. To roll back, restore the database backup along with the previous image.
 
 The Windows tray and sign-in setting are desktop features. The Windows password recovery script requires a direct loopback connection and cannot run through the VPS proxy.

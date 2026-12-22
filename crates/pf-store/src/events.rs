@@ -1,6 +1,6 @@
 //! Events.
 
-use pf_core::api::{EventFeatures, EventFeaturesPatch, Theme};
+use pf_core::api::{EntryFields, EventFeatures, EventFeaturesPatch, Theme};
 use pf_core::config::{ANALYSIS_VERSION, DEFAULT_MATCH_THRESHOLD};
 use pf_core::types::EventId;
 use pf_core::{Error, Result};
@@ -8,15 +8,15 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
     DbResultExt, EventCounts, EventRow, EventUpdate, NewEvent, Store, bad_column, cleanup_str,
-    download_mode_str, parse_cleanup, parse_download_mode, parse_status, parse_strictness,
-    status_str, strictness_str,
+    download_mode_str, field_rule_str, parse_cleanup, parse_download_mode, parse_field_rule,
+    parse_status, parse_strictness, status_str, strictness_str,
 };
 
 const EVENT_COLS: &str = "id, slug, name, photo_dir, password_hash, password_version, cover_photo_id, \
-     status, match_threshold, allow_all_photos, download_mode, require_contact, created_at, theme, \
+     status, match_threshold, allow_all_photos, download_mode, entry_phone, created_at, theme, \
      derivative_rev, expires_at, downloads_until, people_enabled, people_strictness, \
      bg_face_ratio, guest_family, person_links, cleanup, cleanup_strictness, uploads_enabled, \
-     upload_max_count, upload_max_mb, uploads_until, people_rev";
+     upload_max_count, upload_max_mb, uploads_until, people_rev, entry_email";
 
 /// The settings columns of [`EVENT_COLS`], from index 15 on.
 fn features_from_row(r: &Row<'_>) -> rusqlite::Result<EventFeatures> {
@@ -86,6 +86,17 @@ fn apply_features(f: &mut EventFeatures, p: EventFeaturesPatch) {
     }
 }
 
+fn entry_fields_from_row(r: &Row<'_>) -> rusqlite::Result<EntryFields> {
+    let rule = |col: usize| -> rusqlite::Result<_> {
+        let s: String = r.get(col)?;
+        parse_field_rule(&s).ok_or_else(|| bad_column(col, format!("unknown field rule {s:?}")))
+    };
+    Ok(EntryFields {
+        phone: rule(11)?,
+        email: rule(29)?,
+    })
+}
+
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
     let status: String = r.get(7)?;
     let download_mode: String = r.get(10)?;
@@ -103,7 +114,7 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<EventRow> {
         allow_all_photos: r.get(9)?,
         download_mode: parse_download_mode(&download_mode)
             .ok_or_else(|| bad_column(10, format!("unknown download mode {download_mode:?}")))?,
-        require_contact: r.get(11)?,
+        entry_fields: entry_fields_from_row(r)?,
         created_at: r.get(12)?,
         theme: match r.get::<_, String>(13)?.as_str() {
             "ledger" => Theme::Ledger,
@@ -233,8 +244,8 @@ impl Store {
         if let Some(v) = u.download_mode {
             ev.download_mode = v;
         }
-        if let Some(v) = u.require_contact {
-            ev.require_contact = v;
+        if let Some(v) = u.entry_fields {
+            ev.entry_fields = v;
         }
         if let Some(theme) = u.theme {
             ev.theme = theme;
@@ -262,7 +273,7 @@ impl Store {
         tx.execute(
             "UPDATE events SET name = ?2, photo_dir = ?3, password_hash = ?4, password_version = ?5,
                  cover_photo_id = ?6, status = ?7, match_threshold = ?8, allow_all_photos = ?9,
-                 download_mode = ?10, require_contact = ?11, theme = ?12
+                 download_mode = ?10, entry_phone = ?11, entry_email = ?12, theme = ?13
              WHERE id = ?1",
             params![
                 id,
@@ -275,7 +286,8 @@ impl Store {
                 f64::from(ev.match_threshold),
                 ev.allow_all_photos,
                 download_mode_str(ev.download_mode),
-                ev.require_contact,
+                field_rule_str(ev.entry_fields.phone),
+                field_rule_str(ev.entry_fields.email),
                 match ev.theme {
                     Theme::Ledger => "ledger",
                     Theme::Nocturne => "nocturne",

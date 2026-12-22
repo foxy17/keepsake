@@ -23,7 +23,9 @@ import type {
   IndexStatus,
   LinkCreate,
   LiveStatus,
+  LogKind,
   LogPage,
+  LogPeoplePage,
   ModelsStatus,
   PeopleList,
   PersonFacePage,
@@ -50,9 +52,13 @@ import { APP_NAME } from '@photofinder/shared';
 import { createContext } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 
+/** Which log entries to read; the CSV export takes the same. */
 export interface LogFilter {
   event_id?: number;
-  guest_id?: number;
+  kind?: LogKind;
+  hide_failed?: boolean;
+  /** Part of a guest's name, phone or email. */
+  q?: string;
 }
 
 /** Which page of an event's photos to list (`GET /events/{id}/photos`). */
@@ -65,6 +71,8 @@ export interface PhotoQuery {
 }
 
 export interface LogQuery extends LogFilter {
+  /** Any guest id of a person: the entries of all their visits. */
+  person?: number;
   offset?: number;
   limit?: number;
 }
@@ -171,6 +179,8 @@ export interface AdminApi {
   guests(eventId?: number): Promise<GuestAdmin[]>;
   revokeGuest(guestId: number): Promise<void>;
   log(query: LogQuery): Promise<LogPage>;
+  /** Who the matching entries belong to, most recently active first. */
+  logPeople(query: LogQuery): Promise<LogPeoplePage>;
   logCsvUrl(filter: LogFilter): string;
   settings(): Promise<GlobalSettings>;
   patchSettings(patch: GlobalSettingsPatch): Promise<GlobalSettings>;
@@ -217,7 +227,7 @@ export class ApiError extends Error {
 }
 
 /** Query string from defined values, with a leading `?` (or empty). */
-export function query(params: Record<string, number | string | undefined>): string {
+export function query(params: Record<string, number | string | boolean | undefined>): string {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v));
   const s = q.toString();
@@ -301,8 +311,9 @@ export function httpAdminApi(base = '/admin/api'): AdminApi {
     live: () => get('/live'),
     guests: (eventId) => get(`/guests${query({ event_id: eventId })}`),
     revokeGuest: (guestId) => post(`/guests/${guestId}/revoke`),
-    log: (q) => get(`/log${query({ event_id: q.event_id, guest_id: q.guest_id, offset: q.offset, limit: q.limit })}`),
-    logCsvUrl: (f) => `${base}/log.csv${query({ event_id: f.event_id, guest_id: f.guest_id })}`,
+    log: (q) => get(`/log${query({ ...q })}`),
+    logPeople: (q) => get(`/log/people${query({ ...q })}`),
+    logCsvUrl: (f) => `${base}/log.csv${query({ ...f })}`,
     settings: () => get('/settings'),
     patchSettings: (patch) => call('PATCH', '/settings', patch),
     changePassword: (body) => post('/settings/password', body),

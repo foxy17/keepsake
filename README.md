@@ -18,7 +18,7 @@ I built Keepsake for my engagement so I could host the gallery myself.
 [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
-**New in v0.4.6** · [Edit highlights](docs/guide/hosting-an-event.md#choose-highlights) from the event header, add picks directly from Photos and [jump to settings by task](docs/guide/hosting-an-event.md#find-event-settings).
+**New in v0.4.7** · [Choose what guests fill in](docs/guide/hosting-an-event.md#choose-what-guests-fill-in), get a name on every link and [look up a guest in the access log](docs/guide/hosting-an-event.md#access-log).
 
 **Before using face recognition**, check the [model terms](docs/guide/model-licence.md).
 Keepsake's MIT licence applies to the code. InsightFace limits its pretrained models

@@ -833,8 +833,8 @@ mod tests {
             .query_log(&LogFilter {
                 event_id: Some(ev.id),
                 guest_id: Some(guest),
-                offset: 0,
                 limit: 10,
+                ..Default::default()
             })
             .unwrap();
         let entry = log.iter().find(|l| l.kind == LogKind::Upload).unwrap();

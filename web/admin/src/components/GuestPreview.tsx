@@ -1,4 +1,4 @@
-import type { EventAdmin, LinkKind, TunnelStatus } from '@photofinder/shared';
+import type { EventAdmin, FieldRule, LinkKind, TunnelStatus } from '@photofinder/shared';
 import { useContext } from 'preact/hooks';
 import { ModelsContext } from '../api';
 import './GuestPreview.css';
@@ -29,8 +29,10 @@ export function GuestPreview({ event, tunnel, kind, href, embedded = false }: {
   const now = Date.now() / 1000;
   const folder = kind === 'folder';
   const { blocked, uploads } = invitationState(event, kind, galleryOnly, now);
-  const access = folder ? 'Anyone with the link' : [
-    'Name', event.require_contact && 'contact details', !event.passwordless && 'guest password',
+  const asks = (rule: FieldRule, label: string) => rule !== 'hidden' && (rule === 'optional' ? `${label} (optional)` : label);
+  const access = [
+    'Name', asks(event.entry_fields.phone, 'phone'), asks(event.entry_fields.email, 'email'),
+    !folder && !event.passwordless && 'guest password',
   ].filter(Boolean).join(', ');
   const photos = folder ? ['Selected photos', event.highlights && 'Event highlights', !galleryOnly && 'Event-wide selfie matches'].filter(Boolean).join(' · ') : [
     kind === 'person' && 'Personal collection', kind === 'family' && 'Family collection',

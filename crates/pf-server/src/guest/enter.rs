@@ -1,4 +1,4 @@
-//! `POST /enter`: name, optional contact and the event password give a session cookie. With
+//! `POST /enter`: the event's entry form ([`super::identity`]) and its password give a session cookie. With
 //! `link` (the `?k=` token of a person or family link), the guest row remembers the link and
 //! its photos may be opened at once ([`super::link`]). `POST /link` does the same for a guest who
 //! is already in.
@@ -12,20 +12,17 @@ use axum::http::StatusCode;
 use axum_extra::extract::cookie::SignedCookieJar;
 use pf_core::api::{EnterRequest, EventStatus, GuestSessionInfo, LinkAttachRequest, LogKind};
 use pf_core::config::{FAIL_WINDOW_SECS, PW_FAIL_LIMIT};
-use pf_store::NewGuest;
 use serde_json::json;
 
+use super::identity::{Admission, Identity, admit};
 use super::{SlugPath, invalid, log};
 use crate::auth::{AttemptLock, GuestSession, guest_cookie, new_token, verify_limited};
 use crate::client::ClientInfo;
 use crate::error::{ApiError, ApiResult, db, now};
 use crate::state::AppState;
 
-const NAME_MAX_CHARS: usize = 80;
-const CONTACT_MAX_CHARS: usize = 120;
-
-/// Checks, in order: event status, link expiry, the failed-password limit for (IP, event), name
-/// and contact, the password, then the person or family link (410 `link_gone` when it is not
+/// Checks, in order: event status, link expiry, the failed-password limit for (IP, event), the
+/// entry form, the password, then the person or family link (410 `link_gone` when it is not
 /// live; no guest row is made). Only wrong passwords count toward the limit.
 pub(super) async fn enter(
     State(state): State<AppState>,
@@ -73,36 +70,7 @@ pub(super) async fn enter(
         return Err(network_blocked(retry));
     }
 
-    let name = req.name.trim().to_string();
-    if name.is_empty() {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "name_required",
-            "Please enter your name.",
-        ));
-    }
-    if name.chars().count() > NAME_MAX_CHARS {
-        return Err(invalid("That name is too long."));
-    }
-    let contact = req
-        .contact
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-        .map(str::to_string);
-    if contact
-        .as_ref()
-        .is_some_and(|c| c.chars().count() > CONTACT_MAX_CHARS)
-    {
-        return Err(invalid("That phone number or email is too long."));
-    }
-    if ev.require_contact && contact.is_none() {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "contact_required",
-            "Please enter a phone number or email.",
-        ));
-    }
+    let identity = Identity::check(&req, ev.entry_fields)?;
 
     if !passwordless && !verify_limited(req.password, ev.password_hash.clone()).await {
         let _ = state
@@ -114,7 +82,7 @@ pub(super) async fn enter(
                 ev.id,
                 None,
                 LogKind::EnterFailed,
-                json!({ "name": name }),
+                json!({ "name": identity.name }),
                 &client,
             ),
         )
@@ -150,25 +118,15 @@ pub(super) async fn enter(
     };
 
     let (token, token_hash) = new_token();
-    let new_guest = NewGuest {
-        event_id: ev.id,
-        name: name.clone(),
-        contact,
+    let admission = Admission {
         token_hash,
-        password_version: ev.password_version,
-        ip: Some(client.ip.clone()),
-        country: client.country.clone(),
-        user_agent: (!client.user_agent.is_empty()).then(|| client.user_agent.clone()),
-        now: now(),
         link_id: link,
+        detail: match link {
+            Some(link) => json!({ "link_id": link }),
+            None => json!({}),
+        },
     };
-    let guest = db(&state, move |s| s.create_guest(new_guest)).await?;
-    let detail = match link {
-        Some(link) => json!({ "link_id": link }),
-        None => json!({}),
-    };
-    let entry = super::log_entry(ev.id, Some(guest.id), LogKind::Enter, detail, &client);
-    log(&state, entry).await;
+    let guest = admit(&state, &client, &ev, identity, admission).await?;
     let link_label = match link {
         Some(link) => {
             let event = ev.clone();
@@ -187,7 +145,7 @@ pub(super) async fn enter(
     Ok((
         jar,
         Json(GuestSessionInfo {
-            name,
+            name: guest.name,
             has_selfie: false,
             family_count: None,
             link_label,
@@ -295,7 +253,7 @@ mod tests {
 
     /// Status and JSON body of a correct `POST /enter` for "alpha".
     async fn enter(app: &TestApp) -> (StatusCode, serde_json::Value) {
-        let body = json!({"name": "Asha", "contact": null, "password": "alpha"});
+        let body = json!({"name": "Asha", "password": "alpha"});
         let req = Request::post("/e/alpha/api/enter")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
