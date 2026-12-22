@@ -1,0 +1,87 @@
+{%- set start = page and page.file.src_uri == 'index.md' -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% if page.title and not start %}{{ page.title }} · {% endif %}{{ config.site_name }}{% endblock %}</title>
+{%- if page and page.canonical_url %}
+<link rel="canonical" href="{{ page.canonical_url }}">
+{%- endif %}
+<link rel="icon" href="{{ 'img/mark.svg'|url }}">
+<link rel="preload" href="{{ 'fonts/fraunces-latin-standard-normal.woff2'|url }}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ 'guides.css'|url }}">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body{% if start %} class="start"{% endif %}>
+<a class="skip" href="#content">Skip to the guide</a>
+<header class="bar">
+  <a class="brand" href="{{ '.'|url }}"><img src="{{ 'img/mark.svg'|url }}" alt="" width="40" height="40">Keepsake</a>
+  <nav aria-label="Site"><a href="{{ 'guide/'|url }}">Guides</a><a href="{{ '.'|url }}#host">Features</a><a href="{{ config.repo_url }}">GitHub</a></nav>
+  <a class="btn" href="{{ config.repo_url }}/releases/latest">Download</a>
+</header>
+
+<div class="lights" aria-hidden="true">
+  <svg width="100%" height="64"><defs><pattern id="string" width="420" height="64" patternUnits="userSpaceOnUse">
+    <path d="M0 6Q210 66 420 6" fill="none" stroke="#1c0f16" stroke-width="3"/>
+    <g fill="#ffdf8d" stroke="#1c0f16" stroke-width="2">{% for x, y in [(52, 19), (131, 31), (210, 35), (289, 31), (368, 19)] %}<g transform="translate({{ x }} {{ y }})"><circle r="19" cy="10" opacity=".16" stroke="none"/><path d="M-4-3h8v6h-8z" fill="#1c0f16"/><path d="M0 2c5 3 8 6 8 10a8 8 0 0 1-16 0c0-4 3-7 8-10Z"/></g>{% endfor %}</g>
+  </pattern></defs><rect width="100%" height="64" fill="url(#string)"/></svg>
+  {%- if start %}
+  <div class="photos">{% for name in ['toast', 'dance', 'hug', 'sparkler', 'couple'] %}<img src="{{ ('img/' ~ name ~ '.webp')|url }}" alt="" width="540" height="720">{% endfor %}</div>
+  {%- endif %}
+</div>
+
+<div class="page">
+  <aside>
+    <div class="search" role="search">
+      <label for="mkdocs-search-query">Search the guides</label>
+      <input type="search" id="mkdocs-search-query" autocomplete="off">
+      <div id="mkdocs-search-results" aria-live="polite" data-no-results-text="Nothing found. Try another word." hidden></div>
+    </div>
+    <button class="menu" type="button" aria-expanded="false" aria-controls="guides">All guides</button>
+    <nav id="guides" aria-label="Guides">
+      {%- macro entry(item) %}<li><a href="{{ item.url|url }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.title }}</a></li>{% endmacro %}
+      {%- for item in nav %}
+      {%- if item.children %}
+      <h2>{{ item.title }}</h2>
+      <ul>{% for child in item.children %}{{ entry(child) }}{% endfor %}</ul>
+      {%- else %}
+      <ul>{{ entry(item) }}</ul>
+      {%- endif %}
+      {%- endfor %}
+    </nav>
+  </aside>
+
+  <main id="content">
+    <article>
+{% block content %}{{ page.content }}{% endblock %}
+    </article>
+    {%- if page %}
+    <nav class="turn" aria-label="More guides">
+      {%- if page.previous_page %}<a href="{{ page.previous_page.url|url }}"><small>Previous</small>{{ page.previous_page.title }}</a>{% endif %}
+      {%- if page.next_page %}<a class="next" href="{{ page.next_page.url|url }}"><small>Next</small>{{ page.next_page.title }}</a>{% endif %}
+    </nav>
+    {%- if page.edit_url %}<p class="edit"><a href="{{ page.edit_url }}">Suggest a change to this page</a></p>{% endif %}
+    {%- endif %}
+  </main>
+
+  {%- set heads = page.toc.items[0].children if page and page.toc.items else [] %}
+  {%- if heads|length > 1 %}
+  <nav class="toc" aria-label="On this page">
+    <h2>On this page</h2>
+    <ul>{% for head in heads %}<li><a href="{{ head.url }}">{{ head.title }}</a></li>{% endfor %}</ul>
+  </nav>
+  {%- endif %}
+</div>
+
+<footer>
+  <p>Keepsake's code is MIT licensed. The face recognition models have <a href="{{ 'guide/model-licence/'|url }}">their own non-commercial terms</a>.{% if start %} The people pictured here are made up.{% endif %}</p>
+  <p><a href="{{ 'guide/guest/'|url }}">I'm a guest</a><a href="{{ 'guide/faq/'|url }}">FAQ</a><a href="{{ 'roadmap/'|url }}">Roadmap</a></p>
+</footer>
+<script>var base_url = {{ base_url|tojson }};</script>
+{%- for script in config.extra_javascript %}
+<script src="{{ script|url }}" defer></script>
+{%- endfor %}
+<script src="{{ 'guides.js'|url }}" defer></script>
+</body>
+</html>

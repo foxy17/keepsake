@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["docs/**", "mkdocs.yml", "scripts/build-wiki.py", ".github/workflows/guides.yml"]
+    paths: ["docs/**", "docs-site/**", "mkdocs.yml", "scripts/build-wiki.py", ".github/workflows/guides.yml"]
   pull_request:
-    paths: ["docs/**", "mkdocs.yml", "scripts/build-wiki.py", ".github/workflows/guides.yml"]
+    paths: ["docs/**", "docs-site/**", "mkdocs.yml", "scripts/build-wiki.py", ".github/workflows/guides.yml"]
 
 permissions:
   contents: read
