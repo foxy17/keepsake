@@ -1,6 +1,6 @@
 .log-people {
   list-style: none;
-  margin: 0;
+  margin: var(--space-3) 0 0;
   padding: 0;
 }
 .log-people > li + li {
@@ -8,7 +8,7 @@
 }
 .log-person {
   display: grid;
-  grid-template-columns: 1rem minmax(0, 2fr) minmax(0, 1fr) auto;
+  grid-template-columns: 1rem minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-1) var(--space-3);
   width: 100%;
@@ -31,6 +31,9 @@
 .log-person > span {
   overflow-wrap: anywhere;
 }
+.log-person > :last-child {
+  text-align: right;
+}
 .log-person-name {
   display: flex;
   flex-wrap: wrap;
@@ -41,8 +44,9 @@
   .log-person {
     grid-template-columns: 1rem minmax(0, 1fr);
   }
-  .log-person > span {
+  .log-person > span:nth-child(n) {
     grid-column: 2;
+    text-align: left;
   }
 }
 @media (prefers-reduced-motion: reduce) {

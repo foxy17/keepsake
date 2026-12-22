@@ -446,6 +446,7 @@ it('asks a folder visitor for their name, also after their session ends', async 
   fireEvent.click(screen.getByTestId('enter-submit'));
   expect(await screen.findByTestId('photo-tile')).toBeTruthy();
   expect(enter).toHaveBeenLastCalledWith({ name: 'Mia', password: '' });
+  expect(screen.getByRole('heading', { name: 'Family' })).toBeTruthy();
 });
 
 it('opens a shared folder directly for a returning guest and offers selfie search from the phone dock', async () => {

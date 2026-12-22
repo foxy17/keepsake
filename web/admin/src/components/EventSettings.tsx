@@ -99,7 +99,7 @@ export function EventSettings({ event, onChange }: { event: EventAdmin; onChange
 
       <SettingsNav sections={[
         ['event-gallery', 'Gallery', 'Highlights, cover and theme'],
-        ['event-guests', 'Guest access', 'Downloads, deadlines and uploads'],
+        ['event-guests', 'Guest access', 'Entry form, downloads and uploads'],
         ['event-processing', 'Photos and people', 'Matching, analysis and grouping'],
         ['event-details', 'Event details', 'Name, folder, password and removal'],
       ]} />

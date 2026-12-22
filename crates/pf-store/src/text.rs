@@ -28,14 +28,15 @@ pub(crate) fn phone_search(s: &str) -> Option<String> {
 
 /// Adds [`fold`] and [`digits`] to SQL as `fold(x)` and `digits(x)`; NULL stays NULL.
 pub(crate) fn register(conn: &Connection) -> rusqlite::Result<()> {
+    add(conn, "fold", fold)?;
+    add(conn, "digits", digits)
+}
+
+fn add(conn: &Connection, name: &str, apply: fn(&str) -> String) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
-    let functions: [(&str, fn(&str) -> String); 2] = [("fold", fold), ("digits", digits)];
-    for (name, apply) in functions {
-        conn.create_scalar_function(name, 1, flags, move |ctx| {
-            Ok(ctx.get::<Option<String>>(0)?.as_deref().map(apply))
-        })?;
-    }
-    Ok(())
+    conn.create_scalar_function(name, 1, flags, move |ctx| {
+        Ok(ctx.get::<Option<String>>(0)?.as_deref().map(apply))
+    })
 }
 
 #[cfg(test)]

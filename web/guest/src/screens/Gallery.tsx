@@ -1019,7 +1019,7 @@ export function Gallery(props: Props) {
         {(api.folder || single || phone) && (
           <div class="gallery-title-row">
             <h1 class="gallery-heading" data-testid={single ? `${current}-heading` : undefined}>
-              {api.folder && current === 'link' ? event.session?.link_label : tabLabel(current)}
+              {api.folder && current === 'link' ? (event.session?.link_label ?? linkLabel) : tabLabel(current)}
             </h1>
             {phone && countLabel}
           </div>
