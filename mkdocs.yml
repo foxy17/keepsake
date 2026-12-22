@@ -2,8 +2,12 @@ site_name: Keepsake guides
 site_url: https://foxy17.github.io/keepsake/
 repo_url: https://github.com/foxy17/keepsake
 edit_uri: edit/main/docs/
-theme: readthedocs
-extra_css: [guides.css]
+# docs-site/landing is the home page. The hook publishes docs/index.md at /guide/.
+theme:
+  name: null
+  custom_dir: docs-site/theme
+  static_templates: [404.html]
+hooks: [docs-site/hooks.py]
 validation:
   links:
     anchors: warn

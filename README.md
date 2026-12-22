@@ -15,7 +15,7 @@ personal link or browse the album, depending on what you allow.
 
 I built Keepsake for my engagement so I could host the gallery myself.
 
-[Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
+[Website](https://foxy17.github.io/keepsake/) · [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
 **New in v0.4.7** · [Choose what guests fill in](docs/guide/hosting-an-event.md#choose-what-guests-fill-in), get a name on every link and [look up a guest in the access log](docs/guide/hosting-an-event.md#access-log).

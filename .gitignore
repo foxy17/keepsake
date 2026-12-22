@@ -18,3 +18,6 @@ web/coverage/
 !.env.mock
 !.env.example
 *.local
+# MkDocs output and Python caches
+/site/
+__pycache__/
