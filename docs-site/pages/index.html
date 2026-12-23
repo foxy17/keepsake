@@ -1,0 +1,208 @@
+{%- set title = "Keepsake: self-hosted wedding photo sharing with selfies" -%}
+{%- set description = "Share wedding and event photos from your own PC or server. Guests find their pictures with a selfie, in any browser. Free, open-source code, no accounts." -%}
+{%- set share_title = "The party's over. The photos stay home." -%}
+{%- set share_description = "Keepsake is a self-hosted gallery for weddings and events. Guests find their own pictures with a selfie, and the album is served from your machine." -%}
+{%- set scripts = ["hero", "main", "host", "toolbox", "own"] -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{% include "parts/head.html" %}
+<meta name="google-site-verification" content="WlgqjzPcy9-PZ08_lnGsJ-2f5xRGlLPrqwj6Cc5AxoM">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://foxy17.github.io/keepsake/#website",
+      "url": "https://foxy17.github.io/keepsake/",
+      "name": "Keepsake",
+      "alternateName": "Keepsake photo gallery",
+      "inLanguage": "en"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://foxy17.github.io/keepsake/#app",
+      "name": "Keepsake",
+      "url": "https://foxy17.github.io/keepsake/",
+      "description": "A self-hosted photo gallery for weddings and events. Guests open a link in their browser and find their own photos with a selfie, a personal link or by browsing.",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "Windows 10, Windows 11, Linux",
+      "image": "https://foxy17.github.io/keepsake/img/share.jpg",
+      "screenshot": "https://foxy17.github.io/keepsake/img/gallery.webp",
+      "downloadUrl": "https://github.com/foxy17/keepsake/releases/latest",
+      "softwareHelp": "https://foxy17.github.io/keepsake/guide/",
+      "sameAs": "https://github.com/foxy17/keepsake",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "featureList": [
+        "Guest selfie search",
+        "Personal, family and folder links",
+        "Guest uploads with host approval",
+        "QR codes for event links",
+        "Similar-shot grouping and blur detection",
+        "Google Drive import",
+        "Access log",
+        "Download controls and expiry dates"
+      ],
+      "author": { "@type": "Person", "name": "Arnav Chauhan", "url": "https://github.com/foxy17" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "Keepsake",
+      "codeRepository": "https://github.com/foxy17/keepsake",
+      "license": "https://github.com/foxy17/keepsake/blob/main/LICENSE",
+      "programmingLanguage": ["Rust", "TypeScript"],
+      "targetProduct": { "@id": "https://foxy17.github.io/keepsake/#app" }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+{% include "parts/nav.html" %}
+<header class="hero" id="top">
+  <svg class="post" aria-hidden="true"><path class="pole"/></svg>
+  <div class="garden" aria-hidden="true"></div>
+  <div class="intro">
+    <h1>The party's over. The&nbsp;photos <span class="home">stay&nbsp;home.<svg viewBox="0 0 300 18" preserveAspectRatio="none" aria-hidden="true"><path d="M4 11C52 3 88 15 140 9S236 4 296 10"/></svg></span></h1>
+    <p>Keepsake is a self-hosted gallery for weddings and events. Guests find their own pictures with a selfie, and the album is served from your machine.</p>
+    <p class="actions"><a class="btn get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download for Windows</a><a class="btn line" href="https://github.com/foxy17/keepsake">View on GitHub</a></p>
+    <p class="runs-on">For Windows and Linux. macOS is coming soon.</p>
+    <fieldset class="picker">
+      <legend>Pick a guest to find their photos</legend>
+      <div class="faces">
+          <label><input type="radio" name="guest" id="guest-meera" value="meera"><span class="face"><img src="{{ root }}img/meera.webp" alt="" width="240" height="240"></span>Meera</label>
+          <label><input type="radio" name="guest" id="guest-kabir" value="kabir"><span class="face"><img src="{{ root }}img/kabir.webp" alt="" width="240" height="240"></span>Kabir</label>
+          <label><input type="radio" name="guest" id="guest-riya" value="riya"><span class="face"><img src="{{ root }}img/riya.webp" alt="" width="240" height="240"></span>Riya</label>
+      </div>
+      <p class="result" id="result" aria-live="polite">Six photos on the line.</p>
+    </fieldset>
+  </div>
+  <div class="stage" id="stage">
+      <svg class="ropes" aria-hidden="true"><path class="rope"/><path class="rope"/><path class="rope"/></svg>
+      <div class="bulbs" aria-hidden="true"></div>
+      <figure class="print" data-who="meera kabir riya"><span class="peg"></span><span class="pic"><img src="{{ root }}img/dance.webp" alt="Meera and Kabir dancing, with Riya behind them" width="540" height="720" draggable="false"><img class="off" src="{{ root }}img/dance-off.webp" alt="" width="360" height="480" draggable="false"></span></figure>
+      <figure class="print" data-who="meera kabir riya"><span class="peg"></span><span class="pic"><img src="{{ root }}img/hug.webp" alt="Meera, Kabir and Riya in a group hug" width="540" height="720" draggable="false"><img class="off" src="{{ root }}img/hug-off.webp" alt="" width="360" height="480" draggable="false"></span></figure>
+      <figure class="print" data-who="riya"><span class="peg"></span><span class="pic"><img src="{{ root }}img/toast.webp" alt="Riya raising a glass at the table" width="540" height="720" draggable="false"><img class="off" src="{{ root }}img/toast-off.webp" alt="" width="360" height="480" draggable="false"></span></figure>
+      <figure class="print" data-who="kabir riya"><span class="peg"></span><span class="pic"><img src="{{ root }}img/waltz.webp" alt="Kabir dipping Riya in a dance" width="540" height="720" draggable="false"><img class="off" src="{{ root }}img/waltz-off.webp" alt="" width="360" height="480" draggable="false"></span></figure>
+      <figure class="print" data-who="meera"><span class="peg"></span><span class="pic"><img src="{{ root }}img/sparkler.webp" alt="Meera holding a sparkler" width="540" height="720" draggable="false"><img class="off" src="{{ root }}img/sparkler-off.webp" alt="" width="360" height="480" draggable="false"></span></figure>
+      <figure class="print" data-who=""><span class="peg"></span><span class="pic"><img src="{{ root }}img/couple.webp" alt="The couple laughing under thrown petals" width="540" height="720" draggable="false"><img class="off" src="{{ root }}img/couple-off.webp" alt="" width="360" height="480" draggable="false"></span></figure>
+      <div class="petals" aria-hidden="true"></div>
+  </div>
+</header>
+
+<main>
+<section class="features" id="guests">
+  <div class="wrap">
+    <figure class="taped"><img src="{{ root }}img/selfie.webp" alt="The Keepsake screen that asks a guest for a photo of themselves" width="780" height="1080" loading="lazy"></figure>
+    <div>
+      <h2>Simple for guests, controlled by you</h2>
+      <div class="list">
+        <div class="feature"><h3><button type="button" data-shot="selfie" data-alt="The Keepsake screen that asks a guest for a photo of themselves" aria-pressed="true">Selfie matching<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>The selfie finds a guest’s photos and is not saved to disk.</p></div>
+        <div class="feature"><h3><button type="button" data-shot="links" data-alt="A private link to Meera’s photos in the Keepsake dashboard" aria-pressed="false">Private links<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Share one person, a family or a folder.</p></div>
+        <div class="feature"><h3><button type="button" data-shot="uploads" data-alt="A photo from Riya selected in the dashboard, ready to approve or reject" aria-pressed="false">Guest uploads<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Friends send in their own shots, and you approve them.</p></div>
+        <div class="feature"><h3><button type="button" data-shot="tidy" data-alt="The guest album with similar shots grouped into one tile" aria-pressed="false">Photo tidying<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Similar shots and blurry frames are spotted for you.</p></div>
+        <div class="feature"><h3><button type="button" data-shot="drive" data-alt="The Google Drive window with a folder link ready to import" aria-pressed="false">Google Drive<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Index a connected Drive folder.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="host-tools" id="host">
+  <div class="wrap">
+    <h2>And you run it all from one dashboard</h2>
+    <p class="lead">These are small working versions of the host's tools. Go on, have a play.</p>
+    <div class="bench">
+    {%- for tool in ["uploads", "theme", "family", "hide", "qr"] %}
+{% include "parts/tools/" ~ tool ~ ".html" %}
+    {%- endfor %}
+    </div>
+    <p class="onward"><a class="btn red" href="{{ root }}features/">See all 21 features</a></p>
+  </div>
+</section>
+
+<section class="own" id="own">
+  <div class="wrap">
+    <h2>It runs at your place, and the code is open</h2>
+    <p class="lead">Keepsake runs on your own PC or server. There's no Keepsake cloud to sign up for.</p>
+
+    <div class="route" data-item="photos">
+      <fieldset><legend>Where does it go?</legend><div class="choices"><label><input type="radio" name="route" value="photos" checked><span>My photos</span></label><label><input type="radio" name="route" value="selfie"><span>A selfie</span></label><label><input type="radio" name="route" value="uploads"><span>Guest uploads</span></label><label><input type="radio" name="route" value="visits"><span>Names and visits</span></label></div></fieldset>
+      <svg class="map" viewBox="0 0 900 232" aria-hidden="true">
+        <g fill="none" stroke="#fff2d7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+          <path class="road" d="M176 168C240 120 296 206 372 168" stroke-dasharray="2 13"/>
+          <path d="M570 168C620 130 660 200 706 168" stroke-dasharray="2 13" opacity=".35"/>
+        </g>
+        <g stroke="#1c0f16" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+          <rect x="88" y="78" width="88" height="160" rx="16" fill="#f7abb0"/><rect x="99" y="94" width="66" height="122" rx="5" fill="#fffdf6"/><circle cx="132" cy="138" r="15" fill="#ffdf8d"/><path d="M108 188c4-30 44-30 48 0Z" fill="#ac333c"/>
+          <path d="M370 118 471 34l101 84v120H370Z" fill="#ffdf8d"/><path d="M350 128 471 27l121 101" fill="none" stroke-width="13" stroke="#ac333c"/>
+          <rect x="412" y="122" width="118" height="78" rx="6" fill="#39252e"/><rect x="422" y="132" width="98" height="58" rx="2" fill="#fffdf6"/><path d="M471 200v18m-30 2h60" fill="none"/>
+        </g>
+        <g fill="none" stroke="#fff2d7" stroke-width="4" stroke-linecap="round" opacity=".45"><path d="M738 206c-34 0-40-46-4-50 2-42 62-46 70-10 38-8 52 58 6 60Z" stroke-dasharray="9 11"/><path d="m752 128 50 92"/></g>
+        <g class="held" transform="translate(471 161)" stroke="#1c0f16" stroke-width="3"><rect x="-18" y="-20" width="36" height="40" rx="2" fill="#fff2d7"/><rect x="-12" y="-14" width="24" height="21" fill="#ac333c"/></g>
+        <g class="parcel" stroke="#1c0f16" stroke-width="3"><rect x="-18" y="-20" width="36" height="40" rx="2" fill="#fff2d7"/><rect x="-12" y="-14" width="24" height="21" fill="#ac333c"/></g>
+      </svg>
+      <div class="captions"><span>Guest's phone</span><span>Your machine</span><span>No Keepsake cloud</span></div>
+      <p id="route-note" aria-live="polite">They stay in the folder you chose. Keepsake makes an index and previews next to its own data.</p>
+    </div>
+
+    <div class="reasons">
+      <div><h3>No subscription</h3><p>The app is free. You pay for a server or domain only if you want one.</p></div>
+      <div><h3>No guest accounts</h3><p>Guests need a link and a browser. There's nothing to install.</p></div>
+      <div><h3>No tracking</h3><p>There are no analytics in the app. The visit log is yours alone. <a href="{{ root }}privacy/">This website</a> does count visits.</p></div>
+      <div><h3>No lock-in</h3><p>Your originals stay as ordinary files in ordinary folders.</p></div>
+    </div>
+
+    <p class="onward"><a class="btn" href="{{ root }}open-source/">See how it works</a><a class="btn line" href="{{ root }}guide/faq/">Questions people ask</a></p>
+  </div>
+</section>
+
+<section class="setup" id="setup">
+  <div class="wrap">
+    <h2>Two ways to run it</h2>
+    <div class="sheets">
+    <article class="sheet win"><h3>On your Windows PC</h3><p>One EXE. Keep the PC awake while guests visit.</p><ol><li>Open it and set an admin password</li><li>Create an event from a photo folder</li><li>Index the photos, then start a public link</li></ol><a class="btn red get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download the EXE</a><a class="btn red on-phone" href="{{ root }}guide/windows/">Read the Windows guide</a></article>
+    <div class="booth"><button type="button" id="shutter" aria-label="Press the shutter to print a photo"><svg viewBox="1108 90 420 322" aria-hidden="true"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0v6" stroke="#39252e" stroke-width="2"/></pattern></defs><g transform="translate(1282 264) rotate(-9)">
+
+<g stroke="#39252e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+
+<path fill="#f7abb0" d="M10-75c60-17 118 7 160 56 29 33 39 40 65 40l-16 15 9 18c-23 0-54-15-79-47C112-38 64-55 9-49Z"/>
+<path fill="#f7abb0" d="M23-70c77 9 104 80 80 135-13 30-10 52 16 78l-25-3-9 17C54 119 54 94 69 56c20-49 2-85-51-106Z"/>
+<path d="M132-16q26 14 42 39t42 23M78 81q-9 32 9 57" fill="none" stroke-width="2.5"/>
+
+
+<path fill="#f7abb0" d="M12-70c-27 10-75 10-100-10-15-12-11-38-5-56 3-11 14-15 26-11 33 11 54 38 79 77Z"/>
+<path fill="#f7abb0" d="M9-73c12-33 28-68 58-79 15-5 27 1 30 12l9 35c4 19-8 28-22 32-22 7-50 8-75 0Z"/>
+<path fill="none" stroke-width="3" d="M-80-128c19 10 42 24 65 48m-69-15q30 8 57 10m57 0q27-28 52-38m-43 40q29-6 44-16"/>
+<path fill="#ffdf8d" d="M-7-83q9-7 22-4l12 5-5 24-24 1-9-7Z"/>
+<path d="m5-81-4 18m16-16-4 15" stroke-width="2"/>
+
+<path d="M-132-53l14-10h241q11 0 11 12V96q0 10-13 14l-14 3-236-14Z" fill="#39252e"/>
+<path d="M-118-61v-11q1-4 6-4h25q5 0 5 5v10Z" fill="#ffdf8d" stroke-width="4"/>
+<rect x="-140" y="-59" width="266" height="161" rx="12" fill="#bc4146"/>
+<path d="M-128-59h242q12 0 12 12v35h-266v-35q0-12 12-12Z" fill="#ffe8b1"/>
+<path d="M-139-19h265" fill="none" stroke-width="2"/>
+<path d="M-134 76h253v16q0 6-8 6h-237q-8 0-8-7Z" fill="url(#hatch)" stroke="none"/>
+<rect x="71" y="-48" width="39" height="22" rx="5" fill="#39252e" stroke="none"/>
+<rect x="77" y="-44" width="23" height="12" rx="2" fill="#fff2d7" stroke="none"/>
+<path d="M-124-44h40m-40 7h31m-31 7h22" stroke-width="2"/>
+<circle cx="-111" cy="8" r="5" fill="#ffdf8d" stroke-width="2.5"/>
+
+<circle cx="1" cy="29" r="58" fill="#39252e"/>
+<circle cx="-5" cy="21" r="58" fill="#ffdf8d"/>
+<circle cx="-5" cy="21" r="50" fill="none" stroke-width="2.2" stroke-dasharray="2 5"/>
+<circle cx="-5" cy="21" r="43" fill="#39252e"/>
+<path fill="#fff2d7" stroke="none" d="M-6-10Q-2 14 24 21 0 25-6 52q-5-25-29-31 24-6 29-31Z"/>
+<path d="M-125 87h67m-67 5h47" stroke-width="2.2"/>
+</g>
+</g></svg></button><div class="tray" id="tray" aria-hidden="true"></div><p>Press the shutter</p></div>
+    <article class="sheet lin"><h3>On a Linux server</h3><p>One command on AMD64 or ARM64. Stop and continue whenever you like.</p><ol><li>Paste one line into the server</li><li>Choose your domain or a free address</li><li>Send the gallery from your PC, or add photos there</li></ol><a class="btn red" href="{{ root }}guide/docker-and-vps/">Open the server guide</a></article>
+    </div>
+  </div>
+</section>
+</main>
+
+{% include "parts/footer.html" %}
+</body>
+</html>
