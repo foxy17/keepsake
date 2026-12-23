@@ -1,0 +1,11 @@
+<article class="tool big">
+  <h3>Look someone up in the access log</h3>
+  <p>Search a name, then open it to see what they did.</p>
+  <label class="domain"><span>Search guests</span><input type="search" id="log-search" placeholder="Try Meera" maxlength="40" autocomplete="off"></label>
+  <div class="visits">
+    <details name="visit" data-name="kabir" open><summary><img src="{{ root }}img/kabir.webp" alt="" width="240" height="240" loading="lazy"><b>Kabir</b><span>5 entries</span></summary><ul><li>Opened the album</li><li>Searched with a selfie</li><li>Viewed 3 photos</li></ul><p>Android, Chrome</p></details>
+    <details name="visit" data-name="meera"><summary><img src="{{ root }}img/meera.webp" alt="" width="240" height="240" loading="lazy"><b>Meera</b><span>9 entries</span></summary><ul><li>Opened a personal link</li><li>Viewed 7 photos</li><li>Downloaded 1 photo</li></ul><p>iPhone, Safari</p></details>
+    <details name="visit" data-name="riya"><summary><img src="{{ root }}img/riya.webp" alt="" width="240" height="240" loading="lazy"><b>Riya</b><span>4 entries</span></summary><ul><li>Opened the album</li><li>Searched with a selfie</li><li>Uploaded 2 photos</li></ul><p>Windows, Chrome</p></details>
+  </div>
+  <p class="note" id="log-note" aria-live="polite">3 guests visited.</p>
+</article>

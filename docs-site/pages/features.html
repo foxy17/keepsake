@@ -1,0 +1,59 @@
+{%- set title = "Wedding photo gallery features you can try · Keepsake" -%}
+{%- set description = "Try all 21 of Keepsake's host tools in your browser: guest uploads, family links, QR codes, face groups, closing dates, downloads and the access log." -%}
+{%- set crumb = "Features" -%}
+{%- set scripts = ["main", "host", "toolbox", "own"] -%}
+{%- set groups = [
+  ("collect", "Collect", "Gather everyone's photos", ["uploads", "drive", "export", "entry"]),
+  ("organise", "Organise", "Sort the good from the blurry", ["bursts", "faces", "same-person", "highlights", "hide"]),
+  ("share", "Share", "Get the album to everyone", ["theme", "preview", "family", "qr", "widen", "reminder", "domain"]),
+  ("control", "Control", "Stay in charge of it", ["live", "access-log", "downloads", "status", "dates"]),
+] -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{% include "parts/head.html" %}
+{% include "parts/crumbs.html" %}
+</head>
+<body>
+{% include "parts/nav.html" %}
+<header class="page-top" id="top">
+  <div class="wrap">
+    <h1>Everything you can do from the dashboard</h1>
+    <p class="lead">These are small working versions of the host's tools. Go on, have a play.</p>
+    <p class="jump">{% for id, name, heading, tools in groups %}<a href="#{{ id }}">{{ name }}</a>{% endfor %}<a href="#screenshots">Screenshots</a></p>
+  </div>
+</header>
+
+<main>
+{%- for id, name, heading, tools in groups %}
+<section class="host-tools {{ id }}" id="{{ id }}">
+  <div class="wrap">
+    <h2>{{ heading }}</h2>
+    <p class="swipe-help">Scroll sideways for more tools →</p>
+    <div class="bench swipe" tabindex="0" role="region" aria-label="{{ name }}">
+    {%- for tool in tools %}
+{% include "parts/tools/" ~ tool ~ ".html" %}
+    {%- endfor %}
+    </div>
+  </div>
+</section>
+{% endfor %}
+<section class="views" id="screenshots" aria-label="Screenshots">
+  <div class="wrap">
+    <div class="tabs" role="group" aria-label="Choose a view">
+      <button type="button" data-view="guest" aria-pressed="true"><b>Guest view</b>They take a selfie and get their own photos.</button>
+      <button type="button" data-view="host" aria-pressed="false"><b>Host view</b>You see the whole album and choose what gets shared.</button>
+    </div>
+    <div class="table" id="table" data-view="guest">
+      <a class="mount host" href="{{ root }}img/event.webp" title="Open full-size screenshot"><img src="{{ root }}img/event.webp" alt="The Photos tab of the Asha and Rohan event in the Keepsake dashboard, showing the album and the tabs for uploads, people and sharing" width="1650" height="1050" loading="lazy"></a>
+      <a class="mount phone" href="{{ root }}img/gallery.webp" title="Open full-size screenshot"><img src="{{ root }}img/gallery.webp" alt="A guest's gallery on a phone, showing only the photos Meera is in" width="780" height="1560" loading="lazy"></a>
+    </div>
+  </div>
+</section>
+
+{% include "parts/closing.html" %}
+</main>
+
+{% include "parts/footer.html" %}
+</body>
+</html>

@@ -208,3 +208,5 @@ footer p + p { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 24p
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media print { .bar, .lights, aside, .toc, .contents, .scroll-note, .turn, .edit, footer { display: none; } .page { display: block; } }
+/* Between phone and desktop there is room for three links beside the button. */
+@media (max-width: 860px) { .bar nav { white-space: nowrap; } .bar nav a:nth-child(n + 4) { display: none; } }

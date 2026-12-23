@@ -121,10 +121,6 @@
 .spec b { display: block; font-size: 18px; color: var(--butter); }
 .online { margin-top: 22px; border-block: 2px solid #fff2d74d; }
 .online summary { padding: 18px 0; font: 800 23px/1.2 Fraunces, Georgia, serif; cursor: pointer; }
-/* Questions share one line between them. */
-.asked { margin-top: 24px; }
-.asked .online { margin-top: 0; }
-.asked .online + .online { border-top: 0; }
 .online p { padding-bottom: 22px; max-width: 78ch; }
 .online a { text-decoration-color: var(--butter); text-underline-offset: 4px; }
 .online ul { padding-bottom: 22px; display: grid; gap: 12px; max-width: 78ch; }
@@ -157,4 +153,3 @@
   .bench.swipe .tool.big { flex-basis: min(84vw, 640px); }
   .bench.swipe .tool:has(.starring) { align-self: stretch; }
 }
-#questions { scroll-margin-top: calc(var(--bar) + 24px); }

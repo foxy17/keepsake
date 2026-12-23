@@ -98,7 +98,7 @@ Download coverage reports from the Tests workflow run.
    choose `main`, and run it. Confirm that both **build** and **publish** succeeded.
 4. Follow the published URL in the workflow summary. Check the home page and `/keepsake/llms.txt`.
 
-The home page is in `docs-site/landing` and the guides theme is in `docs-site/theme`. Both are plain HTML, CSS and JavaScript. `docs/index.md` is published at `/keepsake/guide/`.
+The home, Features and Open source pages are in `docs-site/pages`, with their styles, scripts and pictures in `docs-site/landing`. The guides theme is in `docs-site/theme`. `docs/index.md` is published at `/keepsake/guide/`.
 
 To preview changes locally, install `mkdocs==1.6.1` in a Python virtual environment
 and run `python -m mkdocs serve` from the repository root.

@@ -9,11 +9,14 @@ from datetime import date
 from html import unescape
 from pathlib import Path
 
+from jinja2 import Environment, FileSystemLoader, ChainableUndefined
 from mkdocs.exceptions import PluginError
 from mkdocs.structure.files import File
 
 ROOT = Path(__file__).resolve().parents[1]
 LANDING = ROOT / "docs-site" / "landing"
+PAGES = ROOT / "docs-site" / "pages"
+SITE_PAGES = {"index": "", "features": "features/", "open-source": "open-source/"}  # template: address
 AUTHOR = {"@type": "Person", "name": "Arnav Chauhan", "url": "https://github.com/foxy17"}
 sources = {}  # Markdown by page, for llms-full.txt
 
@@ -21,7 +24,7 @@ sources = {}  # Markdown by page, for llms-full.txt
 def git_dates():
     """The first and latest commit day of each file, as {path: (first, latest)}."""
     log = subprocess.run(
-        ["git", "-c", "core.quotepath=off", "log", "--format=@%cs", "--name-only", "--", "docs", "docs-site/landing"],
+        ["git", "-c", "core.quotepath=off", "log", "--format=@%cs", "--name-only", "--", "docs", "docs-site/pages", "docs-site/landing/index.html"],
         cwd=ROOT, capture_output=True, encoding="utf8",
     ).stdout
     dates, day = {}, None
@@ -37,7 +40,9 @@ def on_config(config):
     sources.clear()
     config.extra["dates"] = dates = git_dates()
     today = date.today().isoformat()
-    config.extra["home_updated"] = dates.get("docs-site/landing/index.html", (today, today))[1]
+    config.extra["site_pages"] = [
+        (config.site_url + path, dates.get(f"docs-site/pages/{name}.html", (today, today))[1]) for name, path in SITE_PAGES.items()
+    ]
     return config
 
 
@@ -48,6 +53,11 @@ def on_files(files, config):
         if path.is_file():
             name = path.relative_to(LANDING).as_posix()
             files.append(File(name, str(LANDING), config.site_dir, config.use_directory_urls))
+    templates = Environment(loader=FileSystemLoader(PAGES), undefined=ChainableUndefined, autoescape=False)
+    for name, path in SITE_PAGES.items():
+        html = templates.get_template(f"{name}.html").render(
+            home=config.site_url, url=config.site_url + path, here=path, root="../" if path else "")
+        files.append(File.generated(config, f"{path}index.html", content=html))
     return files
 
 
@@ -144,3 +154,4 @@ def on_post_build(config):
 
 def on_serve(server, config, builder):
     server.watch(str(LANDING))
+    server.watch(str(PAGES))

@@ -1,0 +1,16 @@
+<article class="tool big red">
+  <h3>Guests send photos, you pick what gets in</h3>
+  <p>Every upload waits for you. Approve it and it joins the album.</p>
+  <div class="sorting">
+    <div class="queue" id="queue">
+      <button class="key" type="button" id="again" hidden>Get more photos</button>
+      <figure data-from="Meera"><span class="pic"><img src="{{ root }}img/sparkler.webp" alt="Meera holding a sparkler" width="540" height="720" loading="lazy"></span><figcaption>From Meera</figcaption></figure>
+      <figure data-from="Riya"><span class="pic"><img src="{{ root }}img/couple.webp" alt="The couple under thrown petals" width="540" height="720" loading="lazy"></span><figcaption>From Riya</figcaption></figure>
+      <figure data-from="Kabir"><span class="pic"><img src="{{ root }}img/waltz.webp" alt="Kabir dipping Riya in a dance" width="540" height="720" loading="lazy"></span><figcaption>From Kabir</figcaption></figure>
+      <figure data-from="Riya"><span class="pic"><img src="{{ root }}img/toast.webp" alt="Riya raising a glass" width="540" height="720" loading="lazy"></span><figcaption>From Riya</figcaption></figure>
+    </div>
+    <ul class="accepted" id="accepted" aria-label="Album"><li></li><li></li><li></li><li></li></ul>
+  </div>
+  <div class="keys" id="upload-keys"><button class="key" type="button">Approve</button><button class="key plain" type="button">Reject</button></div>
+  <p class="note" id="upload-note" aria-live="polite">Four photos waiting.</p>
+</article>

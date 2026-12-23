@@ -1,6 +1,24 @@
 # Frequently asked questions
 
-[All guides](../index.md) · [Guest questions](#guest-questions) · [Host questions](#host-questions) · [Troubleshooting](troubleshooting.md)
+[All guides](../index.md) · [About Keepsake](#about-keepsake) · [Guest questions](#guest-questions) · [Host questions](#host-questions) · [Troubleshooting](troubleshooting.md)
+
+## About Keepsake
+
+### What is Keepsake?
+
+Keepsake is a photo gallery you run yourself, on a Windows PC or a Linux server. You point it at a folder of wedding or event photos and send guests a link or QR code. They open it in a browser and find the pictures they're in with a selfie.
+
+### How is it different from Kwikpic or a shared album?
+
+Kwikpic also finds photos by selfie, but it stores them on its own cloud and limits photos by plan. A shared album makes everyone scroll through everything. With Keepsake, the photos stay on your machine and the limit is your disk. [Compare it with Kwikpic](kwikpic-alternative.md) or [with other self-hosted apps](compare.md).
+
+### Is Keepsake free?
+
+The app costs nothing and its code is MIT licensed. You pay for a server or domain only if you want one. The InsightFace models it downloads are limited to non-commercial research, so [check the model terms](model-licence.md) before you use face search.
+
+### What's the easiest way to share wedding photos with guests?
+
+For a small group, a shared album is enough. For hundreds of photos and many guests, let people search for themselves and keep a no-selfie option. [Compare the options and get a checklist](share-wedding-photos.md).
 
 ## Guest questions
 

@@ -1,0 +1,59 @@
+{%- set title = "Open source and self-hosted photo sharing · Keepsake" -%}
+{%- set description = "How Keepsake works: one Rust program on your own PC or server, MIT licensed code, no cloud account, and a short list of the times it goes online." -%}
+{%- set crumb = "Open source" -%}
+{%- set scripts = ["own"] -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{% include "parts/head.html" %}
+{% include "parts/crumbs.html" %}
+</head>
+<body>
+{% include "parts/nav.html" %}
+<main>
+<section class="own first" id="own">
+  <div class="wrap">
+    <div class="open">
+      <div class="shell">
+        <div role="group" aria-label="Choose commands"><button type="button" data-cmd="server" aria-pressed="true">Set up a server</button><button type="button" data-cmd="build" aria-pressed="false">Build it</button><button type="button" data-cmd="move" aria-pressed="false">Send your gallery</button></div>
+        <p class="cmd-tools"><span>Scroll sideways →</span><button type="button" hidden>Copy code</button></p>
+        <pre tabindex="0" aria-label="Commands"><code id="cmd">curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh</code></pre>
+        <p id="cmd-note">Paste this into your Linux server. Stop whenever you like and run it again to continue.</p>
+      </div>
+      <div>
+        <h1>Read it, change it, make it yours</h1>
+        <p>Keepsake's code is MIT licensed and on GitHub. It began as one person's way to share their engagement photos.</p>
+        <p>The face models come from other projects. InsightFace limits its models to non-commercial research, so <a href="{{ root }}guide/model-licence/">check the model terms</a> first.</p>
+        <p class="keys"><a class="btn" href="https://github.com/foxy17/keepsake">Read the code</a><a class="btn line" href="{{ root }}guide/building-from-source/">Build guide</a></p>
+      </div>
+    </div>
+
+    <h2 class="under">Under the hood</h2>
+    <ul class="spec">
+        <li><b>One program</b>A Rust server with the web pages and SQLite database built in.</li>
+        <li><b>Windows or Linux</b>Windows x64, and Docker on AMD64 or ARM64. macOS is coming soon.</li>
+        <li><b>iPhone photos too</b>Reads JPEG, PNG and supported HEIC files.</li>
+        <li><b>Uses your graphics card</b>Optional GPU face matching on Windows through DirectML.</li>
+        <li><b>Fits a small server</b>Do the face work on your PC, then serve from a small VM.</li>
+        <li><b>Locked down</b>Passwords are hashed with Argon2id, and repeated guesses are slowed down.</li>
+        <li><b>Easy to back up</b>Quit it, then copy your photo folders and one data folder.</li>
+        <li><b>Tested</b>More than 1,400 automated tests, and checksums with each release.</li>
+    </ul>
+
+    <h2 class="under" id="online">When does it go online?</h2>
+    <div class="online plain">
+      <ul>
+        <li><b>Face models.</b> Downloaded once on first use, about 280 MB. Photo analysis extras are a separate, optional download.</li>
+        <li><b>Quick public link.</b> If you start one, Keepsake downloads Cloudflare's connector, and guest traffic passes through Cloudflare. You can use your own domain and server instead.</li>
+        <li><b>Google Drive.</b> Only if you connect it, and with read-only access.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+{% include "parts/closing.html" %}
+</main>
+
+{% include "parts/footer.html" %}
+</body>
+</html>

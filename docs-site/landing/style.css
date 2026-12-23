@@ -98,7 +98,7 @@ label:hover .face { transform: translateY(-3px); }
 .petal { position: absolute; left: 0; top: 0; width: 11px; height: 15px; border-radius: 80% 10% 80% 30%; opacity: 0; }
 
 /* Scalloped paper edge between colours. */
-.views::before, .features::before, .setup::before { content: ''; position: absolute; left: 0; right: 0; top: -13px; height: 14px; background: radial-gradient(circle at 14px 15px, var(--tone) 13.5px, transparent 14px) 0 0 / 28px 14px repeat-x; }
+.views::before, .features::before, .setup::before, .closing::before { content: ''; position: absolute; left: 0; right: 0; top: -13px; height: 14px; background: radial-gradient(circle at 14px 15px, var(--tone) 13.5px, transparent 14px) 0 0 / 28px 14px repeat-x; }
 .views { background: var(--pink); --tone: var(--pink); }
 .table { position: relative; padding-bottom: 5%; }
 .mount { display: block; cursor: zoom-in; background: var(--paper); border: 3px solid var(--night); transition: transform .55s cubic-bezier(.3, 1.25, .5, 1), box-shadow .3s; }
