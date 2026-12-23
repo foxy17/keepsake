@@ -8,7 +8,7 @@ The [MIT licence](https://github.com/foxy17/keepsake/blob/main/LICENSE) covers K
 
 Keepsake uses InsightFace models for face detection and matching. [InsightFace's published terms](https://github.com/deepinsight/insightface#license) restrict pretrained models to **non-commercial research**. A personal event does not automatically qualify as research. Check your intended use and obtain permission from the model provider if necessary.
 
-Full mode downloads the models on first use. Gallery-only mode skips model loading. If you process photos on a different computer, the model terms still apply to that processing.
+Full mode downloads the models on first use, and indexing a new album always uses them, even if no guest takes a selfie. Gallery-only mode loads no models, but it can only show an album that was already indexed in full mode. The terms still apply to that indexing, whichever computer did it.
 
 ## Optional photo analysis
 

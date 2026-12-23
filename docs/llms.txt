@@ -5,6 +5,8 @@
 - Website: https://foxy17.github.io/keepsake/
 - Source code: https://github.com/foxy17/keepsake (MIT licence)
 - Download: https://github.com/foxy17/keepsake/releases/latest
+- All features, with working demos: https://foxy17.github.io/keepsake/features/
+- How it is built and when it goes online: https://foxy17.github.io/keepsake/open-source/
 - Every guide in one file: https://foxy17.github.io/keepsake/llms-full.txt
 - Runs on: Windows 10 or 11 (x64), or Linux with Docker (AMD64 and ARM64). There is no macOS version yet.
 - Linux server setup: `curl -fsSL https://foxy17.github.io/keepsake/install.sh | sh`. It installs Docker after asking, can be continued after stopping, and adds a `keepsake` command for updates, backups and restores.
@@ -21,7 +23,8 @@
 - [Find and save guest photos](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/guest.md)
 - [Frequently asked questions](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/faq.md)
 - [How to share wedding photos with guests](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/share-wedding-photos.md)
-- [Compared with Immich, PhotoPrism, Memtly and Google Photos](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/compare.md)
+- [Compared with Immich, PhotoPrism, Memtly, PicPeak and Google Photos](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/compare.md)
+- [Using Immich for a wedding, alone or with Keepsake](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/immich-wedding.md)
 - [Compared with Kwikpic](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/kwikpic-alternative.md)
 - [How selfie matching works and where face data goes](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/selfie-privacy.md)
 - [Backups and moves](https://raw.githubusercontent.com/foxy17/keepsake/main/docs/guide/backup.md)

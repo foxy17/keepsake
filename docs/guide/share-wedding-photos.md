@@ -12,7 +12,7 @@ The best way to share wedding photos depends on how many you have. For a few doz
 | Shared cloud album | Small weddings and close family | Everyone scrolls through everything, and people without that account may not be able to add photos |
 | Photographer's online gallery | The edited set | It rarely includes guests' own pictures, and it may expire |
 | Hosted face-search service, such as [Kwikpic](kwikpic-alternative.md) | Many guests and no wish to run anything | Photos and face data are on the company's servers, with limits set by your plan |
-| Self-hosted gallery, such as Keepsake | Large albums you want to keep on your own machine | You have to keep a PC or server running, and [the face models have licence limits](model-licence.md) |
+| Self-hosted gallery, such as Keepsake or [Immich](immich-wedding.md) | Large albums you want to keep on your own machine | You have to keep a PC or server running, and [the face models have licence limits](model-licence.md) |
 
 ## Share them step by step
 

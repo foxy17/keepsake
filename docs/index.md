@@ -29,7 +29,9 @@
 
 ## Still choosing?
 
-[How to share wedding photos with guests](guide/share-wedding-photos.md) · [Compare self-hosted apps](guide/compare.md) · [Kwikpic alternative](guide/kwikpic-alternative.md) · [Selfies and face data](guide/selfie-privacy.md)
+[Try all 21 host tools](https://foxy17.github.io/keepsake/features/) in your browser, or see [how Keepsake is built](https://foxy17.github.io/keepsake/open-source/).
+
+[How to share wedding photos with guests](guide/share-wedding-photos.md) · [Compare self-hosted apps](guide/compare.md) · [Immich for a wedding](guide/immich-wedding.md) · [Kwikpic alternative](guide/kwikpic-alternative.md) · [Selfies and face data](guide/selfie-privacy.md)
 
 ## Project reference
 

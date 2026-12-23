@@ -34,6 +34,31 @@
       const link = e.target.closest('a[href*="github.com/foxy17/keepsake/releases"]');
       if (link) gtag('event', 'download_clicked', { link_text: link.textContent.trim(), location: link.closest('nav, header, section, main, footer')?.id || 'menu' });
     });
+
+    /* Self-hosters copy a command instead of downloading. Only the kind of command is sent. */
+    const copied = (text) => {
+      const kinds = { install: 'install.sh', build: 'git clone', send: 'Keepsake.exe send' };
+      gtag('event', 'command_copied', { command: Object.keys(kinds).find((k) => text.includes(kinds[k])) || 'other' });
+    };
+    document.addEventListener('click', (e) => {
+      const button = e.target.closest('button');
+      if (button?.textContent !== 'Copy code') return;
+      const box = button.parentElement.nextElementSibling;
+      if (box?.matches('pre')) copied(box.textContent);
+    }, true);
+    document.addEventListener('copy', () => {
+      const at = document.getSelection()?.anchorNode;
+      if ((at?.nodeType === 1 ? at : at?.parentElement)?.closest('pre')) copied(String(document.getSelection()));
+    });
+
+    /* Which demos people try, once each per page. */
+    const tried = new Set();
+    ['click', 'input'].forEach((type) => document.addEventListener(type, (e) => {
+      const demo = e.target.closest('.tool') && e.target.closest('button, input, label') && e.target.closest('.tool').querySelector('h3').textContent;
+      if (!demo || tried.has(demo)) return;
+      tried.add(demo);
+      gtag('event', 'demo_used', { demo });
+    }));
   }
 
   const forget = () => document.cookie.split('; ').map((c) => c.split('=')[0]).filter((n) => n.startsWith('_ga'))

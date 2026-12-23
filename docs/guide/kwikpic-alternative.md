@@ -4,7 +4,7 @@
 
 Keepsake is a free alternative to Kwikpic that you run yourself. Both let guests scan a QR code and find their photos with a selfie, without installing an app. Kwikpic is a hosted service with photo limits on each plan. Keepsake runs on your PC or server, so the photos stay there and your disk sets the limit.
 
-I make Keepsake and have no connection to Kwikpic. Its details come from its own pages, read on 22 December 2026. Check them for current prices.
+I make Keepsake and have no connection to Kwikpic. Its details come from its own pages, read on 24 December 2026. Check them for current prices.
 
 ## Side by side
 
@@ -16,9 +16,9 @@ I make Keepsake and have no connection to Kwikpic. Its details come from its own
 | Photo limit | Your disk space | [1,000 on the free plan in year one, then 100](https://www.kwikpic.in/llms.txt) |
 | Price | Free. A server or domain is optional and costs extra | [Photographer plans from ₹169 a year for 1,000 photos to ₹29,990 a year for 500,000](https://www.kwikpic.in/llms.txt) |
 | Setup and upkeep | You run it and keep it online | Kwikpic runs it |
-| Guest uploads | Yes, after you approve them | [Yes](https://internal.kwikpic.in/helpdesk/upload) |
+| Guest uploads | Yes, after you approve them | [Yes, into a separate guest folder](https://internal.kwikpic.in/helpdesk/upload) |
 | Phone apps for the host | No, use the browser dashboard | [iPhone and Android](https://www.kwikpic.in/llms.txt) |
-| Video | No | [Yes](https://www.kwikpic.in/llms.txt) |
+| Video | No | [Yes, under 100 MB each](https://internal.kwikpic.in/helpdesk/upload) |
 | Branding and photo sales | No | [Yes](https://www.kwikpic.in/llms.txt) |
 | Source code | [Open, MIT licence](https://github.com/foxy17/keepsake) | I found no self-hosted or open-source version |
 | Paid photography | [Needs permission for the face models](model-licence.md) | Sold to photographers |
@@ -34,9 +34,11 @@ I make Keepsake and have no connection to Kwikpic. Its details come from its own
 - You are sharing photos from your own wedding, engagement or party.
 - You don't want the album and guests' faces stored by a photo-sharing company.
 - Your album is larger than a free plan allows. On the test PC, indexing 10,000 photos of 24 megapixels takes [an estimated 10 minutes with a graphics card, or about an hour without](../eval-baseline.md).
-- You want to read the code or change it.
+- You want to [read the code or change it](https://foxy17.github.io/keepsake/open-source/).
 
-A personal event does not automatically meet the InsightFace terms. [Read them](model-licence.md) before you turn on face search. Without face search, you can still share the album in [gallery-only mode](docker-and-vps.md#pick-a-mode).
+[Try the host's tools in your browser](https://foxy17.github.io/keepsake/features/) before you install it.
+
+A personal event does not automatically meet the InsightFace terms. [Read them](model-licence.md) before you index any photos. Keepsake uses these models to index every new album, even if no guest takes a selfie.
 
 ## Move an album to Keepsake
 

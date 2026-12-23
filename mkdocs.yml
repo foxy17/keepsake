@@ -26,6 +26,7 @@ nav:
   - Choosing a gallery:
       - Share wedding photos: guide/share-wedding-photos.md
       - Compare self-hosted options: guide/compare.md
+      - Immich for a wedding: guide/immich-wedding.md
       - Kwikpic alternative: guide/kwikpic-alternative.md
       - Selfies and face data: guide/selfie-privacy.md
   - Run an event:
@@ -58,7 +59,8 @@ extra:
     guide/guest.md: ["Find and save your wedding photos as a guest", "Got a Keepsake link or QR code? Open the album in your browser, find your photos with a selfie, save full-size copies and send your own."]
     guide/faq.md: ["Wedding photo gallery FAQ for guests and hosts", "Do guests need an app? Where does a selfie go? Can I print the QR code early? Short answers for guests and hosts using Keepsake."]
     guide/share-wedding-photos.md: ["How to share wedding photos with guests", "Compare chat groups, cloud albums, face-search services and a self-hosted gallery, then follow a checklist for sharing wedding photos with guests."]
-    guide/compare.md: ["Immich, PhotoPrism, Memtly or Keepsake?", "A sourced comparison of self-hosted photo apps for weddings: which offer face recognition, guest uploads and selfie search, and when to pick each one."]
+    guide/compare.md: ["Immich, PhotoPrism, Memtly, PicPeak or Keepsake?", "A sourced comparison of self-hosted photo apps for weddings: which offer face recognition, guest uploads and selfie search, and when to pick each one."]
+    guide/immich-wedding.md: ["Using Immich to share wedding photos with guests", "How to share a wedding album from Immich with a public link, what guests can and cannot do with it, and how to add selfie search for a large album."]
     guide/kwikpic-alternative.md: ["A free, self-hosted Kwikpic alternative", "How Keepsake compares with Kwikpic on selfie search, guest access, photo limits, price and where photos are stored, and when Kwikpic suits you better."]
     guide/selfie-privacy.md: ["How selfie photo matching works, and where faces go", "What happens to a guest's selfie, which face data Keepsake stores, how accurate matching was in our tests, and how to share photos without face search."]
     guide/hosting-an-event.md: ["Host a wedding photo gallery: guest access and uploads", "Control what wedding guests see, ask for names, approve guest uploads, set download options and deadlines, and check the access log."]
