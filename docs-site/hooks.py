@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LANDING = ROOT / "docs-site" / "landing"
 PAGES = ROOT / "docs-site" / "pages"
 SITE_PAGES = {"index": "", "features": "features/", "open-source": "open-source/"}  # template: address
+STYLES = ["style", "host", "toolbox", "own", "pages", "consent"]  # served as one file, site.css
+PLAIN_PAGES = {"index.md", "privacy.md", "roadmap.md"}  # not how-to or reference articles
 AUTHOR = {"@type": "Person", "name": "Arnav Chauhan", "url": "https://github.com/foxy17"}
 sources = {}  # Markdown by page, for llms-full.txt
 
@@ -50,9 +52,12 @@ def on_files(files, config):
     # Only the published address changes. The Markdown stays at docs/index.md for GitHub and the wiki.
     files.get_file_from_path("index.md").dest_uri = "guide/index.html"
     for path in sorted(LANDING.rglob("*")):
-        if path.is_file():
-            name = path.relative_to(LANDING).as_posix()
+        name = path.relative_to(LANDING).as_posix()
+        # The guides still load consent.css by itself.
+        if path.is_file() and (name == "consent.css" or name.removesuffix(".css") not in STYLES):
             files.append(File(name, str(LANDING), config.site_dir, config.use_directory_urls))
+    css = "\n".join((LANDING / f"{name}.css").read_text(encoding="utf8") for name in STYLES)
+    files.append(File.generated(config, "site.css", content=css))
     templates = Environment(loader=FileSystemLoader(PAGES), undefined=ChainableUndefined, autoescape=False)
     for name, path in SITE_PAGES.items():
         html = templates.get_template(f"{name}.html").render(
@@ -112,7 +117,7 @@ def on_page_context(context, page, config, nav):
         crumbs.append((page.title, url))
     faq = page.file.src_uri == "guide/faq.md"
     article = {
-        "@type": "FAQPage" if faq else "TechArticle",
+        "@type": "FAQPage" if faq else "WebPage" if page.file.src_uri in PLAIN_PAGES else "TechArticle",
         "@id": url,
         "url": url,
         "headline": page.meta["title_tag"],

@@ -15,6 +15,16 @@ personal link or browse the album, depending on what you allow.
 
 I built Keepsake for my engagement so I could host the gallery myself.
 
+<p align="center">
+  <img src="docs-site/landing/img/selfie.webp" alt="The screen that asks a guest for a photo of themselves" height="380">
+  <img src="docs-site/landing/img/gallery.webp" alt="A guest's gallery on a phone, showing only the photos they are in" height="380">
+</p>
+<p align="center">
+  <img src="docs-site/landing/img/event.webp" alt="The host's dashboard for an event, showing the album and tabs for uploads, people, sharing and guests" width="100%">
+</p>
+
+A guest takes a selfie and gets their own photos. The host sees the whole album. The people pictured are made up. [Try the host's tools in your browser](https://foxy17.github.io/keepsake/features/).
+
 [Website](https://foxy17.github.io/keepsake/) · [Getting started](docs/index.md) · [Guest instructions](docs/guide/guest.md) ·
 [FAQ](docs/guide/faq.md) · [Troubleshooting](docs/guide/troubleshooting.md)
 
@@ -70,7 +80,7 @@ If your photos are indexed on a Windows PC, open PowerShell in the extracted ZIP
 
 ## Documentation
 
-- [Compare Keepsake](docs/guide/compare.md) with Immich, PhotoPrism, Memtly and Google Photos, or [with Kwikpic](docs/guide/kwikpic-alternative.md)
+- [Compare Keepsake](docs/guide/compare.md) with Immich, PhotoPrism, Memtly, PicPeak and Google Photos, or [with Kwikpic](docs/guide/kwikpic-alternative.md)
 - [How selfie matching works and where face data goes](docs/guide/selfie-privacy.md)
 - [All guides](docs/index.md) and [plain-text index](docs/llms.txt)
 - [Photo quality and similar shots](docs/guide/photo-cleanup.md) and [people and families](docs/guide/people-and-families.md)

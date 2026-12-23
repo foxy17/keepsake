@@ -57,6 +57,10 @@ Record the build, device, expected result and observed result on the relevant is
 | Approved slideshow | A host actually needs a venue display. Test on an unattended browser with reconnect, expiry and withdrawal. Pending, private and hidden images must never enter the display feed. |
 | Platform-specific installs | Start with a real Unraid walkthrough and an Ampere trial. Record image count, concurrency, memory, restore time and operator intervention before maintaining more installers. |
 
+## Planned, with no date
+
+- **macOS version.** Keepsake runs on Windows and Linux today.
+
 ## What to defer
 
 - **Always-online remote workers, object storage and video transcoding.** First establish whether measured failures come from transfer time, memory, storage or connectivity. The operational costs differ.

@@ -6,7 +6,7 @@ This page covers the website at foxy17.github.io/keepsake. The Keepsake app has 
 
 ## What the website measures
 
-The website uses Google Analytics to show which pages people read, how they arrived and whether they choose **Download**. Advertising features are off.
+The website uses Google Analytics to show which pages people read, how they arrived, whether they choose **Download** or copy a command, and which feature demos they try. Advertising features are off.
 
 | Your choice | What happens |
 | --- | --- |
