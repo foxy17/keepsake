@@ -15,12 +15,19 @@ api=http://127.0.0.1:18470/admin/api
 for v in 9.9.1 9.9.2 9.9.4; do docker tag "$image" $name:$v; done
 printf 'FROM %s\nENTRYPOINT ["false"]\n' "$image" | docker build -q -t $name:9.9.3 - >/dev/null
 
-mkdir "$work/web"
+# Some GitHub machines run a proxy of their own on 127.0.0.2:443, so nothing else can have port 443 on all addresses:
+# https://github.com/actions/runner-images/issues/15496
+# Here Caddy listens on 127.0.0.1 only (see release), and keepsake does not see that proxy.
+mkdir "$work/web" "$work/bin"
+printf '#!/bin/sh\n"%s" "$@" | grep -vF " 127.0.0.2:443 "\n' "$(command -v ss)" >"$work/bin/ss"
+chmod +x "$work/bin/ss"
+export PATH=$work/bin:$PATH
 release() { # release VERSION: publishes the working tree as that version
   local dir=$work/web/download/v$1 files=$work/files
   rm -rf "$files" && mkdir -p "$dir" "$files/scripts"
   cp "$repo"/{docker-compose.yml,docker-compose.public.yml,Caddyfile,scripts/keepsake} "$files"
   cp "$repo/scripts/vps-doctor.py" "$files/scripts"
+  sed -i -E 's/"(80:80|443:443)"/"127.0.0.1:\1"/' "$files/docker-compose.public.yml"
   echo "# $1" >>"$files/docker-compose.yml"
   echo "# $1" >>"$files/Caddyfile"
   echo "$1" >"$files/VERSION"
@@ -47,6 +54,7 @@ cleanup() {
   local code=$?
   ((code == 0)) || (cd "$home" && docker compose logs --tail 30) || true
   kill $server || true
+  docker rm -f keepsake-test-port >/dev/null 2>&1 || true
   (cd "$home" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
   docker run --rm -v "$work:/w" --user 0 --entrypoint sh "$image" -c 'rm -rf /w/*' || true
   rmdir "$work" || true
@@ -166,6 +174,10 @@ check 'an interrupted undo is finished' keepsake _recover
 check 'without going back in time again' login newer-password
 check 'the replaced database is kept' docker run --rm --user 0 -v "$home/data:/data" --entrypoint sh "$image" -c 'ls /data/undone-*/photofinder.db >/dev/null'
 printf 'first-password' | keepsake password
+docker run -d --name keepsake-test-port -p 127.0.0.1:443:443 --entrypoint sleep "$image" 600 >/dev/null
+refuses 'a port that another program uses is not taken' env KEEPSAKE_YES=true "$home/keepsake" domain one.localhost
+check 'and it says which' grep -q 'Another program uses port 443' "$work/out"
+docker rm -f keepsake-test-port >/dev/null
 # A public address. Caddy signs .localhost names itself.
 KEEPSAKE_YES=true keepsake domain one.localhost >"$work/out" 2>&1 || cat "$work/out"
 caddy() { docker inspect -f "$1" "$(cd "$home" && docker compose ps -q caddy)"; }
