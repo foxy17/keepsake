@@ -97,13 +97,13 @@
   <div class="wrap">
     <figure class="taped"><img src="{{ root }}img/selfie.webp" alt="The Keepsake screen that asks a guest for a photo of themselves" width="780" height="1080" loading="lazy"></figure>
     <div>
-      <h2>Simple for guests, controlled by you</h2>
+      <h2>Easy for guests, and you stay in control</h2>
       <div class="list">
-        <div class="feature"><h3><button type="button" data-shot="selfie" data-alt="The Keepsake screen that asks a guest for a photo of themselves" aria-pressed="true">Selfie matching<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>The selfie finds a guest’s photos and is not saved to disk.</p></div>
+        <div class="feature"><h3><button type="button" data-shot="selfie" data-alt="The Keepsake screen that asks a guest for a photo of themselves" aria-pressed="true">Selfie matching<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Guests take a selfie to find their photos. It isn’t saved to disk.</p></div>
         <div class="feature"><h3><button type="button" data-shot="links" data-alt="A private link to Meera’s photos in the Keepsake dashboard" aria-pressed="false">Private links<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Share one person, a family or a folder.</p></div>
         <div class="feature"><h3><button type="button" data-shot="uploads" data-alt="A photo from Riya selected in the dashboard, ready to approve or reject" aria-pressed="false">Guest uploads<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Friends send in their own shots, and you approve them.</p></div>
-        <div class="feature"><h3><button type="button" data-shot="tidy" data-alt="The guest album with similar shots grouped into one tile" aria-pressed="false">Photo tidying<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Similar shots and blurry frames are spotted for you.</p></div>
-        <div class="feature"><h3><button type="button" data-shot="drive" data-alt="The Google Drive window with a folder link ready to import" aria-pressed="false">Google Drive<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Index a connected Drive folder.</p></div>
+        <div class="feature"><h3><button type="button" data-shot="tidy" data-alt="The guest album with similar shots grouped into one tile" aria-pressed="false">Photo tidying<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Keepsake spots similar shots and blurry frames.</p></div>
+        <div class="feature"><h3><button type="button" data-shot="drive" data-alt="The Google Drive window with a folder link ready to import" aria-pressed="false">Google Drive<svg class="ink" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8C40 2 62 10 96 6S160 3 197 7"/></svg></button></h3><p>Connect your Drive and add photos from a folder.</p></div>
       </div>
     </div>
   </div>
@@ -111,7 +111,7 @@
 
 <section class="host-tools" id="host">
   <div class="wrap">
-    <h2>And you run it all from one dashboard</h2>
+    <h2>Run it all from one dashboard</h2>
     <p class="lead">These are small working versions of the host's tools. Go on, have a play.</p>
     <div class="bench">
     {%- for tool in ["uploads", "theme", "family", "hide", "qr"] %}
@@ -125,7 +125,7 @@
 <section class="own" id="own">
   <div class="wrap">
     <h2>It runs at your place, and the code is open</h2>
-    <p class="lead">Keepsake runs on your own PC or server. There's no Keepsake cloud to sign up for.</p>
+    <p class="lead">Put it on your own PC or server. There's no Keepsake cloud to sign up for.</p>
 
     <div class="route" data-item="photos">
       <fieldset><legend>Where does it go?</legend><div class="choices"><label><input type="radio" name="route" value="photos" checked><span>My photos</span></label><label><input type="radio" name="route" value="selfie"><span>A selfie</span></label><label><input type="radio" name="route" value="uploads"><span>Guest uploads</span></label><label><input type="radio" name="route" value="visits"><span>Names and visits</span></label></div></fieldset>
@@ -148,10 +148,10 @@
     </div>
 
     <div class="reasons">
-      <div><h3>No subscription</h3><p>The app is free. You pay for a server or domain only if you want one.</p></div>
-      <div><h3>No guest accounts</h3><p>Guests need a link and a browser. There's nothing to install.</p></div>
-      <div><h3>No tracking</h3><p>There are no analytics in the app. The visit log is yours alone. <a href="{{ root }}privacy/">This website</a> does count visits.</p></div>
-      <div><h3>No lock-in</h3><p>Your originals stay as ordinary files in ordinary folders.</p></div>
+      <div><h3>Free, with no subscription</h3><p>You pay for a server or domain only if you want one.</p></div>
+      <div><h3>Guests don't sign up</h3><p>They open a link in their browser. There's nothing to install.</p></div>
+      <div><h3>No analytics in the app</h3><p>Only you can see the visit log. <a href="{{ root }}privacy/">This website</a> does count visits.</p></div>
+      <div><h3>You can leave whenever you like</h3><p>Your originals stay as ordinary files in ordinary folders.</p></div>
     </div>
 
     <p class="onward"><a class="btn" href="{{ root }}open-source/">See how it works</a><a class="btn line" href="{{ root }}guide/faq/">Questions people ask</a></p>
@@ -162,7 +162,7 @@
   <div class="wrap">
     <h2>Two ways to run it</h2>
     <div class="sheets">
-    <article class="sheet win"><h3>On your Windows PC</h3><p>One EXE. Keep the PC awake while guests visit.</p><ol><li>Open it and set an admin password</li><li>Create an event from a photo folder</li><li>Index the photos, then start a public link</li></ol><a class="btn red get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download the EXE</a><a class="btn red on-phone" href="{{ root }}guide/windows/">Read the Windows guide</a></article>
+    <article class="sheet win"><h3>On your Windows PC</h3><p>It's a single EXE. Keep the PC awake while guests visit.</p><ol><li>Open it and set an admin password</li><li>Create an event from a photo folder</li><li>Index the photos, then start a public link</li></ol><a class="btn red get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download the EXE</a><a class="btn red on-phone" href="{{ root }}guide/windows/">Read the Windows guide</a></article>
     <div class="booth"><button type="button" id="shutter" aria-label="Press the shutter to print a photo"><svg viewBox="1108 90 420 322" aria-hidden="true"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(34)"><path d="M0 0v6" stroke="#39252e" stroke-width="2"/></pattern></defs><g transform="translate(1282 264) rotate(-9)">
 
 <g stroke="#39252e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
@@ -197,7 +197,7 @@
 <path d="M-125 87h67m-67 5h47" stroke-width="2.2"/>
 </g>
 </g></svg></button><div class="tray" id="tray" aria-hidden="true"></div><p>Press the shutter</p></div>
-    <article class="sheet lin"><h3>On a Linux server</h3><p>One command on AMD64 or ARM64. Stop and continue whenever you like.</p><ol><li>Paste one line into the server</li><li>Choose your domain or a free address</li><li>Send the gallery from your PC, or add photos there</li></ol><a class="btn red" href="{{ root }}guide/docker-and-vps/">Open the server guide</a></article>
+    <article class="sheet lin"><h3>On a Linux server</h3><p>One command sets it up on AMD64 or ARM64. You can stop partway and continue later.</p><ol><li>Paste one line into the server</li><li>Choose your domain or a free address</li><li>Send the gallery from your PC, or add photos there</li></ol><a class="btn red" href="{{ root }}guide/docker-and-vps/">Open the server guide</a></article>
     </div>
   </div>
 </section>
