@@ -17,10 +17,12 @@ export function setUpMotion() {
     const undoHeadings = $$('[data-split]').map(revealHeading);
 
     refreshAfterLoading(signal);
-    pageThroughStory(lenis, signal);
-    startStory(signal).catch((error) => {
-      console.warn('Showing still photos instead of the 3D scene:', error.message);
-    });
+    const settle = pageThroughStory(lenis, signal);
+    startStory(signal)
+      .then(settle)
+      .catch((error) => {
+        console.warn('Showing still photos instead of the 3D scene:', error.message);
+      });
 
     return () => {
       controller.abort();
@@ -66,14 +68,16 @@ function revealHero(words) {
 
 function revealSection(heading, words) {
   const rest = [...heading.parentElement.children].filter((el) => el.matches('p, .where'));
+  // In the story, text arrives with the move to its scene.
+  const start = heading.closest('.beat') ? 'top 130%' : 'top 84%';
   const timeline = gsap
-    .timeline({ scrollTrigger: { trigger: heading, start: 'top 84%' } })
+    .timeline({ scrollTrigger: { trigger: heading, start } })
     .from(words, { yPercent: 140, duration: 0.85, stagger: 0.06, ease: 'power3.out' });
   if (rest.length) timeline.from(rest, { y: 20, autoAlpha: 0, duration: 0.6, stagger: 0.08, ease: 'power2.out' }, 0.3);
 }
 
 function refreshAfterLoading(signal) {
-  const refresh = () => ScrollTrigger.refresh();
+  const refresh = () => ScrollTrigger.refresh(true); // waits until scrolling stops
   document.fonts.ready.then(refresh);
   addEventListener('load', refresh, { signal });
   for (const image of $$('main img[loading=lazy]')) image.addEventListener('load', refresh, { once: true, signal });

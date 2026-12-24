@@ -99,7 +99,7 @@ const tests = {
   async 'one swipe, wheel turn or key moves one scene'() {
     for (const phone of [false, true]) {
       const page = await open(
-        phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : undefined,
+        phone ? { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true } : undefined,
       );
       const session = await page.context().newCDPSession(page);
       await page.waitForSelector('html.live');

@@ -17,7 +17,8 @@ const FIELDS = [
   [57, 37, 46],
 ];
 
-export function createScene({ canvas, stage, atlas, onLost }) {
+/** `texts` holds each scene's text, which the prints keep clear of. */
+export function createScene({ canvas, stage, texts, atlas, onLost }) {
   const small = matchMedia('(max-width: 760px)').matches;
   const prints = createPrints(small ? 80 : 120);
   const renderer = createRenderer(canvas, prints, atlas);
@@ -25,8 +26,9 @@ export function createScene({ canvas, stage, atlas, onLost }) {
   const state = { mix: 0, scroll: 0 };
   const frame = { projection: null, view: null, time: 0, field: [0, 0, 0], scan: 0 };
   const motion = { time: 0, flow: 0, parted: 0 };
-  const view = { count: prints.length, total: 0, halfWidth: 1, halfHeight: 1, tall: false, path: [] };
+  const view = { count: prints.length, total: 0, halfWidth: 1, halfHeight: 1, tall: false, textTops: [], path: [] };
   const pointer = { x: 0, y: 0, targetX: 0, targetY: 0, active: false };
+  let sharperPhotos = null;
   let guestPicked = false;
   let destroyed = false;
 
@@ -39,6 +41,7 @@ export function createScene({ canvas, stage, atlas, onLost }) {
     view.halfHeight = Math.tan((FIELD_OF_VIEW * Math.PI) / 360) * CAMERA_DISTANCE;
     view.halfWidth = view.halfHeight * aspect;
     view.tall = aspect < 0.95;
+    view.textTops = texts.map((text) => distanceFromSceneTop(text) / clientHeight);
     view.path = ribbonPath(view);
   }
 
@@ -58,6 +61,7 @@ export function createScene({ canvas, stage, atlas, onLost }) {
     const measured = view.path.length > 0;
     if (destroyed || !measured) return;
     const { mix } = state;
+    if (sharperPhotos && Number.isInteger(mix)) usePhotos(); // between moves, so no move stutters
     const from = Math.min(FORMATIONS.length - 2, Math.floor(mix));
     const progress = mix - from;
 
@@ -123,7 +127,12 @@ export function createScene({ canvas, stage, atlas, onLost }) {
   }
 
   function sharpen(image) {
-    if (!destroyed) renderer.setPhotos(image);
+    sharperPhotos = image;
+  }
+
+  function usePhotos() {
+    renderer.setPhotos(sharperPhotos);
+    sharperPhotos = null;
   }
 
   function handleLost(event) {
@@ -133,7 +142,7 @@ export function createScene({ canvas, stage, atlas, onLost }) {
 
   canvas.addEventListener('webglcontextlost', handleLost);
   const resizeObserver = new ResizeObserver(layout);
-  resizeObserver.observe(stage);
+  for (const element of [stage, ...texts]) resizeObserver.observe(element);
   layout();
   pick('meera', false);
 
@@ -157,4 +166,8 @@ export function createScene({ canvas, stage, atlas, onLost }) {
       stage.style.backgroundColor = '';
     },
   };
+}
+
+function distanceFromSceneTop(text) {
+  return text.getBoundingClientRect().top - text.closest('.beat').getBoundingClientRect().top;
 }

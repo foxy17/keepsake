@@ -99,6 +99,9 @@
   background: none;
   pointer-events: none;
 }
+.paged .party {
+  touch-action: pan-x pinch-zoom;
+}
 .live .beat :is(a, label, input, button, code) {
   pointer-events: auto;
 }
