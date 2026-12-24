@@ -17,7 +17,8 @@ export async function startStory(signal) {
   const atlas = await loadImage(asset('atlas-preview.avif'));
   if (signal.aborted) return;
   const running = new AbortController();
-  const scene = createScene({ canvas, stage, atlas, onLost: () => running.abort() });
+  const texts = [$('.hero h1'), ...$$('.beat .copy')];
+  const scene = createScene({ canvas, stage, texts, atlas, onLost: () => running.abort() });
   signal.addEventListener('abort', () => running.abort(), { signal: running.signal });
 
   root.classList.add('live');

@@ -2,6 +2,11 @@ import { spacedPoints } from './curve.js';
 import { clamp, ease, lerp } from './math.js';
 
 const PATH_POINTS = 400;
+const PRINT_RATIO = 1.3;
+
+// On a tall screen, how far down each layout reaches at full size, as a share of the screen.
+const RIBBON_REACH = 0.45;
+const SPREAD_REACH = 0.48;
 
 // x and y are shares of half the screen, z is world units.
 const RIBBON_WIDE = [
@@ -29,9 +34,17 @@ const RIBBON_TALL = [
 ];
 
 /** One loop, like the bow in the logo, that leaves the headline clear. */
-export function ribbonPath({ halfWidth, halfHeight, tall }) {
-  const points = (tall ? RIBBON_TALL : RIBBON_WIDE).map(([x, y, z]) => [x * halfWidth, y * halfHeight, z]);
+export function ribbonPath(view) {
+  const { halfWidth, halfHeight, tall } = view;
+  const { fromTop } = roomAbove(view, 0, RIBBON_REACH);
+  const points = (tall ? RIBBON_TALL : RIBBON_WIDE).map(([x, y, z]) => [x * halfWidth, fromTop(y * halfHeight), z]);
   return spacedPoints(points, PATH_POINTS);
+}
+
+/** On a tall screen the text sits below the prints, so they shrink towards the top until they clear it. */
+function roomAbove({ halfHeight, tall, textTops }, scene, reach) {
+  const share = tall ? Math.min(1, textTops[scene] / reach) : 1;
+  return { share, fromTop: (y) => halfHeight - (halfHeight - y) * share };
 }
 
 /** The scenes in scroll order. Each returns where one print belongs. */
@@ -54,7 +67,7 @@ function ribbon(print, view, motion) {
     rx: Math.sin(time * 0.5 + seeds[4] * 6.3) * 0.4,
     ry: Math.sin(time * 0.4 + seeds[5] * 6.3) * 0.6,
     rz: (seeds[4] - 0.5) * 0.9 + Math.sin(time * 0.3 + index * 6) * 0.12,
-    scale: (view.tall ? 0.62 : 0.86) * ends,
+    scale: (view.tall ? 0.62 * roomAbove(view, 0, RIBBON_REACH).share : 0.86) * ends,
   };
   return lifted(pose, print, view, false);
 }
@@ -83,7 +96,7 @@ function handful(print, view) {
   return lifted(fallen, print, view, true);
 }
 
-function wallPlace({ index }, { halfWidth, halfHeight, tall, count }) {
+function wallPlace({ index }, { halfWidth, halfHeight, tall, count, textTops }) {
   const columns = tall ? 8 : 12;
   const column = index % columns;
   const row = Math.floor(index / columns);
@@ -91,7 +104,8 @@ function wallPlace({ index }, { halfWidth, halfHeight, tall, count }) {
   const size = step * 0.9;
   if (tall) {
     const y = halfHeight * 0.84 - row * step * 1.32;
-    return { x: (column - (columns - 1) / 2) * step, y, size, hidden: y < -halfHeight * 0.02 };
+    const text = halfHeight * (1 - 2 * textTops[1]);
+    return { x: (column - (columns - 1) / 2) * step, y, size, hidden: y - (size * PRINT_RATIO) / 2 < text };
   }
   const rows = Math.ceil(count / columns);
   return { x: halfWidth * 0.1 + column * step, y: ((rows - 1) / 2 - row) * step * 1.36, size, hidden: false };
@@ -104,17 +118,19 @@ function lifted(pose, print, view, large) {
   return blend(pose, target, ease(print.lift));
 }
 
-function spreadTall({ slot, seeds }, { halfWidth, halfHeight, total }, large) {
+function spreadTall({ slot, seeds }, view, large) {
+  const { halfWidth, halfHeight, total } = view;
+  const { share, fromTop } = roomAbove(view, large ? 3 : 2, SPREAD_REACH);
   const column = Math.floor(slot / 2) - (Math.ceil(total / 2) - 1) / 2;
   const row = slot % 2 ? 1 : -1;
   return {
     x: column * halfWidth * 0.56,
-    y: halfHeight * 0.44 - row * halfHeight * 0.17,
+    y: fromTop(halfHeight * (0.44 - row * 0.17)),
     z: 1 + slot * 0.04,
     rx: 0,
     ry: 0,
     rz: (seeds[0] - 0.5) * 0.22,
-    scale: Math.min(halfWidth * (large ? 0.62 : 0.56), halfHeight * 0.29),
+    scale: Math.min(halfWidth * (large ? 0.62 : 0.56), halfHeight * 0.29) * share,
   };
 }
 
