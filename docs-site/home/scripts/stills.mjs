@@ -23,7 +23,7 @@ async function run(guest, small) {
   const go = async (beat) => {
     await page.evaluate((b) => {
       const el = document.querySelector(`[data-beat="${b}"]`);
-      scrollTo({ top: el.offsetTop + innerHeight * 0.4, behavior: 'instant' });
+      scrollTo({ top: el.offsetTop, behavior: 'instant' });
     }, beat);
     await page.waitForTimeout(2200);
   };

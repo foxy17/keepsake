@@ -91,40 +91,68 @@ const tests = {
     await page.locator('[name=way][value=source]').tap();
     assert.ok(await page.locator('[data-panel=source]').isVisible());
     assert.ok(!(await page.locator('[data-panel=linux]').isVisible()));
-    await page.locator('.hero .command button').tap();
-    await page.waitForFunction(() => document.querySelector('.command-note').textContent);
+    assert.ok(!(await page.locator('.hero .command').isVisible()));
+    await page.locator('[data-panel=source] .command button').tap();
+    await page.waitForFunction(() => document.querySelector('[data-panel=source] .command-note').textContent);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
   },
-  async 'the photo story finishes a scene change by itself'() {
-    for (const viewport of [
-      { width: 1440, height: 900 },
-      { width: 436, height: 933 },
-    ]) {
-      const page = await open({ viewport });
+  async 'one swipe, wheel turn or key moves one scene'() {
+    for (const phone of [false, true]) {
+      const page = await open(
+        phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : undefined,
+      );
+      const session = await page.context().newCDPSession(page);
       await page.waitForSelector('html.live');
       await page.waitForTimeout(500);
-      const scroll = async (by) => {
-        await page.evaluate((d) => scrollBy({ top: d, behavior: 'instant' }), by);
-        await page.waitForTimeout(2200);
-        return page.evaluate(() => scrollY);
+      const lands = async (selector, what) => {
+        await page.waitForTimeout(1500);
+        const top = await page.evaluate((s) => document.querySelector(s).getBoundingClientRect().top, selector);
+        assert.ok(Math.abs(top) < 4, `${phone ? 'phone' : 'desktop'}, ${what}: ${selector} is at ${top}`);
       };
-      const top = (n) =>
-        page.evaluate(
-          (i) => Math.round(document.querySelector(`[data-beat="${i}"]`).getBoundingClientRect().top + scrollY),
-          n,
-        );
-      const h = viewport.height,
-        near = (a, b, what) => assert.ok(Math.abs(a - b) < 4, `${what}: ${a}, expected ${b}`);
-      near(await scroll(h * 0.08), h * 0.08, 'a small nudge stays put');
-      near(await scroll(h * 0.25), await top(1), 'forward from the opening');
-      near(await scroll(h * 0.4), (await top(1)) + h * 0.4, 'a resting scene is left alone');
-      near(await scroll(h * 0.9), await top(2), 'forward to the selfie');
-      near(await scroll(-h * 0.4), (await top(1)) + h * 0.9, 'back to the folder');
-      await page.evaluate((y) => scrollTo({ top: y, behavior: 'instant' }), await top(3));
-      await page.waitForTimeout(400);
-      const end = await scroll(h * 1.4),
-        kept = (await top(3)) + h * 1.4;
-      near(end, kept, 'leaving the story is free');
+      const swipe = async (direction) => {
+        const y = (i) => 420 - direction * i * 20;
+        const touch = (type, i) =>
+          session.send('Input.dispatchTouchEvent', {
+            type,
+            touchPoints: type === 'touchEnd' ? [] : [{ x: 200, y: y(i) }],
+          });
+        await touch('touchStart', 0);
+        for (let i = 1; i <= 8; i++) await touch('touchMove', i);
+        await touch('touchEnd');
+      };
+      // A trackpad flick: a burst, then a fading tail.
+      const flick = async (direction) => {
+        await page.mouse.move(400, 400);
+        for (let size = 90; size > 2; size *= 0.93) {
+          await page.mouse.wheel(0, direction * size);
+          await page.waitForTimeout(16);
+        }
+      };
+      const go = phone ? swipe : flick;
+      await go(1);
+      await lands('[data-beat="1"]', 'forward once');
+      await go(1);
+      await lands('[data-beat="2"]', 'forward twice');
+      await go(-1);
+      await lands('[data-beat="1"]', 'back once');
+      await go(1);
+      await lands('[data-beat="2"]', 'forward again');
+      await go(1);
+      await lands('[data-beat="3"]', 'the last scene');
+      await go(1);
+      await lands('.share', 'out of the story');
+      const before = await page.evaluate(() => scrollY);
+      await go(1);
+      await page.waitForTimeout(1200);
+      assert.ok((await page.evaluate(() => scrollY)) > before + 60, 'the rest of the page scrolls freely');
+      if (!phone) {
+        await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+        await page.waitForTimeout(300);
+        await page.keyboard.press('PageDown');
+        await lands('[data-beat="1"]', 'Page Down');
+        await page.evaluate(() => scrollBy({ top: innerHeight * 0.3, behavior: 'instant' }));
+        await lands('[data-beat="1"]', 'a stop between scenes settles');
+      }
       assert.deepEqual(page.problems, []);
     }
   },

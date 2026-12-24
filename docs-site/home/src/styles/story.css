@@ -103,12 +103,8 @@
   pointer-events: auto;
 }
 .live .beat:not(.hero) {
-  min-height: 190vh;
-  margin-top: 50vh;
-}
-.live .beat:not(.hero) .inner {
-  position: sticky;
-  top: 0;
+  min-height: 100vh;
+  margin-top: 20vh;
 }
 .live .hero {
   min-height: 100vh;

@@ -106,13 +106,6 @@
   td {
     white-space: nowrap;
   }
-  .hero .command {
-    margin-bottom: 6px;
-  }
-  .hero .command code {
-    padding: 11px 14px;
-    font-size: 14px;
-  }
   .hero .btn {
     min-height: 50px;
     padding-inline: 1em;

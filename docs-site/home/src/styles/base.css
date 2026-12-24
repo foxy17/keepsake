@@ -165,9 +165,10 @@ input {
 .touch {
   display: none;
 }
-/* The app runs on a computer, so phones and tablets get the guide instead of a download. */
+/* The app runs on a computer, so phones and tablets get the guide instead of a download or a command. */
 @media (max-width: 640px), (hover: none) and (pointer: coarse) {
-  .desk {
+  .desk,
+  .hero .command {
     display: none;
   }
   .touch {

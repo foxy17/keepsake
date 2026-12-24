@@ -1,14 +1,31 @@
 # Pull-request and branch checks: web builds, Rust fmt/Clippy, the Windows
 # (DirectML) release build and package, and the Linux Docker image build. Nothing is published.
 # release.yml also calls this workflow before it publishes a version.
+# Changes to the website alone skip it: guides.yml checks those. The installer is tested here.
 name: CI
 
 on:
   pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!docs-site/**"
+      - "docs-site/landing/install.sh"
+      - "!mkdocs.yml"
+      - "!scripts/build-wiki.py"
+      - "!.github/workflows/guides.yml"
   push:
     branches:
       - main
       - "feat/**"
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!docs-site/**"
+      - "docs-site/landing/install.sh"
+      - "!mkdocs.yml"
+      - "!scripts/build-wiki.py"
+      - "!.github/workflows/guides.yml"
   workflow_call:
     inputs:
       release_version:

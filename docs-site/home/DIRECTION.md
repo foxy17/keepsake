@@ -10,7 +10,7 @@ The home page. MkDocs adds the built page, the guides, and the Features and Open
 - **Colour**: kumkum red `#a3222e`, butter `#ffdf8d`, pink `#f7abb0`, plum `#39252e`, paper `#fff6e6`. Each beat owns one full field of colour.
 - **Sequence**: hero with the install line, one folder, a selfie, their photos, the kinds of share link, benchmarks, where data lives, the dashboard, questions, install, walk home, footer.
 - **Honesty**: numbers come from `docs/eval-baseline.md`. Face boxes come from a real Keepsake 0.4.8 run on these photos. Guests are assigned by hand, because at the default threshold the matcher confuses these generated faces.
-- **Motion**: scroll moves the same prints from ribbon to album wall to one guest's handful. Headings arrive word by word. Between two scenes of the story, the page finishes the move once a visitor is 12% of the way and lets go (`src/story/autoscroll.js`). Nothing else moves unasked.
+- **Motion**: scroll moves the same prints from ribbon to album wall to one guest's handful. Headings arrive word by word. In the story, one swipe, wheel turn or key press moves one scene, and the rest of the page scrolls freely (`src/story/paging.js`). Nothing else moves unasked.
 - **Smooth scroll**: Lenis. Locomotive Scroll 5 wraps Lenis and adds its own in-view layer, which would duplicate ScrollTrigger.
 - **WebGL**: yes, through a small renderer of our own (`src/story/renderer.js`), because Three.js was most of the page's script. 120 prints change formation in depth, which DOM elements cannot do smoothly. The canvas draws the prints and nothing else.
 - **Fallback**: without JavaScript, WebGL or motion, still renders of the same formations take the canvas's place.
