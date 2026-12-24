@@ -1,0 +1,176 @@
+:root {
+  color-scheme: light;
+  --red: #a3222e;
+  --butter: #ffdf8d;
+  --pink: #f7abb0;
+  --plum: #39252e;
+  --paper: #fff6e6;
+  --gutter: clamp(20px, 4.4vw, 72px);
+  --display: 'Rozha One', 'Bodoni MT', Didot, serif;
+  --mono: 'Spline Sans Mono', ui-monospace, Consolas, monospace;
+  --out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html {
+  scroll-padding-top: 90px;
+  -webkit-text-size-adjust: 100%;
+}
+html.lenis {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+body {
+  margin: 0;
+  background: var(--red);
+  color: var(--plum);
+  font:
+    400 clamp(18px, 1.25vw, 20px)/1.5 'Anek Latin',
+    'Segoe UI',
+    sans-serif;
+}
+h1,
+h2,
+h3,
+p,
+ol,
+fieldset,
+legend {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+h1,
+h2 {
+  font-family: var(--display);
+  font-weight: 400;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(54px, 7.7vw, 136px);
+  line-height: 0.9;
+  letter-spacing: -0.015em;
+}
+h2 {
+  font-size: clamp(46px, 6.4vw, 108px);
+  line-height: 0.93;
+  letter-spacing: -0.012em;
+}
+h3 {
+  font-weight: 700;
+  font-stretch: 88%;
+  font-size: clamp(27px, 2.5vw, 40px);
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+}
+p {
+  max-width: 34em;
+  text-wrap: pretty;
+}
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #0002;
+}
+a {
+  color: inherit;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 0.07em;
+}
+a:hover {
+  text-decoration-thickness: 0.14em;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 4px;
+  border-radius: 3px;
+}
+::selection {
+  background: var(--plum);
+  color: var(--butter);
+}
+.icon {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+}
+.brand img {
+  background: none;
+}
+.sr,
+.skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip:focus {
+  position: fixed;
+  z-index: 30;
+  top: 12px;
+  left: 12px;
+  padding: 12px 18px;
+  background: var(--paper);
+  color: var(--plum);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  min-height: 56px;
+  padding: 0.5em 1.35em 0.42em;
+  background: var(--butter);
+  color: var(--plum);
+  font-weight: 700;
+  font-stretch: 92%;
+  font-size: 1.06em;
+  line-height: 1.15;
+  text-decoration: none;
+  border-radius: 3px;
+  transition:
+    background 0.2s,
+    transform 0.25s var(--out);
+}
+.btn:hover {
+  background: var(--paper);
+  transform: rotate(-1.2deg);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.text-link {
+  display: inline-block;
+  padding: 14px 0;
+  font-weight: 600;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+}
+.touch {
+  display: none;
+}
+/* The app runs on a computer, so phones and tablets get the guide instead of a download. */
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .desk {
+    display: none;
+  }
+  .touch {
+    display: inline-flex;
+  }
+}

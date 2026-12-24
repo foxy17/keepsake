@@ -20,7 +20,7 @@
 .entry { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(20px, 3vw, 40px); align-items: center; margin-block: 6px; }
 .entry-set { display: grid; gap: 20px; }
 .entry-form { border: 2px solid var(--night); border-radius: 8px; background: var(--cream); padding: 20px; display: grid; gap: 13px; align-content: center; min-height: 330px; }
-.entry-form b { font: 800 25px/1.1 Fraunces, Georgia, serif; }
+.entry-form b { font: 400 25px/1.1 'Rozha One', Didot, serif; }
 .entry-form p { font-size: 14px; font-weight: 600; line-height: 1.4; }
 .entry-form p.fresh { animation: pop .35s var(--pop); }
 .entry-form i { display: block; height: 34px; margin-top: 4px; border: 2px solid var(--night); border-radius: 5px; background: var(--paper); }
@@ -60,8 +60,8 @@
 
 /* QR card */
 .scan { position: relative; height: 330px; display: grid; justify-items: center; align-items: start; overflow: hidden; margin: 4px calc(-1 * clamp(20px, 2.2vw, 30px)) 0; }
-.card { width: 214px; margin-top: 10px; padding: 16px 16px 14px; display: grid; gap: 8px; justify-items: center; background: var(--paper); color: var(--night); border: 3px solid var(--night); border-radius: 6px; box-shadow: 6px 6px 0 var(--night); transform: rotate(-3deg); transition: transform .5s cubic-bezier(.3, 1.2, .5, 1); }
-.card b { font: 800 23px/1.1 Fraunces, Georgia, serif; }
+.card { width: 214px; margin-top: 10px; padding: 16px 16px 14px; display: grid; gap: 8px; justify-items: center; background: var(--paper); color: var(--night); border: 3px solid var(--night); border-radius: 6px; transform: rotate(-3deg); transition: transform .5s cubic-bezier(.3, 1.2, .5, 1); box-shadow: none; border-width: 0; }
+.card b { font: 400 23px/1.1 'Rozha One', Didot, serif; }
 .card svg { width: 100%; }
 .card span { font-size: 14px; font-weight: 600; }
 .scan[data-on=true] .card { transform: translate(-19%, 0) rotate(-6deg) scale(.86); }
@@ -69,7 +69,7 @@
 .handset { background-clip: content-box, border-box; box-shadow: inset 0 0 0 8px var(--night); }
 .scan[data-on=true] .handset { transform: translate(4%, 0) rotate(5deg); visibility: visible; transition-delay: 0s; }
 .handset img { width: 100%; height: 128px; object-fit: cover; object-position: 50% 24%; border-radius: 15px 15px 0 0; }
-.handset b { display: block; padding: 11px 10px 9px; font: 800 18px/1.1 Fraunces, Georgia, serif; }
+.handset b { display: block; padding: 11px 10px 9px; font: 400 18px/1.1 'Rozha One', Didot, serif; }
 .handset span { display: inline-block; margin-left: 10px; padding: 6px 11px; border-radius: 5px; background: var(--red); color: #fff; font-size: 13px; font-weight: 700; }
 
 /* Sorted exports */
@@ -89,7 +89,7 @@
 
 /* Domain */
 .domain { display: grid; gap: 6px; }
-.domain input, .nudge textarea { width: 100%; font: 600 17px/1.45 'DM Sans', system-ui, sans-serif; color: var(--night); background: var(--cream); border: 2px solid var(--night); border-radius: 6px; padding: 11px 13px; }
+.domain input, .nudge textarea { width: 100%; font: 600 17px/1.45 'Anek Latin', 'Segoe UI', sans-serif; color: var(--night); background: var(--cream); border: 2px solid var(--night); border-radius: 6px; padding: 11px 13px; }
 .addresses li { padding: 13px 0; border-top: 2px solid var(--night); overflow-wrap: anywhere; line-height: 1.4; }
 .addresses li:first-child { border-top: 0; }
 .addresses b { display: block; }

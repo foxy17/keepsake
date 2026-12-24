@@ -2,7 +2,7 @@ site_name: Keepsake guides
 site_url: https://foxy17.github.io/keepsake/
 repo_url: https://github.com/foxy17/keepsake
 edit_uri: edit/main/docs/
-# docs-site/landing is the home page. The hook publishes docs/index.md at /guide/.
+# docs-site/home is the home page. The hook publishes docs/index.md at /guide/.
 theme:
   name: null
   custom_dir: docs-site/theme

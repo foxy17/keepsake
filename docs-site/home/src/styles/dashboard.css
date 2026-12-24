@@ -1,0 +1,107 @@
+/* Host */
+.host {
+  background: var(--paper);
+  padding: clamp(90px, 12vw, 190px) var(--gutter);
+}
+.host-head {
+  display: grid;
+  grid-template-columns: 1.7fr 1fr;
+  gap: 24px 6vw;
+  align-items: end;
+  margin-bottom: clamp(48px, 8vw, 120px);
+}
+.host-head h2 {
+  color: var(--red);
+}
+.host-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 7vw;
+}
+.host-frame {
+  display: none;
+}
+.host-list article {
+  padding: 34px 0;
+  border-top: 2px solid var(--plum);
+}
+.host-list article p {
+  margin: 12px 0 24px;
+}
+.host-list img {
+  width: min(100%, 420px);
+}
+.host-list .wide img {
+  width: 100%;
+}
+@media (max-width: 860px) {
+  .host-body {
+    display: block;
+  }
+  .host-head {
+    grid-template-columns: 1fr;
+  }
+}
+@media (min-width: 861px) {
+  .host-body:not(.is-live) {
+    display: block;
+  }
+  .is-live .host-frame {
+    display: grid;
+    place-items: center;
+    position: sticky;
+    top: 9vh;
+    height: 82vh;
+    background: var(--red);
+    overflow: hidden;
+  }
+  .is-live .host-frame img {
+    grid-area: 1 / 1;
+    max-width: 78%;
+    max-height: 86%;
+    width: auto;
+    border-radius: 10px;
+    transform: translateY(108%) rotate(5deg);
+    visibility: hidden;
+    transition:
+      transform 0.7s var(--out),
+      visibility 0s 0.7s;
+  }
+  .is-live .host-frame img.past {
+    transform: translateY(-108%) rotate(-5deg);
+  }
+  .is-live .host-frame img.on {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.7s var(--out);
+  }
+  .is-live .host-frame img.wide {
+    max-width: 92%;
+  }
+  .is-live .host-list article {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 58vh;
+    border: 0;
+    padding: 0;
+    opacity: 0.5;
+    transition: opacity 0.35s;
+  }
+  .is-live .host-list article.on {
+    opacity: 1;
+  }
+  .is-live .host-list h3 {
+    font-size: clamp(34px, 3.7vw, 62px);
+  }
+  .is-live .host-list article p {
+    margin-bottom: 0;
+    font-size: 1.1em;
+  }
+  .is-live .host-list article img {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+}

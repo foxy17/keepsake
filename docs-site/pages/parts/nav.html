@@ -1,7 +1,6 @@
 <nav aria-label="Main">
-  <a class="brand" href="{{ root or './' }}"><img src="{{ root }}img/mark.svg" alt="" width="40" height="40">Keepsake</a>
+  <a class="brand" href="{{ root or './' }}"><img src="{{ root }}img/mark.svg" alt="" width="38" height="38">Keepsake</a>
   <span class="links">
-    {%- for name, path in [('Features', 'features/'), ('Open source', 'open-source/'), ('FAQ', 'guide/faq/'), ('Guides', 'guide/')] %}<a href="{{ root }}{{ path }}"{% if path == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor -%}
+    {%- for name, path in [('Features', 'features/'), ('Open source', 'open-source/'), ('Benchmarks', '#how'), ('Install', '#setup'), ('Docs', 'guide/')] %}<a href="{{ root }}{{ path }}"{% if path == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor -%}
     <a href="https://github.com/foxy17/keepsake">GitHub</a></span>
-  <a class="btn small get-app" href="https://github.com/foxy17/keepsake/releases/latest">Download</a>
 </nav>

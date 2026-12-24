@@ -98,10 +98,11 @@ Download coverage reports from the Tests workflow run.
    choose `main`, and run it. Confirm that both **build** and **publish** succeeded.
 4. Follow the published URL in the workflow summary. Check the home page and `/keepsake/llms.txt`.
 
-The home, Features and Open source pages are in `docs-site/pages`, with their styles, scripts and pictures in `docs-site/landing`. The guides theme is in `docs-site/theme`. `docs/index.md` is published at `/keepsake/guide/`.
+The home page is a small Vite project in `docs-site/home`. The Features and Open source pages are in `docs-site/pages`, with their styles, scripts and pictures in `docs-site/landing`. The guides theme is in `docs-site/theme`. `docs/index.md` is published at `/keepsake/guide/`.
 
 To preview changes locally, install `mkdocs==1.6.1` in a Python virtual environment
-and run `python -m mkdocs serve` from the repository root.
+and Node.js 22.12 or later. Run `npm ci` and `npm run build` in `docs-site/home`, then
+`python -m mkdocs serve` from the repository root.
 See [GitHub's publishing source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## Update the GitHub wiki

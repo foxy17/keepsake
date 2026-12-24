@@ -1,0 +1,135 @@
+@media (max-width: 860px) {
+  .how-head,
+  .share-head,
+  .questions,
+  footer {
+    grid-template-columns: 1fr;
+  }
+  .spec {
+    grid-template-columns: 1fr 1fr;
+  }
+  .home {
+    padding-top: 0;
+  }
+  .home picture {
+    position: static;
+    width: calc(100% + 2 * var(--gutter));
+    margin: 0 calc(-1 * var(--gutter)) 36px;
+  }
+  .home picture img {
+    height: 74vw;
+  }
+  .home picture::after {
+    display: none;
+  }
+  .home-copy {
+    width: 100%;
+  }
+}
+@media (max-width: 860px), (max-aspect-ratio: 19/20) {
+  .hero .inner {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: 18px;
+    padding-top: 45vh;
+    padding-bottom: 22px;
+  }
+  .hero-copy,
+  .copy {
+    width: 100%;
+  }
+  .hero .lead {
+    margin: 14px 0 12px;
+    font-size: 1em;
+    line-height: 1.4;
+  }
+  .copy {
+    align-self: flex-start;
+  }
+  .beat:not(.hero) .inner {
+    padding-top: 55vh;
+  }
+  .copy p {
+    margin-top: 16px;
+    font-size: 1.05em;
+  }
+  .beat h2 {
+    font-size: clamp(44px, 12.4vw, 90px);
+  }
+  .selfie {
+    width: 92px;
+    margin-bottom: 16px;
+  }
+  .picker {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 16px;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+  }
+  .picker legend {
+    float: left;
+    width: auto;
+  }
+  .picker > div {
+    grid-area: 1 / 2 / 3;
+    margin: 0;
+    gap: 10px;
+    text-align: center;
+  }
+  .picker img {
+    width: 54px;
+    border-width: 3px;
+  }
+  .picker span {
+    font-size: 15px;
+    margin-top: 4px;
+  }
+  .found {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.3;
+  }
+}
+@media (max-width: 560px) {
+  .spec {
+    grid-template-columns: 1fr;
+    gap: 26px;
+  }
+  th,
+  td {
+    padding-right: 14px;
+    white-space: normal;
+  }
+  td {
+    white-space: nowrap;
+  }
+  .hero .command {
+    margin-bottom: 6px;
+  }
+  .hero .command code {
+    padding: 11px 14px;
+    font-size: 14px;
+  }
+  .hero .btn {
+    min-height: 50px;
+    padding-inline: 1em;
+  }
+  .hero .actions {
+    gap: 0 20px;
+  }
+}
+@media (max-width: 860px) {
+  h1 {
+    font-size: clamp(44px, 13.2vw, 104px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition: none !important;
+  }
+}

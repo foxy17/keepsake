@@ -74,17 +74,6 @@
     highlight();
   }
 
-  // Measure the final line so the hand-drawn stroke follows balanced titles.
-  const title = document.querySelector('article h1');
-  const line = document.createRange();
-  line.selectNodeContents(title);
-  const underline = () => {
-    const last = [...line.getClientRects()].at(-1);
-    if (last) title.style.backgroundSize = `${last.width}px 11px`;
-  };
-  new ResizeObserver(underline).observe(title);
-  document.fonts.ready.then(underline);
-
   const scrollers = document.querySelectorAll('article .frame, article pre');
   const measure = (box) => {
     const wide = box.scrollWidth > box.clientWidth;
@@ -97,7 +86,7 @@
   scrollers.forEach((box) => {
     const note = document.createElement('div');
     note.className = 'scroll-note';
-    note.innerHTML = '<span>Scroll sideways →</span>';
+    note.innerHTML = '<span>Scroll sideways for the rest</span>';
     box.before(note);
     if (box.matches('pre') && navigator.clipboard) {
       const button = document.createElement('button');

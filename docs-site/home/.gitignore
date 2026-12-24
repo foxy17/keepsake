@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.venv/
+# Full-size generated photos. The page uses the copies in public/img.
+originals/
