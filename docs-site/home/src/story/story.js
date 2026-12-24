@@ -2,6 +2,8 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { $, $$, asset } from '../dom.js';
 import { connectScene } from '../ui/picker.js';
+import { loadImage } from './images.js';
+import { createScene } from './scene.js';
 
 const root = document.documentElement;
 const MAX_FRAME_SECONDS = 0.05;
@@ -12,34 +14,28 @@ export async function startStory(signal) {
   const canvas = document.createElement('canvas');
   $('canvas', stage).replaceWith(canvas);
 
-  const { createScene } = await import('./scene.js');
+  const atlas = await loadImage(asset('atlas-preview.avif'));
   if (signal.aborted) return;
-  const size = matchMedia('(max-width: 760px)').matches ? 'small' : 'large';
-  const scene = await createScene({ canvas, stage, atlas: asset(`atlas-${size}.webp`), onLost: () => running.abort() });
-  if (signal.aborted) {
-    scene.destroy();
-    return;
-  }
-
   const running = new AbortController();
+  const scene = createScene({ canvas, stage, atlas, onLost: () => running.abort() });
   signal.addEventListener('abort', () => running.abort(), { signal: running.signal });
 
-  const stillWasVisible = getComputedStyle($('.hero .still')).opacity > 0;
   root.classList.add('live');
   connectScene(scene);
   const undoScroll = followScroll(scene);
   const stopDrawing = draw(scene, stage);
   followPointer(scene, running.signal);
 
-  if (stillWasVisible) scene.state.intro = 1;
-  else gsap.to(scene.state, { intro: 1, duration: 2.6, ease: 'power2.out' });
+  const size = matchMedia('(max-width: 760px)').matches ? 'small' : 'large';
+  loadImage(asset(`atlas-${size}.avif`))
+    .then(scene.sharpen)
+    .catch(() => {}); // the preview photos stay
 
   running.signal.addEventListener('abort', () => {
     stopDrawing();
     undoScroll();
-    gsap.killTweensOf(scene.state);
     scene.destroy();
-    root.classList.remove('live', 'motion');
+    root.classList.remove('live');
     connectScene(null);
     ScrollTrigger.refresh();
   });

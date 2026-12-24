@@ -19,7 +19,8 @@ CAST = [
 CROWD_SHEETS = ["crowd-one", "crowd-two", "crowd-three"]
 SELFIES = ["meera", "kabir", "riya"]
 SCENES = ["home", "walk"]
-ATLAS_CELLS = {"large": (384, 512), "small": (240, 320)}
+# Cell size and quality. The page starts on the preview, then swaps in the sheet that fits the screen.
+ATLASES = {"preview": ((144, 192), 35), "small": ((240, 320), 50), "large": ((384, 512), 50)}
 ATLAS_GRID = (8, 4)
 SHEET_GRID = (3, 2)
 SHEET_RULE = 9  # pixels trimmed so the white lines between photos never show
@@ -59,8 +60,8 @@ def pack_atlas(photos, cell):
 def main():
     cast = {name: load(name) for name in CAST}
     crowd = [photo for name in CROWD_SHEETS for photo in split_sheet(load(name))]
-    for label, cell in ATLAS_CELLS.items():
-        save(pack_atlas([*cast.values(), *crowd], cell), f"atlas-{label}")
+    for label, (cell, quality) in ATLASES.items():
+        pack_atlas([*cast.values(), *crowd], cell).save(OUT / f"atlas-{label}.avif", quality=quality, speed=2)
     for name, photo in cast.items():
         save(ImageOps.fit(photo, (540, 720), Image.LANCZOS), name)
     for name in SELFIES:

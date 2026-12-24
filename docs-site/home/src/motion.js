@@ -19,7 +19,6 @@ export function setUpMotion() {
     refreshAfterLoading(signal);
     finishSceneChanges(lenis, signal);
     startStory(signal).catch((error) => {
-      document.documentElement.classList.remove('motion');
       console.warn('Showing still photos instead of the 3D scene:', error.message);
     });
 

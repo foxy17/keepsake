@@ -12,7 +12,7 @@ The home page. MkDocs adds the built page, the guides, and the Features and Open
 - **Honesty**: numbers come from `docs/eval-baseline.md`. Face boxes come from a real Keepsake 0.4.8 run on these photos. Guests are assigned by hand, because at the default threshold the matcher confuses these generated faces.
 - **Motion**: scroll moves the same prints from ribbon to album wall to one guest's handful. Headings arrive word by word. Between two scenes of the story, the page finishes the move once a visitor is 12% of the way and lets go (`src/story/autoscroll.js`). Nothing else moves unasked.
 - **Smooth scroll**: Lenis. Locomotive Scroll 5 wraps Lenis and adds its own in-view layer, which would duplicate ScrollTrigger.
-- **Three.js**: yes. 120 prints change formation in depth, which DOM elements cannot do smoothly. The canvas draws the prints and nothing else.
+- **WebGL**: yes, through a small renderer of our own (`src/story/renderer.js`), because Three.js was most of the page's script. 120 prints change formation in depth, which DOM elements cannot do smoothly. The canvas draws the prints and nothing else.
 - **Fallback**: without JavaScript, WebGL or motion, still renders of the same formations take the canvas's place.
 
 ## Assets

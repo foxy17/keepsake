@@ -1,4 +1,4 @@
-import { CatmullRomCurve3, Vector3 } from 'three';
+import { spacedPoints } from './curve.js';
 import { clamp, ease, lerp } from './math.js';
 
 const PATH_POINTS = 400;
@@ -30,8 +30,8 @@ const RIBBON_TALL = [
 
 /** One loop, like the bow in the logo, that leaves the headline clear. */
 export function ribbonPath({ halfWidth, halfHeight, tall }) {
-  const points = (tall ? RIBBON_TALL : RIBBON_WIDE).map(([x, y, z]) => new Vector3(x * halfWidth, y * halfHeight, z));
-  return new CatmullRomCurve3(points, false, 'centripetal').getSpacedPoints(PATH_POINTS - 1);
+  const points = (tall ? RIBBON_TALL : RIBBON_WIDE).map(([x, y, z]) => [x * halfWidth, y * halfHeight, z]);
+  return spacedPoints(points, PATH_POINTS);
 }
 
 /** The scenes in scroll order. Each returns where one print belongs. */
@@ -45,7 +45,6 @@ function ribbon(print, view, motion) {
   const from = view.path[Math.floor(at)];
   const to = view.path[Math.min(Math.floor(at) + 1, PATH_POINTS - 1)];
   const thickness = view.tall ? 0.55 : 0.7;
-  const entrance = ease(clamp(motion.intro * 2.2 - (1 - along) * 1.2));
   const ends = clamp(along * 14) * clamp((1 - along) * 14);
 
   const pose = {
@@ -55,7 +54,7 @@ function ribbon(print, view, motion) {
     rx: Math.sin(time * 0.5 + seeds[4] * 6.3) * 0.4,
     ry: Math.sin(time * 0.4 + seeds[5] * 6.3) * 0.6,
     rz: (seeds[4] - 0.5) * 0.9 + Math.sin(time * 0.3 + index * 6) * 0.12,
-    scale: (view.tall ? 0.62 : 0.86) * entrance * ends,
+    scale: (view.tall ? 0.62 : 0.86) * ends,
   };
   return lifted(pose, print, view, false);
 }
