@@ -19,4 +19,18 @@ const icons = {
   },
 };
 
-export default defineConfig({ base: './', plugins: [icons], build: { chunkSizeWarningLimit: 700 } });
+// Styles go inside the page, so the first paint waits for one download instead of four.
+const inlineStyles = {
+  name: 'inline-styles',
+  transformIndexHtml: {
+    order: 'post',
+    handler: (html, { bundle }) =>
+      bundle &&
+      html.replace(/<link rel="stylesheet"[^>]* href="\.\/([^"]+)"[^>]*>/g, (_, path) => {
+        const css = bundle[path]?.source ?? readFileSync(new URL(`./public/${path}`, import.meta.url), 'utf8');
+        return `<style>${css}</style>`;
+      }),
+  },
+};
+
+export default defineConfig({ base: './', plugins: [icons, inlineStyles] });

@@ -1,8 +1,9 @@
-import { LinearMipmapLinearFilter, PerspectiveCamera, Scene, TextureLoader, WebGLRenderer } from 'three';
 import { blend, FORMATIONS, ribbonPath } from './formations.js';
 import { clamp, ease, lerp } from './math.js';
+import { lookAtCentre, perspective } from './matrix.js';
 import { GUESTS } from './photos.js';
-import { createPrintMesh, createPrints } from './prints.js';
+import { createPrints } from './prints.js';
+import { createRenderer } from './renderer.js';
 
 const CAMERA_DISTANCE = 12;
 const FIELD_OF_VIEW = 35;
@@ -16,19 +17,14 @@ const FIELDS = [
   [57, 37, 46],
 ];
 
-export async function createScene({ canvas, stage, atlas, onLost }) {
-  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
-  const texture = await loadAtlas(renderer, atlas);
+export function createScene({ canvas, stage, atlas, onLost }) {
   const small = matchMedia('(max-width: 760px)').matches;
   const prints = createPrints(small ? 80 : 120);
-  const printMesh = createPrintMesh(prints, texture);
-  const { uniforms } = printMesh;
-  const scene = new Scene().add(printMesh.mesh);
-  const camera = new PerspectiveCamera(FIELD_OF_VIEW, 1, 0.1, 60);
-  camera.position.z = CAMERA_DISTANCE;
+  const renderer = createRenderer(canvas, prints, atlas);
 
-  const state = { mix: 0, intro: 0, scroll: 0 };
-  const motion = { time: 0, flow: 0, intro: 0, parted: 0 };
+  const state = { mix: 0, scroll: 0 };
+  const frame = { projection: null, view: null, time: 0, field: [0, 0, 0], scan: 0 };
+  const motion = { time: 0, flow: 0, parted: 0 };
   const view = { count: prints.length, total: 0, halfWidth: 1, halfHeight: 1, tall: false, path: [] };
   const pointer = { x: 0, y: 0, targetX: 0, targetY: 0, active: false };
   let guestPicked = false;
@@ -37,13 +33,12 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
   function layout() {
     const { clientWidth, clientHeight } = stage;
     if (!clientWidth || !clientHeight) return;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, small ? 1.5 : 1.75));
-    renderer.setSize(clientWidth, clientHeight, false);
-    camera.aspect = clientWidth / clientHeight;
-    camera.updateProjectionMatrix();
+    const aspect = clientWidth / clientHeight;
+    renderer.resize(clientWidth, clientHeight, Math.min(devicePixelRatio, small ? 1.5 : 1.75));
+    frame.projection = perspective(FIELD_OF_VIEW, aspect, 0.1, 60);
     view.halfHeight = Math.tan((FIELD_OF_VIEW * Math.PI) / 360) * CAMERA_DISTANCE;
-    view.halfWidth = view.halfHeight * camera.aspect;
-    view.tall = camera.aspect < 0.95;
+    view.halfWidth = view.halfHeight * aspect;
+    view.tall = aspect < 0.95;
     view.path = ribbonPath(view);
   }
 
@@ -54,7 +49,7 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
       const slot = photos.findIndex((photo) => photo.name === print.photo);
       print.chosen = slot >= 0;
       if (print.chosen) print.slot = slot;
-      printMesh.setFace(print.index, print.chosen ? photos[slot].face : NO_FACE);
+      renderer.setFace(print.index, print.chosen ? photos[slot].face : NO_FACE);
     }
     if (now) guestPicked = true;
   }
@@ -66,11 +61,10 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
     const from = Math.min(FORMATIONS.length - 2, Math.floor(mix));
     const progress = mix - from;
 
-    motion.time = uniforms.uTime.value = time;
-    motion.intro = state.intro;
+    motion.time = frame.time = time;
     motion.parted += ((guestPicked ? 1 : 0) - motion.parted) * Math.min(1, seconds * 3);
     if (mix < 1) motion.flow = (motion.flow + seconds * 0.011) % 1;
-    uniforms.uScan.value = ease(clamp((mix - 1.6) * 2.5)) * (1 - ease(clamp((mix - 2) * 3)));
+    frame.scan = ease(clamp((mix - 1.6) * 2.5)) * (1 - ease(clamp((mix - 2) * 3)));
 
     moveCamera(seconds);
     const showChosen = guestPicked || mix > 1.02;
@@ -79,16 +73,14 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
       placePrint(print, from, progress);
     }
     paintField(from, progress);
-    renderer.render(scene, camera);
+    renderer.draw(frame);
   }
 
   function moveCamera(seconds) {
     const follow = Math.min(1, seconds * 4);
     pointer.x += (pointer.targetX - pointer.x) * follow;
     pointer.y += (pointer.targetY - pointer.y) * follow;
-    camera.position.x = pointer.x * 0.35;
-    camera.position.y = -pointer.y * 0.25;
-    camera.lookAt(0, 0, 0);
+    frame.view = lookAtCentre([pointer.x * 0.35, -pointer.y * 0.25, CAMERA_DISTANCE]);
   }
 
   function placePrint(print, from, progress) {
@@ -111,8 +103,8 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
     const dimBeforeWall = state.mix < 1 ? 0.6 * motion.parted * (1 - state.mix) : 0;
     const dim = Math.max(dimBeforeWall, clamp(state.mix - 1) * 0.74, depth);
     const bend = onRibbon ? lerp(0.55, 0.06, Math.max(moved, ease(lift))) : 0.06;
-    printMesh.setLook(index, dim * crowd, bend);
-    printMesh.setPose(index, leanFromPointer(pose));
+    renderer.setLook(index, dim * crowd, bend);
+    renderer.setPose(index, leanFromPointer(pose));
   }
 
   function leanFromPointer(pose) {
@@ -126,8 +118,12 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
   function paintField(from, progress) {
     const t = ease(clamp((progress - 0.25) * 2));
     const colour = FIELDS[from].map((channel, i) => Math.round(lerp(channel, FIELDS[from + 1][i], t)));
-    uniforms.uField.value.fromArray(colour).divideScalar(255);
+    frame.field = colour.map((channel) => channel / 255);
     stage.style.backgroundColor = `rgb(${colour})`;
+  }
+
+  function sharpen(image) {
+    if (!destroyed) renderer.setPhotos(image);
   }
 
   function handleLost(event) {
@@ -145,6 +141,7 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
     state,
     render,
     pick,
+    sharpen,
     point(x, y) {
       Object.assign(pointer, { targetX: x, targetY: y, active: true });
     },
@@ -156,22 +153,8 @@ export async function createScene({ canvas, stage, atlas, onLost }) {
       destroyed = true;
       resizeObserver.disconnect();
       canvas.removeEventListener('webglcontextlost', handleLost);
-      printMesh.dispose();
-      texture.dispose();
-      renderer.dispose();
+      renderer.destroy();
       stage.style.backgroundColor = '';
     },
   };
-}
-
-async function loadAtlas(renderer, url) {
-  try {
-    const texture = await new TextureLoader().loadAsync(url);
-    texture.minFilter = LinearMipmapLinearFilter;
-    texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-    return texture;
-  } catch (error) {
-    renderer.dispose();
-    throw error;
-  }
 }

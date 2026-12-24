@@ -45,6 +45,7 @@ function showStills() {
   const stills = { 0: picked ? `pick-${guest}` : '0', 2: `2-${guest}`, 3: `3-${guest}` };
   for (const [beat, file] of Object.entries(stills)) {
     const still = $(`[data-beat="${beat}"] .still`);
+    $$('source[type]', still).forEach((source) => source.remove()); // only the opening still has AVIF copies
     $('source', still).srcset = asset(`still-${file}-small.webp`);
     $('img', still).src = asset(`still-${file}.webp`);
   }

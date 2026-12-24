@@ -85,17 +85,14 @@
 .live .track {
   display: block;
 }
-/* While the canvas loads, the still waits a moment so quick connections only see the prints fly in. */
-.motion .hero .still {
-  animation: appear 0.4s 2.2s both;
-}
-@keyframes appear {
-  from {
-    opacity: 0;
-  }
-}
 .live .still {
   display: none;
+}
+.live .hero .still {
+  display: block;
+  opacity: 0;
+  visibility: hidden;
+  transition: 0.5s;
 }
 .live .beat {
   z-index: 1;

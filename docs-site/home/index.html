@@ -81,15 +81,19 @@
     </script>
     <meta name="theme-color" content="#a3222e" />
     <link rel="icon" href="/img/mark.svg" />
+    <link rel="preload" href="/fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/rozha-one.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="/img/atlas-preview.avif"
+      as="image"
+      type="image/avif"
+      media="(prefers-reduced-motion: no-preference)"
+    />
     <link rel="stylesheet" href="/fonts.css" />
     <link rel="stylesheet" href="/src/styles/index.css" />
     <link rel="stylesheet" href="/consent.css" />
     <!-- Photos, icons and fonts are credited in DIRECTION.md. Every person pictured is fictional. -->
-    <script>
-      if (matchMedia('(prefers-reduced-motion: no-preference)').matches)
-        document.documentElement.classList.add('motion');
-    </script>
     <noscript
       ><style>
         .nav {
@@ -128,7 +132,9 @@
 
         <header class="beat hero" data-beat="0">
           <picture class="still"
-            ><source media="(max-width: 760px)" srcset="/img/still-0-small.webp" />
+            ><source type="image/avif" media="(max-width: 760px)" srcset="/img/still-0-small.avif" />
+            <source type="image/avif" srcset="/img/still-0.avif" />
+            <source media="(max-width: 760px)" srcset="/img/still-0-small.webp" />
             <img src="/img/still-0.webp" alt="" width="1440" height="900" fetchpriority="high"
           /></picture>
           <div class="inner">

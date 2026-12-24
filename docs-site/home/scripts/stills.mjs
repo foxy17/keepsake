@@ -13,10 +13,11 @@ async function run(guest, small) {
     viewport: small ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     deviceScaleFactor: small ? 2 : 1.25,
   });
+  // Sharp photos from the first frame, so the hero still matches where the live scene starts.
+  await page.route('**/atlas-preview.avif', (route) => route.fulfill({ path: 'public/img/atlas-large.avif' }));
   await page.goto(url);
   await page.waitForSelector('html.live');
   await page.addStyleTag({ content: '.nav, .beat { visibility: hidden !important; }' });
-  await page.waitForTimeout(3200);
   const end = small ? '-small' : '';
   const save = (name) => page.screenshot({ path: join(dir, `${name}${end}.png`) });
   const go = async (beat) => {
@@ -53,7 +54,10 @@ execFileSync(
 import sys, glob, os
 from PIL import Image
 for f in glob.glob(os.path.join(sys.argv[1], '*.png')):
-    Image.open(f).convert('RGB').save(os.path.join(sys.argv[2], os.path.basename(f)[:-3] + 'webp'), quality=80, method=6)
+    still, name = Image.open(f).convert('RGB'), os.path.join(sys.argv[2], os.path.basename(f)[:-3])
+    still.save(name + 'webp', quality=65, method=6)
+    if 'still-0' in name:
+        still.save(name + 'avif', quality=50, speed=2)
 `,
     dir,
     'public/img',
