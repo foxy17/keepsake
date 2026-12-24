@@ -15,9 +15,11 @@ from mkdocs.structure.files import File
 
 ROOT = Path(__file__).resolve().parents[1]
 LANDING = ROOT / "docs-site" / "landing"
+HOME = ROOT / "docs-site" / "home" / "dist"  # built with npm run build in docs-site/home
 PAGES = ROOT / "docs-site" / "pages"
-SITE_PAGES = {"index": "", "features": "features/", "open-source": "open-source/"}  # template: address
-STYLES = ["style", "host", "toolbox", "own", "pages", "consent"]  # served as one file, site.css
+SITE_PAGES = {"features": "features/", "open-source": "open-source/"}  # template: address
+PAGE_SOURCES = {"docs-site/home/index.html": ""} | {f"docs-site/pages/{name}.html": address for name, address in SITE_PAGES.items()}
+STYLES = ["style", "host", "toolbox", "own", "pages"]  # served as one file, site.css
 PLAIN_PAGES = {"index.md", "privacy.md", "roadmap.md"}  # not how-to or reference articles
 AUTHOR = {"@type": "Person", "name": "Arnav Chauhan", "url": "https://github.com/foxy17"}
 sources = {}  # Markdown by page, for llms-full.txt
@@ -26,7 +28,7 @@ sources = {}  # Markdown by page, for llms-full.txt
 def git_dates():
     """The first and latest commit day of each file, as {path: (first, latest)}."""
     log = subprocess.run(
-        ["git", "-c", "core.quotepath=off", "log", "--format=@%cs", "--name-only", "--", "docs", "docs-site/pages", "docs-site/landing/index.html"],
+        ["git", "-c", "core.quotepath=off", "log", "--format=@%cs", "--name-only", "--", "docs", "docs-site/pages", "docs-site/home/index.html"],
         cwd=ROOT, capture_output=True, encoding="utf8",
     ).stdout
     dates, day = {}, None
@@ -43,7 +45,7 @@ def on_config(config):
     config.extra["dates"] = dates = git_dates()
     today = date.today().isoformat()
     config.extra["site_pages"] = [
-        (config.site_url + path, dates.get(f"docs-site/pages/{name}.html", (today, today))[1]) for name, path in SITE_PAGES.items()
+        (config.site_url + address, dates.get(source, (today, today))[1]) for source, address in PAGE_SOURCES.items()
     ]
     return config
 
@@ -51,11 +53,16 @@ def on_config(config):
 def on_files(files, config):
     # Only the published address changes. The Markdown stays at docs/index.md for GitHub and the wiki.
     files.get_file_from_path("index.md").dest_uri = "guide/index.html"
-    for path in sorted(LANDING.rglob("*")):
-        name = path.relative_to(LANDING).as_posix()
-        # The guides still load consent.css by itself.
-        if path.is_file() and (name == "consent.css" or name.removesuffix(".css") not in STYLES):
-            files.append(File(name, str(LANDING), config.site_dir, config.use_directory_urls))
+    if not (HOME / "index.html").exists():
+        raise PluginError("Build the home page first: npm ci && npm run build in docs-site/home")
+    folders = {}  # The home page's files win where both folders have one.
+    for folder in (LANDING, HOME):
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                folders[path.relative_to(folder).as_posix()] = folder
+    for name, folder in folders.items():
+        if name.removesuffix(".css") not in STYLES:
+            files.append(File(name, str(folder), config.site_dir, config.use_directory_urls))
     css = "\n".join((LANDING / f"{name}.css").read_text(encoding="utf8") for name in STYLES)
     files.append(File.generated(config, "site.css", content=css))
     templates = Environment(loader=FileSystemLoader(PAGES), undefined=ChainableUndefined, autoescape=False)
@@ -159,4 +166,5 @@ def on_post_build(config):
 
 def on_serve(server, config, builder):
     server.watch(str(LANDING))
+    server.watch(str(HOME))
     server.watch(str(PAGES))

@@ -17,12 +17,13 @@
 <meta property="og:image" content="{{ config.site_url }}img/share.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Keepsake: the party's over, the photos stay home">
+<meta property="og:image:alt" content="Keepsake: self-host your event photos">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{{ structured_data }}</script>
 {%- endif %}
 <link rel="icon" href="{{ 'img/mark.svg'|url }}">
-<link rel="preload" href="{{ 'fonts/fraunces-latin-standard-normal.woff2'|url }}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{{ 'fonts/rozha-one.woff2'|url }}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ 'fonts.css'|url }}">
 <link rel="stylesheet" href="{{ 'guides.css'|url }}">
 <link rel="stylesheet" href="{{ 'consent.css'|url }}">
 <script>document.documentElement.classList.add('js')</script>
@@ -31,19 +32,12 @@
 <a class="skip" href="#content">Skip to the guide</a>
 <header class="bar">
   <a class="brand" href="{{ '.'|url }}"><img src="{{ 'img/mark.svg'|url }}" alt="" width="40" height="40">Keepsake</a>
-  <nav aria-label="Site"><a href="{{ 'guide/'|url }}">Guides</a><a href="{{ 'features/'|url }}">Features</a><a href="{{ 'open-source/'|url }}">Open source</a><a href="{{ 'guide/faq/'|url }}">FAQ</a><a href="{{ config.repo_url }}">GitHub</a></nav>
-  <a class="btn get-app" href="{{ config.repo_url }}/releases/latest">Download</a>
+  <nav aria-label="Site"><a href="{{ 'features/'|url }}">Features</a><a href="{{ 'open-source/'|url }}">Open source</a><a href="{{ '.'|url }}#how">Benchmarks</a><a href="{{ '.'|url }}#setup">Install</a><a href="{{ 'guide/'|url }}"{% if page %} aria-current="true"{% endif %}>Docs</a><a href="{{ config.repo_url }}">GitHub</a></nav>
 </header>
 
-<div class="lights" aria-hidden="true">
-  <svg width="100%" height="64"><defs><pattern id="string" width="420" height="64" patternUnits="userSpaceOnUse">
-    <path d="M0 6Q210 66 420 6" fill="none" stroke="#1c0f16" stroke-width="3"/>
-    <g fill="#ffdf8d" stroke="#1c0f16" stroke-width="2">{% for x, y in [(52, 19), (131, 31), (210, 35), (289, 31), (368, 19)] %}<g transform="translate({{ x }} {{ y }})"><circle r="19" cy="10" opacity=".16" stroke="none"/><path d="M-4-3h8v6h-8z" fill="#1c0f16"/><path d="M0 2c5 3 8 6 8 10a8 8 0 0 1-16 0c0-4 3-7 8-10Z"/></g>{% endfor %}</g>
-  </pattern></defs><rect width="100%" height="64" fill="url(#string)"/></svg>
-  {%- if start %}
-  <div class="photos">{% for name in ['toast', 'dance', 'hug', 'sparkler', 'couple'] %}<img src="{{ ('img/' ~ name ~ '.webp')|url }}" alt="" width="540" height="720">{% endfor %}</div>
-  {%- endif %}
-</div>
+{%- if start %}
+<div class="photos" aria-hidden="true">{% for name in ['sparkler', 'kabir-asleep', 'toast', 'trio', 'kabir-dhol', 'riya-shades', 'meera-jalebi'] %}<img src="{{ ('img/' ~ name ~ '.webp')|url }}" alt="" width="540" height="720">{% endfor %}</div>
+{%- endif %}
 
 {%- set heads = page.toc.items[0].children if page and page.toc.items else [] %}
 {%- macro contents() %}
@@ -115,7 +109,7 @@
 </div>
 
 <footer>
-  <p>Keepsake's code is MIT licensed. The face recognition models have <a href="{{ 'guide/model-licence/'|url }}">their own non-commercial terms</a>.{% if start %} The people pictured here are made up.{% endif %}</p>
+  <p>Keepsake's code is MIT licensed. The face recognition models have <a href="{{ 'guide/model-licence/'|url }}">their own non-commercial terms</a>.{% if start %} The people pictured here are made up and the photos were generated.{% endif %}</p>
   <p><a href="{{ 'guide/guest/'|url }}">I'm a guest</a><a href="{{ 'guide/faq/'|url }}">FAQ</a><a href="{{ 'guide/compare/'|url }}">Compare</a><a href="{{ 'roadmap/'|url }}">Roadmap</a><a href="{{ 'privacy/'|url }}">Privacy</a><button class="analytics-choice" type="button" hidden>Analytics cookies</button></p>
 </footer>
 <script>var base_url = {{ base_url|tojson }};</script>

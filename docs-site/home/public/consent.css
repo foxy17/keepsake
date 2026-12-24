@@ -1,0 +1,61 @@
+/* The analytics question, on the landing page and the guides. */
+.consent {
+  position: fixed;
+  z-index: 40;
+  right: 16px;
+  bottom: 16px;
+  width: min(430px, 100vw - 32px);
+  padding: 18px 20px;
+  background: #fff6e6;
+  color: #39252e;
+  border: 2px solid #39252e;
+  border-radius: 3px;
+  font:
+    16px/1.4 'Anek Latin',
+    'Segoe UI',
+    sans-serif;
+}
+.consent p {
+  margin: 0;
+}
+.consent a {
+  color: #a3222e;
+}
+.consent p + p {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+.consent button {
+  padding: 11px 6px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: #ffdf8d;
+  color: #39252e;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.consent button:hover {
+  background: #f7abb0;
+}
+.consent :focus-visible {
+  outline: 3px solid #39252e;
+  outline-offset: 3px;
+}
+.analytics-choice {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+@media print {
+  .consent {
+    display: none;
+  }
+}

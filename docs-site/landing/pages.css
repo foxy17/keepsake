@@ -1,32 +1,54 @@
-/* The Features and Open source pages, and the links between pages. */
-nav .links a[aria-current]:not(.btn, :hover) { text-decoration: underline var(--butter) 3px; }
-.onward { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 56px; }
-.onward .btn { --edge: var(--night); padding: 17px 30px; font-size: 19px; }
-.own .onward .btn { --edge: var(--red); }
+/* The Features and Open source pages */
+nav .links a[aria-current]:not(.btn, :hover) { text-decoration: underline var(--butter) .14em; }
 
-.page-top { padding: calc(var(--bar) + clamp(48px, 6vw, 88px)) var(--gutter) clamp(60px, 7vw, 96px); background: var(--night); color: var(--cream); }
-.page-top h1, .first h1 { font-size: clamp(44px, 5.6vw, 84px); line-height: 1.02; max-width: 15ch; }
-.first h1 { font-size: clamp(42px, 4.4vw, 64px); }
+.page-top { padding: clamp(56px, 7vw, 110px) var(--gutter); color: var(--cream); background: var(--red); }
+.page-top h1 { font-size: clamp(50px, 7.7vw, 124px); line-height: .92; max-width: 12ch; }
+.first h1 { font-size: clamp(48px, 5.6vw, 92px); line-height: .94; max-width: 15ch; }
 .jump { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
-.jump a { padding: 9px 18px; border: 2px solid var(--cream); border-radius: 99px; font-weight: 700; text-decoration: none; }
+.jump a { border: 2px solid var(--cream); text-decoration: none; border-radius: 3px; padding: 11px 17px 8px; font-weight: 600; }
 .jump a:hover { background: var(--butter); border-color: var(--butter); color: var(--night); }
 
-.organise { background: var(--cream); --tone: var(--cream); }
-.share { background: var(--pink); --tone: var(--pink); }
-.control + .views { background: var(--cream); --tone: var(--cream); }
+.organise { background: var(--cream); }
+.share { background: var(--pink); }
+.control + .views { background: var(--cream); }
 .control + .views .tabs [aria-pressed=true] { background: var(--butter); }
 @media (min-width: 1024px) { .organise .tool:last-child { grid-column: span 5; } }
 
-.first { padding-top: calc(var(--bar) + clamp(48px, 6vw, 88px)); }
-.first::before { display: none; }
+.first { padding-top: clamp(56px, 7vw, 110px); }
 .first .open { margin-top: 0; }
-.own .under { max-width: none; line-height: 1.05; letter-spacing: 0; }
+.own .under { max-width: none; letter-spacing: 0; font-size: clamp(38px, 4vw, 62px); line-height: 1; }
 .online.plain { padding-top: 22px; }
 
-.closing { background: var(--red); --tone: var(--red); color: var(--cream); text-align: center; }
+.closing { text-align: center; background: var(--pink); color: var(--night); }
 .closing p { margin-top: 18px; font-size: 20px; }
 .closing .actions { justify-content: center; margin-top: 30px; font-size: 17px; }
-.closing .btn { --edge: var(--night); }
+.closing .btn { background: var(--red); color: var(--cream); }
 @media (max-width: 420px) { nav .links { font-size: 15px; column-gap: 11px; } }
 @media (max-width: 899px) { .page-top, .first { padding-top: 48px; } }
 @media (max-width: 1250px) { .first .open > div:last-child { order: -1; } }
+
+/* Shared type, buttons and cards */
+h1, h2 { font-weight: 400; letter-spacing: -.012em; }
+h3 { font-family: 'Anek Latin', 'Segoe UI', sans-serif; font-weight: 700; font-stretch: 88%; letter-spacing: -.01em; }
+.skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.btn, .key { border-radius: 3px; border-width: 0; box-shadow: none; padding: 15px 22px 11px; font-stretch: 92%; line-height: 1.2; transition: background .2s, transform .25s; }
+.btn:active, .key:active { transform: scale(.97); }
+.btn.line:hover { background: var(--cream); color: var(--night); }
+.key:hover { background: var(--pink); }
+.tool.pink .key:hover { background: var(--cream); }
+.collect .tool:not(.red, .pink, .night), .control .tool:not(.red, .pink, .night) { background: var(--cream); }
+.organise .tool:not(.red, .pink, .night) { background: #f3e3c5; }
+.collect, .control { background: var(--butter); }
+.choices, .entry-form, .entry-form i, .tabbed, .saving, .chat, .domain input, .nudge textarea, .invite, .spotted, .looks i, .sheet-of-six button, .stars button, .matches img, .drive img, .card, .shell { border-radius: 3px; }
+nav .brand { font-size: 27px; }
+.shell > div, .shell button + button { border-color: var(--night); }
+.host, .phone, [data-view=host] .host, [data-view=host] .phone { box-shadow: none; }
+.closing .btn:hover { background: var(--night); }
+.closing .btn.line { background: none; color: var(--night); box-shadow: inset 0 0 0 2px var(--night); }
+.closing .btn.line:hover { background: var(--night); color: var(--cream); }
+html { scroll-padding-top: var(--bar); }
+@media (max-width: 899px) { :root { --bar: 62px; } }
+@media (max-width: 760px) {
+  nav .brand { font-size: 24px; }
+  nav .links a:is(:nth-child(2), :nth-child(3), :nth-child(4)) { display: none; }
+}
