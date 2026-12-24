@@ -222,6 +222,7 @@
 /* Sharing */
 .share {
   background: var(--pink);
+  scroll-margin-top: -90px; /* links stop where a swipe from the story does */
   padding: clamp(90px, 11vw, 180px) var(--gutter);
 }
 .share-head {

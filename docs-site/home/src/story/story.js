@@ -46,8 +46,8 @@ function followScroll(scene) {
   const changes = beats.map((beat, i) =>
     ScrollTrigger.create({
       trigger: beat,
-      start: 'top 85%',
-      end: 'top 15%',
+      start: 'top 110%',
+      end: 'top 8%',
       scrub: true,
       onUpdate: ({ progress }) => {
         scene.state.mix = i + progress;

@@ -3,7 +3,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { $$ } from './dom.js';
 import { splitHeading } from './headings.js';
-import { finishSceneChanges } from './story/autoscroll.js';
+import { pageThroughStory } from './story/paging.js';
 import { startStory } from './story/story.js';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -17,7 +17,7 @@ export function setUpMotion() {
     const undoHeadings = $$('[data-split]').map(revealHeading);
 
     refreshAfterLoading(signal);
-    finishSceneChanges(lenis, signal);
+    pageThroughStory(lenis, signal);
     startStory(signal).catch((error) => {
       console.warn('Showing still photos instead of the 3D scene:', error.message);
     });
@@ -30,7 +30,7 @@ export function setUpMotion() {
 }
 
 function startSmoothScroll(signal) {
-  const lenis = new Lenis({ autoRaf: false, anchors: true });
+  const lenis = new Lenis({ autoRaf: false, anchors: { force: true } });
   const raf = (seconds) => lenis.raf(seconds * 1000);
   lenis.on('scroll', ScrollTrigger.update);
   gsap.ticker.add(raf);
